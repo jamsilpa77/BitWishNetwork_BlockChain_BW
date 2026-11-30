@@ -62,9 +62,10 @@ export class UserController {
             }
         }
 
-        // 4. P2P 거래 내역(Transaction) 출금/입금 집계 (50자리 정밀도)
+        // 4. P2P 거래 내역(Transaction) 출금/입금 집계 (50자리 정밀도, isFeeSplit 제외로 이중 차감 방지)
         const sentTxs = await Transaction.find({
             senderAddress: addressRegex,
+            isFeeSplit: { $ne: true },
             status: { $in: ['SUCCESS', 'PENDING'] }
         });
 

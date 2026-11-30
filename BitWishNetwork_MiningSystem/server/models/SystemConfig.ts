@@ -37,6 +37,31 @@ export const DEFAULT_HALVING_CONFIG: IHalvingPolicyConfig = {
 
 export const HALVING_CONFIG_KEY = 'halving_policy';
 export const EXTENSION_POLICY_KEY = 'extension_policy';
+export const TREASURY_POLICY_KEY = 'treasury_policy';
+
+/**
+ * [공정 1-1] 백서 v1.0 제1.2절 & 제1.5절 2대 수수료 금고 거버넌스 정책 규격
+ */
+export interface ITreasuryPolicyConfig {
+    ecosystemTreasuryAddress: string;  // 생태계 조성 자금 지갑 (60%)
+    devOperationAddress: string;       // 개발팀 운영 자금 지갑 (40%)
+    splitRatioEco: number;             // 0.60
+    splitRatioDev: number;             // 0.40
+    txFeeRate: number;                 // 0.0001 (0.01%)
+    blockFeeAmount: string;            // '0.001' BW
+    description: string;
+    updatedAt?: Date;
+}
+
+export const DEFAULT_TREASURY_POLICY: ITreasuryPolicyConfig = {
+    ecosystemTreasuryAddress: 'BWE92E5CA8C72E662D2A890BF22DB0A554C38E4F22',
+    devOperationAddress: 'BW59992AC20194AC395CCD90941CE2149A93AAA8D9',
+    splitRatioEco: 0.60,
+    splitRatioDev: 0.40,
+    txFeeRate: 0.0001,
+    blockFeeAmount: '0.001',
+    description: '백서 v1.0 제1.2절 공인 6:4 수수료 원자적 분배 거버넌스 정책'
+};
 
 /**
  * [공정 1] 크롬 확장프로그램 팝업 부스트 거버넌스 정책 규격
@@ -165,6 +190,49 @@ export async function saveExtensionPolicy(
         { key: EXTENSION_POLICY_KEY },
         {
             key: EXTENSION_POLICY_KEY,
+            value: updatedValue,
+            updatedAt: new Date()
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return {
+        ...updatedValue,
+        updatedAt: doc.updatedAt
+    };
+}
+
+/**
+ * [공정 1-1] 2대 수수료 금고 거버넌스 정책 조회 헬퍼
+ */
+export async function getTreasuryPolicy(): Promise<ITreasuryPolicyConfig> {
+    const config = await SystemConfig.findOne({ key: TREASURY_POLICY_KEY });
+    if (!config || !config.value) {
+        return DEFAULT_TREASURY_POLICY;
+    }
+    return {
+        ...DEFAULT_TREASURY_POLICY,
+        ...config.value,
+        updatedAt: config.updatedAt
+    };
+}
+
+/**
+ * [공정 1-1] 2대 수수료 금고 거버넌스 정책 저장/수정 헬퍼
+ */
+export async function saveTreasuryPolicy(
+    config: Partial<ITreasuryPolicyConfig>
+): Promise<ITreasuryPolicyConfig> {
+    const current = await getTreasuryPolicy();
+    const updatedValue: ITreasuryPolicyConfig = {
+        ...current,
+        ...config
+    };
+
+    const doc = await SystemConfig.findOneAndUpdate(
+        { key: TREASURY_POLICY_KEY },
+        {
+            key: TREASURY_POLICY_KEY,
             value: updatedValue,
             updatedAt: new Date()
         },

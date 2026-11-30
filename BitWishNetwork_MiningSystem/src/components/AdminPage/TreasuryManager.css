@@ -1,0 +1,615 @@
+/* ==========================================================================
+   BitWish Network - Treasury Manager Component Styles
+   Theme: Navy & Gold Premium Vault Dashboard
+   ========================================================================== */
+
+.treasury-manager-container {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Pretendard', sans-serif;
+}
+
+/* 1. 상단 헤더 카드 */
+.treasury-header-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: linear-gradient(135deg, #0b132b 0%, #1c2541 100%);
+    border: 1px solid rgba(212, 175, 55, 0.3);
+    border-radius: 16px;
+    padding: 24px 30px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    flex-wrap: wrap;
+    gap: 20px;
+}
+
+.treasury-header-info {
+    max-width: 800px;
+}
+
+.treasury-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(16, 185, 129, 0.15);
+    color: #10b981;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    padding: 5px 12px;
+    border-radius: 20px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+.live-pulse-dot {
+    width: 8px;
+    height: 8px;
+    background-color: #10b981;
+    border-radius: 50%;
+    box-shadow: 0 0 10px #10b981;
+    animation: pulse 1.8s infinite;
+}
+
+@keyframes pulse {
+    0% {
+        transform: scale(0.95);
+        opacity: 0.7;
+    }
+
+    50% {
+        transform: scale(1.2);
+        opacity: 1;
+    }
+
+    100% {
+        transform: scale(0.95);
+        opacity: 0.7;
+    }
+}
+
+.treasury-main-title {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #ffffff;
+    margin: 0 0 8px 0;
+    letter-spacing: -0.5px;
+}
+
+.treasury-sub-desc {
+    font-size: 0.92rem;
+    color: #94a3b8;
+    line-height: 1.5;
+    margin: 0;
+}
+
+.treasury-sub-desc strong {
+    color: #f1f5f9;
+}
+
+.treasury-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.treasury-toggle-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.88rem;
+    color: #cbd5e1;
+    cursor: pointer;
+    user-select: none;
+    background: rgba(255, 255, 255, 0.05);
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.treasury-toggle-label input {
+    accent-color: #d4af37;
+    cursor: pointer;
+}
+
+.treasury-precision-btn,
+.treasury-refresh-btn {
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.treasury-precision-btn {
+    background: rgba(212, 175, 55, 0.15);
+    color: #f6d365;
+    border: 1px solid rgba(212, 175, 55, 0.4);
+}
+
+.treasury-precision-btn:hover {
+    background: rgba(212, 175, 55, 0.25);
+}
+
+.treasury-refresh-btn {
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    color: #ffffff;
+    border: none;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+.treasury-refresh-btn:hover {
+    background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+    transform: translateY(-1px);
+}
+
+.treasury-refresh-btn.spinning {
+    opacity: 0.7;
+    pointer-events: none;
+}
+
+/* 2. 에러 배너 */
+.treasury-error-banner {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid #ef4444;
+    color: #fca5a5;
+    padding: 12px 18px;
+    border-radius: 10px;
+    font-size: 0.9rem;
+}
+
+/* 3. 누적 수수료 통합 요약 바 */
+.treasury-summary-strip {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    background: #111827;
+    border: 1px solid #1f2937;
+    border-radius: 12px;
+    padding: 18px 24px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.summary-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.summary-label {
+    font-size: 0.8rem;
+    color: #9ca3af;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.summary-value {
+    font-size: 1.3rem;
+    font-weight: 700;
+}
+
+.gold-text {
+    color: #fbbf24;
+}
+
+.white-text {
+    color: #f3f4f6;
+}
+
+.highlight-ratio {
+    color: #38bdf8;
+    font-size: 1.15rem;
+}
+
+.time-text {
+    color: #94a3b8;
+    font-size: 0.95rem;
+    font-family: monospace;
+}
+
+.summary-value .unit {
+    font-size: 0.85rem;
+    font-weight: normal;
+    color: #9ca3af;
+    margin-left: 3px;
+}
+
+.summary-divider {
+    width: 1px;
+    height: 36px;
+    background-color: #374151;
+}
+
+/* 4. 2대 수수료 금고 대시보드 그리드 */
+.treasury-vaults-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+    gap: 24px;
+}
+
+.vault-card {
+    background: #111827;
+    border-radius: 16px;
+    padding: 24px;
+    border: 1px solid #1f2937;
+    position: relative;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25);
+    transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.vault-card:hover {
+    transform: translateY(-2px);
+}
+
+.eco-vault-card {
+    border-top: 4px solid #3b82f6;
+}
+
+.dev-vault-card {
+    border-top: 4px solid #8b5cf6;
+}
+
+.vault-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+
+.vault-tag {
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 6px;
+}
+
+.eco-tag {
+    background: rgba(59, 130, 246, 0.15);
+    color: #60a5fa;
+    border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.dev-tag {
+    background: rgba(139, 92, 246, 0.15);
+    color: #a78bfa;
+    border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+.vault-status-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+    color: #94a3b8;
+}
+
+.vault-status-indicator .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: #10b981;
+}
+
+.vault-title-area {
+    margin-bottom: 20px;
+}
+
+.vault-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #f9fafb;
+    margin: 0 0 4px 0;
+}
+
+.vault-identifier {
+    font-size: 0.8rem;
+    color: #64748b;
+    font-family: monospace;
+    background: rgba(255, 255, 255, 0.04);
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+.vault-balance-display {
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin-bottom: 20px;
+}
+
+.balance-label {
+    display: block;
+    font-size: 0.82rem;
+    color: #94a3b8;
+    margin-bottom: 6px;
+}
+
+.balance-number-box {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+    word-break: break-all;
+}
+
+.balance-val {
+    font-size: 1.6rem;
+    font-weight: 800;
+    font-family: 'SF Pro Display', -apple-system, monospace;
+}
+
+.eco-blue .balance-val {
+    color: #60a5fa;
+}
+
+.dev-purple .balance-val {
+    color: #c084fc;
+}
+
+.balance-unit {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: #94a3b8;
+}
+
+.vault-details-table {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.detail-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.detail-row:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.detail-key {
+    font-size: 0.8rem;
+    color: #6b7280;
+}
+
+.detail-val {
+    font-size: 0.92rem;
+    color: #e5e7eb;
+    font-weight: 500;
+}
+
+.desc-highlight {
+    color: #cbd5e1;
+    font-size: 0.86rem;
+    line-height: 1.4;
+}
+
+.address-copy-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.address-code {
+    background: #0f172a;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 0.88rem;
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.2);
+}
+
+.copy-btn {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.copy-btn:hover {
+    background: rgba(255, 255, 255, 0.15);
+}
+
+/* 5. 실시간 수수료 분배 거래 원장 로그 테이블 */
+.treasury-table-card {
+    background: #111827;
+    border: 1px solid #1f2937;
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25);
+}
+
+.table-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 20px;
+}
+
+.table-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #f9fafb;
+    margin: 0 0 4px 0;
+}
+
+.table-subtitle {
+    font-size: 0.86rem;
+    color: #94a3b8;
+    margin: 0;
+}
+
+.table-count-badge {
+    background: rgba(255, 255, 255, 0.05);
+    color: #cbd5e1;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 0.8rem;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.treasury-table-wrapper {
+    overflow-x: auto;
+}
+
+.treasury-ledger-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+    text-align: left;
+}
+
+.treasury-ledger-table th {
+    background: #0f172a;
+    color: #94a3b8;
+    font-weight: 600;
+    padding: 12px 14px;
+    border-bottom: 1px solid #334155;
+    white-space: nowrap;
+}
+
+.treasury-ledger-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid #1e293b;
+    color: #cbd5e1;
+    vertical-align: middle;
+}
+
+.treasury-ledger-table tr:hover {
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.tx-time-cell {
+    font-family: monospace;
+    font-size: 0.82rem;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+
+.tx-hash-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.tx-hash-cell code {
+    background: #0f172a;
+    padding: 3px 6px;
+    border-radius: 4px;
+    color: #38bdf8;
+    font-size: 0.82rem;
+}
+
+.inline-copy-btn {
+    background: none;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #94a3b8;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+
+.inline-copy-btn:hover {
+    color: #f1f5f9;
+    border-color: rgba(255, 255, 255, 0.3);
+}
+
+.tx-type-badge {
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background: #1e293b;
+    color: #94a3b8;
+}
+
+.tx-type-badge.transfer {
+    background: rgba(59, 130, 246, 0.15);
+    color: #60a5fa;
+    border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.amount-cell {
+    font-family: monospace;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+
+.bold-fee {
+    font-family: monospace;
+    color: #fbbf24;
+    font-weight: 700;
+}
+
+.eco-split-cell {
+    font-family: monospace;
+    color: #60a5fa;
+    font-weight: 600;
+}
+
+.dev-split-cell {
+    font-family: monospace;
+    color: #c084fc;
+    font-weight: 600;
+}
+
+.speed-cell .speed-pill {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    white-space: nowrap;
+}
+
+.verified-badge {
+    background: rgba(16, 185, 129, 0.1);
+    color: #10b981;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.treasury-loading-state,
+.treasury-empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: #94a3b8;
+}
+
+.treasury-empty-state .empty-icon {
+    font-size: 2.5rem;
+    margin-bottom: 10px;
+}
+
+.treasury-empty-state h4 {
+    color: #f1f5f9;
+    margin: 0 0 6px 0;
+}
+
+.treasury-empty-state p {
+    font-size: 0.88rem;
+    margin: 0;
+}

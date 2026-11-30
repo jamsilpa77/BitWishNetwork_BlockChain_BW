@@ -23,6 +23,8 @@ export interface IUser extends Document {
     isKycVerified: boolean;      // KYC 인증 여부
     kycVerifiedDate?: Date;      // KYC 인증 날짜
     isOTPEnabled: boolean;       // OTP 설정 여부 (송금 보안용)
+    isSystemWallet?: boolean;    // 재단 시스템 공식 지갑 여부
+    systemWalletIdentifier?: string; // 시스템 지갑 식별자 (ECOSYSTEM_FEE_60, DEV_FEE_40 등)
 
     kycApplication?: {
         fullName: string;
@@ -74,6 +76,8 @@ const UserSchema: Schema = new Schema({
     isKycVerified: { type: Boolean, default: false },
     kycVerifiedDate: { type: Date },
     isOTPEnabled: { type: Boolean, default: false }, // OTP 보안 기본값 false
+    isSystemWallet: { type: Boolean, default: false }, // 재단 시스템 공식 지갑 여부
+    systemWalletIdentifier: { type: String, default: null }, // 시스템 지갑 식별자
 
     kycApplication: {
         fullName: { type: String, default: '' },

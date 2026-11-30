@@ -30,6 +30,7 @@ import MonthlySettlement from './models/MonthlySettlement';
 import BonusRecord from './models/BonusRecord';
 import { BlockMiningService } from './services/BlockMiningService';
 import { HalvingPolicyEngine } from './services/HalvingPolicyEngine';
+import { systemWalletService } from './services/SystemWalletService';
 import Decimal from 'decimal.js';
 
 // 백엔드 프로세스 내부에 전역(Singleton) 코어 엔진을 결합 구동
@@ -515,6 +516,9 @@ mongoose.connect(MONGODB_URI)
 
         // 관리자 기본 계정 시드는 백그라운드로 안전하게 실행
         seedAdminUser().catch((err) => console.error('[SEED] 어드민 계정 생성 실패:', err));
+
+        // [공정 1-1] 백서 v1.0 공인 2대 수수료 금고(Treasury) 지갑 자동 원장 안착
+        systemWalletService.initializeSystemTreasuryWallets().catch((err) => console.error('❌ [SystemWallet] 수수료 금고 지갑 생성 실패:', err));
     })
     .catch((err) => {
         console.error('❌ MongoDB Connection Error:', err);

@@ -6,6 +6,23 @@ import { apiService } from '../../services/ApiService';
 import { Decimal } from 'decimal.js';
 import { PrecisionCalculator } from '../../utils/PrecisionCalculator/PrecisionCalculator';
 
+interface ReceiptData {
+    latencySeconds: string;
+    latencyMs: number;
+    serverTimeMs: number;
+    txHash: string;
+    senderAddress: string;
+    recipientAddress: string;
+    amount: string;
+    amountFull: string;
+    fee: string;
+    ecosystemFee: string;
+    devFee: string;
+    timestamp: string;
+    senderNewBalance?: string;
+    recipientNewBalance?: string;
+}
+
 interface TransferModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -13,6 +30,7 @@ interface TransferModalProps {
     walletAddress: string;
     availableBalance: Decimal;
     currentLanguage: string;
+    onSuccess?: () => void;
 }
 
 const TransferModal: React.FC<TransferModalProps> = ({
@@ -21,7 +39,8 @@ const TransferModal: React.FC<TransferModalProps> = ({
     type,
     walletAddress,
     availableBalance,
-    currentLanguage
+    currentLanguage,
+    onSuccess
 }) => {
     const [langManager] = useState(() => new LanguageManager());
     const [precisionCalculator] = useState(() => new PrecisionCalculator());
@@ -34,11 +53,18 @@ const TransferModal: React.FC<TransferModalProps> = ({
     // 웹 브라우저 경고창(alert)을 대신할 고급 안내창의 상태값
     const [alertModal, setAlertModal] = useState({ isOpen: false, message: '' });
 
+    // [공정 1-4 신설] 초고속 P2P 송금 완료 영수증 모달 상태
+    const [receiptModal, setReceiptModal] = useState<{
+        isOpen: boolean;
+        data: ReceiptData | null;
+    }>({ isOpen: false, data: null });
+    const [copiedField, setCopiedField] = useState<string | null>(null);
+
     // 입력 필드 상태값
     const [recipientAddress, setRecipientAddress] = useState('');
     const [amount, setAmount] = useState('');
     const [otpCode, setOtpCode] = useState('');
-    const [fee, setFee] = useState<Decimal>(new Decimal(0));
+    const [fee, setFee] = useState<Decimal>(new Decimal('0.01'));
 
     // [중요 수복] 누락되었던 송금 진행 상태 스위치(isProcessing) 추가 정의
     const [isProcessing, setIsProcessing] = useState(false);
@@ -126,12 +152,8 @@ const TransferModal: React.FC<TransferModalProps> = ({
     };
 
     useEffect(() => {
-        if (amount && !isNaN(parseFloat(amount))) {
-            const calculatedFee = new Decimal(amount).mul(0.0001);
-            setFee(calculatedFee);
-        } else {
-            setFee(new Decimal(0));
-        }
+        // [블록체인 메인넷 표준] Pi Network 등과 동일하게 송금액과 무관한 건당 고정 수수료 0.01 BW 부과 (송신자만 부담)
+        setFee(new Decimal('0.01'));
     }, [amount]);
 
     if (!isOpen) return null;
@@ -141,17 +163,144 @@ const TransferModal: React.FC<TransferModalProps> = ({
         alert(getTranslation('wallet.dashboard.copyAddress') + '!');
     };
 
-    // 송금하기 버튼 클릭 시 작동하는 함수
+    const handleCopyText = (text: string, field: string) => {
+        navigator.clipboard.writeText(text);
+        setCopiedField(field);
+        setTimeout(() => setCopiedField(null), 2000);
+    };
+
+    const truncateMiddle = (str: string, lead = 10, tail = 8) => {
+        if (!str || str.length <= lead + tail) return str;
+        return `${str.substring(0, lead)}...${str.substring(str.length - tail)}`;
+    };
+
+    const copyFullReceipt = (receipt: ReceiptData) => {
+        const text = `[BitWish Network 초고속 P2P 송금 영수증]
+⚡ 처리 속도: ${receipt.latencySeconds}초 (${receipt.latencyMs}ms 완료)
+💸 송금 금액: ${receipt.amount} BW
+🏷️ 네트워크 수수료: 0.01000000 BW (건당 고정 0.01 BW / 송신자 부담)
+🏛️ 재단 6:4 자동 분배:
+  - 🌱 생태계 조성 자금(60%): +${receipt.ecosystemFee} BW
+  - 💻 개발팀 운영 자금(40%): +${receipt.devFee} BW
+🔗 트랜잭션 해시: ${receipt.txHash}
+📤 송신자 지갑: ${receipt.senderAddress}
+📥 수신자 지갑: ${receipt.recipientAddress}
+🕒 체결 일시: ${new Date(receipt.timestamp).toLocaleString('ko-KR')}`;
+        navigator.clipboard.writeText(text);
+        setCopiedField('FULL_RECEIPT');
+        setTimeout(() => setCopiedField(null), 2000);
+    };
+
+    // [공정 1-4] 초고속 P2P 송금 실행 및 왕복 시간(ms) 실측 함수
     const handleSend = async () => {
-        setIsProcessing(true); // 로딩 시작
+        if (type !== 'send') return;
 
-        // 브라우저 팝업 대신 커스텀 메시지 모달을 화면 한가운데에 노출합니다.
-        setAlertModal({
-            isOpen: true,
-            message: currentLanguage === 'ko' ? '아직 KYC 신청 기간이 아닙니다.' : 'It is not the KYC application period yet.'
-        });
+        const cleanRecipient = recipientAddress.trim().toUpperCase();
+        if (!cleanRecipient) {
+            setAlertModal({
+                isOpen: true,
+                message: currentLanguage === 'ko' ? '수신자 지갑 주소를 입력해 주십시오.' : 'Please enter the recipient wallet address.'
+            });
+            return;
+        }
 
-        setIsProcessing(false); // 로딩 종료
+        if (cleanRecipient === walletAddress.trim().toUpperCase()) {
+            setAlertModal({
+                isOpen: true,
+                message: currentLanguage === 'ko' ? '본인 지갑으로는 P2P 송금을 진행할 수 없습니다.' : 'Cannot transfer to your own wallet address.'
+            });
+            return;
+        }
+
+        if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
+            setAlertModal({
+                isOpen: true,
+                message: currentLanguage === 'ko' ? '유효한 송금 수량을 입력해 주십시오.' : 'Please enter a valid transfer amount.'
+            });
+            return;
+        }
+
+        const sendAmountDec = new Decimal(amount.trim());
+        const fixedFeeDec = new Decimal('0.01');
+        const totalRequiredDec = sendAmountDec.plus(fixedFeeDec);
+
+        if (availableBalance.lt(totalRequiredDec)) {
+            setAlertModal({
+                isOpen: true,
+                message: currentLanguage === 'ko'
+                    ? `사용 가능 금액이 부족합니다.\n(필요: ${totalRequiredDec.toFixed(8)} BW, 보유: ${availableBalance.toFixed(8)} BW)`
+                    : `Insufficient available balance.\n(Required: ${totalRequiredDec.toFixed(8)} BW, Available: ${availableBalance.toFixed(8)} BW)`
+            });
+            return;
+        }
+
+        setIsProcessing(true);
+        const startTime = performance.now();
+
+        try {
+            const res = await fetch('/api/transactions/transfer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    senderAddress: walletAddress.trim(),
+                    recipientAddress: cleanRecipient,
+                    amount: sendAmountDec.toFixed(50),
+                    otpCode: otpCode.trim()
+                })
+            });
+
+            const endTime = performance.now();
+            const totalLatencyMs = Math.round(endTime - startTime);
+            const executionSeconds = (totalLatencyMs / 1000).toFixed(3);
+
+            const result = await res.json();
+
+            if (result.success && result.data) {
+                const txData = result.data;
+                const receipt: ReceiptData = {
+                    latencySeconds: executionSeconds,
+                    latencyMs: totalLatencyMs,
+                    serverTimeMs: txData.executionTimeMs !== undefined ? txData.executionTimeMs : totalLatencyMs,
+                    txHash: txData.txHash,
+                    senderAddress: walletAddress.trim(),
+                    recipientAddress: cleanRecipient,
+                    amount: sendAmountDec.toFixed(8),
+                    amountFull: sendAmountDec.toFixed(50),
+                    fee: '0.01000000',
+                    ecosystemFee: txData.feeDistribution?.ecosystemFee
+                        ? new Decimal(txData.feeDistribution.ecosystemFee).toFixed(8)
+                        : '0.00600000',
+                    devFee: txData.feeDistribution?.devFee
+                        ? new Decimal(txData.feeDistribution.devFee).toFixed(8)
+                        : '0.00400000',
+                    timestamp: new Date().toISOString(),
+                    senderNewBalance: txData.senderNewBalance,
+                    recipientNewBalance: txData.recipientNewBalance
+                };
+
+                setReceiptModal({ isOpen: true, data: receipt });
+                setAmount('');
+                setRecipientAddress('');
+                setOtpCode('');
+
+                if (onSuccess) {
+                    onSuccess();
+                }
+            } else {
+                setAlertModal({
+                    isOpen: true,
+                    message: result.message || (currentLanguage === 'ko' ? '송금 처리에 실패했습니다.' : 'Transfer failed.')
+                });
+            }
+        } catch (error: any) {
+            console.error('P2P Transfer network error:', error);
+            setAlertModal({
+                isOpen: true,
+                message: currentLanguage === 'ko' ? '서버와의 통신 오류가 발생했습니다.' : 'Network communication error.'
+            });
+        } finally {
+            setIsProcessing(false);
+        }
     };
 
     const styles = {
@@ -339,6 +488,156 @@ const TransferModal: React.FC<TransferModalProps> = ({
             fontWeight: 700,
             cursor: 'pointer',
             fontSize: '14px',
+        },
+        // [공정 1-4] 초고속 송금 완료 영수증 스타일
+        receiptOverlay: {
+            position: 'absolute' as const,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.9)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 10400,
+            borderRadius: '24px',
+            backdropFilter: 'blur(8px)',
+            padding: '16px'
+        },
+        receiptBox: {
+            width: '100%',
+            maxWidth: '390px',
+            background: 'linear-gradient(160deg, #0b132b 0%, #1c2541 60%, #0b132b 100%)',
+            border: '1px solid rgba(16, 185, 129, 0.45)',
+            borderRadius: '20px',
+            padding: '24px 20px',
+            color: '#fff',
+            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.7), 0 0 30px rgba(16, 185, 129, 0.25)',
+            display: 'flex',
+            flexDirection: 'column' as const,
+            gap: '12px',
+            maxHeight: '94%',
+            overflowY: 'auto' as const
+        },
+        receiptHeader: {
+            textAlign: 'center' as const,
+            display: 'flex',
+            flexDirection: 'column' as const,
+            alignItems: 'center',
+            gap: '6px'
+        },
+        receiptSpeedBadge: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            background: 'rgba(16, 185, 129, 0.18)',
+            color: '#34d399',
+            border: '1px solid rgba(16, 185, 129, 0.4)',
+            padding: '5px 12px',
+            borderRadius: '20px',
+            fontSize: '12px',
+            fontWeight: 700
+        },
+        livePulseDot: {
+            width: '8px',
+            height: '8px',
+            backgroundColor: '#10b981',
+            borderRadius: '50%',
+            boxShadow: '0 0 8px #10b981'
+        },
+        receiptTitle: {
+            fontSize: '18px',
+            fontWeight: 800,
+            color: '#f9fafb',
+            margin: '4px 0 0 0'
+        },
+        receiptSubText: {
+            fontSize: '11px',
+            color: '#94a3b8',
+            margin: 0
+        },
+        receiptAmountCard: {
+            background: 'rgba(15, 23, 42, 0.85)',
+            border: '1px solid rgba(255, 215, 0, 0.25)',
+            borderRadius: '14px',
+            padding: '14px',
+            textAlign: 'center' as const
+        },
+        receiptAmountLabel: {
+            fontSize: '11px',
+            color: '#94a3b8',
+            display: 'block',
+            marginBottom: '4px'
+        },
+        receiptAmountValue: {
+            fontSize: '24px',
+            fontWeight: 800,
+            color: '#fbbf24',
+            fontFamily: 'monospace'
+        },
+        receiptDetailsList: {
+            display: 'flex',
+            flexDirection: 'column' as const,
+            gap: '8px',
+            background: 'rgba(0, 0, 0, 0.3)',
+            borderRadius: '12px',
+            padding: '12px',
+            border: '1px solid rgba(255, 255, 255, 0.05)'
+        },
+        receiptDetailRow: {
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '12px',
+            paddingBottom: '6px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.04)'
+        },
+        receiptDetailKey: {
+            color: '#94a3b8',
+            fontSize: '11px'
+        },
+        receiptDetailVal: {
+            color: '#f1f5f9',
+            fontSize: '12px'
+        },
+        receiptMiniCopyBtn: {
+            background: 'rgba(255, 255, 255, 0.08)',
+            border: '1px solid rgba(255, 255, 255, 0.15)',
+            color: '#cbd5e1',
+            borderRadius: '4px',
+            padding: '2px 6px',
+            fontSize: '10px',
+            cursor: 'pointer'
+        },
+        receiptActionGroup: {
+            display: 'flex',
+            flexDirection: 'column' as const,
+            gap: '8px',
+            marginTop: '4px'
+        },
+        receiptCopyAllBtn: {
+            width: '100%',
+            padding: '10px',
+            background: 'rgba(255, 215, 0, 0.15)',
+            color: '#f6d365',
+            border: '1px solid rgba(255, 215, 0, 0.4)',
+            borderRadius: '10px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            fontSize: '13px'
+        },
+        receiptCloseBtn: {
+            width: '100%',
+            padding: '12px',
+            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+            color: '#ffffff',
+            border: 'none',
+            borderRadius: '10px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            fontSize: '14px',
+            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)'
         }
     };
 
@@ -480,6 +779,123 @@ const TransferModal: React.FC<TransferModalProps> = ({
                             >
                                 {currentLanguage === 'ko' ? '확인' : 'Confirm'}
                             </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* [공정 1-4] 초고속 송금 완료 영수증 모달 */}
+                {receiptModal.isOpen && receiptModal.data && (
+                    <div style={styles.receiptOverlay}>
+                        <div style={styles.receiptBox}>
+                            <div style={styles.receiptHeader}>
+                                <div style={styles.receiptSpeedBadge}>
+                                    <span style={styles.livePulseDot}></span>
+                                    ⚡ {receiptModal.data.latencySeconds}초 ({receiptModal.data.latencyMs}ms) - 초고속 전송 완료
+                                </div>
+                                <h3 style={styles.receiptTitle}>
+                                    {currentLanguage === 'ko' ? '초고속 P2P 송금 완료 영수증' : 'P2P Transfer Receipt'}
+                                </h3>
+                                <p style={styles.receiptSubText}>
+                                    {currentLanguage === 'ko' ? '블록체인 메인넷 원장에 즉시 등재 및 6:4 분배 완료되었습니다.' : 'Recorded on Mainnet ledger and 6:4 fee split completed.'}
+                                </p>
+                            </div>
+
+                            <div style={styles.receiptAmountCard}>
+                                <span style={styles.receiptAmountLabel}>
+                                    {currentLanguage === 'ko' ? '전송 수량' : 'Transferred Amount'}
+                                </span>
+                                <div style={styles.receiptAmountValue}>
+                                    {receiptModal.data.amount} <span style={{ fontSize: '15px', color: '#fbbf24' }}>BW</span>
+                                </div>
+                            </div>
+
+                            <div style={styles.receiptDetailsList}>
+                                <div style={styles.receiptDetailRow}>
+                                    <span style={styles.receiptDetailKey}>
+                                        {currentLanguage === 'ko' ? '네트워크 수수료' : 'Network Fee'}
+                                    </span>
+                                    <span style={{ ...styles.receiptDetailVal, color: '#fbbf24', fontWeight: 700 }}>
+                                        {receiptModal.data.fee} BW (고정 / 송신자 부담)
+                                    </span>
+                                </div>
+
+                                <div style={styles.receiptDetailRow}>
+                                    <span style={styles.receiptDetailKey}>
+                                        {currentLanguage === 'ko' ? '백서 6:4 자동 분배' : '6:4 Fee Distribution'}
+                                    </span>
+                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                                        <span style={{ fontSize: '11px', color: '#60a5fa' }}>
+                                            🌱 생태계 조성(60%): +{receiptModal.data.ecosystemFee} BW
+                                        </span>
+                                        <span style={{ fontSize: '11px', color: '#c084fc' }}>
+                                            💻 개발팀 운영(40%): +{receiptModal.data.devFee} BW
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div style={styles.receiptDetailRow}>
+                                    <span style={styles.receiptDetailKey}>
+                                        {currentLanguage === 'ko' ? '수신자 지갑 주소' : 'Recipient Address'}
+                                    </span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#38bdf8' }}>
+                                            {truncateMiddle(receiptModal.data.recipientAddress)}
+                                        </span>
+                                        <button
+                                            style={styles.receiptMiniCopyBtn}
+                                            onClick={() => handleCopyText(receiptModal.data!.recipientAddress, 'RECIPIENT')}
+                                        >
+                                            {copiedField === 'RECIPIENT' ? '✓' : '복사'}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div style={styles.receiptDetailRow}>
+                                    <span style={styles.receiptDetailKey}>
+                                        {currentLanguage === 'ko' ? '트랜잭션 해시' : 'Transaction Hash'}
+                                    </span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#a78bfa' }}>
+                                            {truncateMiddle(receiptModal.data.txHash)}
+                                        </span>
+                                        <button
+                                            style={styles.receiptMiniCopyBtn}
+                                            onClick={() => handleCopyText(receiptModal.data!.txHash, 'TXHASH')}
+                                        >
+                                            {copiedField === 'TXHASH' ? '✓' : '복사'}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div style={styles.receiptDetailRow}>
+                                    <span style={styles.receiptDetailKey}>
+                                        {currentLanguage === 'ko' ? '처리 속도 실측' : 'Measured Speed'}
+                                    </span>
+                                    <span style={{ ...styles.receiptDetailVal, color: '#34d399', fontWeight: 700 }}>
+                                        왕복 {receiptModal.data.latencyMs}ms (서버 검증 {receiptModal.data.serverTimeMs}ms)
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div style={styles.receiptActionGroup}>
+                                <button
+                                    style={styles.receiptCopyAllBtn}
+                                    onClick={() => copyFullReceipt(receiptModal.data!)}
+                                >
+                                    {copiedField === 'FULL_RECEIPT'
+                                        ? (currentLanguage === 'ko' ? '✓ 영수증 복사 완료!' : '✓ Receipt Copied!')
+                                        : (currentLanguage === 'ko' ? '📋 영수증 전체 복사' : '📋 Copy Full Receipt')}
+                                </button>
+                                <button
+                                    style={styles.receiptCloseBtn}
+                                    onClick={() => {
+                                        setReceiptModal({ isOpen: false, data: null });
+                                        onClose();
+                                    }}
+                                >
+                                    {currentLanguage === 'ko' ? '확인 및 닫기' : 'Confirm & Close'}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 )}

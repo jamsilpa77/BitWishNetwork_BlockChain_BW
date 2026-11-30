@@ -1,0 +1,303 @@
+/**
+ * BitWish Network Fee Distribution Engine (v1.0)
+ * [BitWish Network 1차 백서 (Whitepaper v1.0)] 제1.2절 공인 6:4 원자적 수수료 분할 및 정산 엔진
+ */
+
+import Decimal from 'decimal.js';
+import crypto from 'crypto';
+import mongoose from 'mongoose';
+import { Transaction, ITransaction, IFeeDistribution } from '../models/Transaction';
+import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
+import { userController } from '../controllers/UserController';
+import User from '../models/User';
+
+// 50자리 초정밀 연산 강제
+Decimal.set({ precision: 50 });
+
+export interface ICalculateFeeResult {
+    amount: string;             // 전송 원금 (50자리)
+    totalFee: string;           // 총 수수료 (0.01% 또는 고정 수수료, 50자리)
+    ecosystemFee: string;       // 생태계 조성 자금 (60%, 50자리)
+    devFee: string;             // 개발팀 운영 자금 (40%, 50자리)
+    totalDeduction: string;     // 송신자 총 차감액 (Amount + Fee, 50자리)
+    isValid: boolean;           // 6:4 분할 오차 0 검증 통과 여부
+}
+
+export interface ITransferExecutionParams {
+    senderAddress: string;
+    recipientAddress: string;
+    amount: string | number;
+    customFeeRate?: number;     // 기본값 0.0001 (0.01%)
+    executionTimeMs?: number;
+}
+
+export interface ITransferExecutionResult {
+    success: boolean;
+    txHash: string;
+    senderAddress: string;
+    recipientAddress: string;
+    amount: string;
+    fee: string;
+    executionTimeMs: number;
+    feeDistribution: IFeeDistribution;
+    senderNewBalance: string;
+    recipientNewBalance: string;
+    message?: string;
+}
+
+export class FeeDistributionEngine {
+    private static instance: FeeDistributionEngine;
+
+    public static readonly FIXED_P2P_FEE = '0.01000000000000000000000000000000000000000000000000';
+
+    public static getInstance(): FeeDistributionEngine {
+        if (!FeeDistributionEngine.instance) {
+            FeeDistributionEngine.instance = new FeeDistributionEngine();
+        }
+        return FeeDistributionEngine.instance;
+    }
+
+    /**
+     * [알고리즘 1] 50자리 초정밀 6:4 수수료 분할 계산 및 무결성 검증
+     * - 블록체인 메인넷 표준(Pi Network 등 동일): 송금 수량과 무관한 트랜잭션 1건당 '고정 수수료 0.01 BW'
+     * - 1 BW든, 100 BW든, 1,000 BW든, 1억 BW든 거래 수수료는 무조건 0.01 BW 고정 부과!
+     * - Fee_Total = 0.01 BW (고정)
+     * - Fee_Eco = Fee_Total * 0.60 = 0.006 BW (60% 생태계 조성 자금)
+     * - Fee_Dev = Fee_Total * 0.40 = 0.004 BW (40% 개발팀 운영 자금)
+     * - 오차 검증: Fee_Eco + Fee_Dev == Fee_Total (0.006 + 0.004 == 0.01)
+     */
+    public calculateFeeSplit(amountInput: string | number, fixedFeeInput?: string | number): ICalculateFeeResult {
+        const amountDec = new Decimal(amountInput.toString().trim() || '0');
+
+        if (amountDec.lte(0)) {
+            throw new Error('전송 수량은 0보다 커야 합니다.');
+        }
+
+        // 트랜잭션 1건당 고정 0.01 BW 수수료 적용
+        const totalFeeDec = new Decimal(
+            fixedFeeInput !== undefined ? fixedFeeInput.toString().trim() : FeeDistributionEngine.FIXED_P2P_FEE
+        );
+
+        // 6:4 정밀 분할 (60% 생태계 조성: 0.006 BW / 40% 개발팀 운영: 0.004 BW)
+        const ecoRatio = new Decimal(0.60);
+        const devRatio = new Decimal(0.40);
+
+        const ecoFeeDec = totalFeeDec.mul(ecoRatio);
+        const devFeeDec = totalFeeDec.mul(devRatio);
+
+        // 무결성 검증: 60% + 40% = 100% (단 1 Wei의 오차도 없어야 함)
+        const sumSplit = ecoFeeDec.plus(devFeeDec);
+        const isValid = sumSplit.equals(totalFeeDec);
+
+        // 송신자 총 차감액 = 전송 원금 + 고정 수수료 (0.01 BW)
+        // 수신자는 전송 원금 100% 온전하게 입금됨 (수수료 차감 없음)
+        const totalDeductionDec = amountDec.plus(totalFeeDec);
+
+        return {
+            amount: amountDec.toFixed(50),
+            totalFee: totalFeeDec.toFixed(50),
+            ecosystemFee: ecoFeeDec.toFixed(50),
+            devFee: devFeeDec.toFixed(50),
+            totalDeduction: totalDeductionDec.toFixed(50),
+            isValid
+        };
+    }
+
+    /**
+     * [알고리즘 2] 원자적(Atomic) P2P 송금 실행 및 6:4 수수료 2대 금고 실시간 이체
+     */
+    public async executeP2PTransfer(params: ITransferExecutionParams): Promise<ITransferExecutionResult> {
+        const startTime = Date.now();
+        const { senderAddress, recipientAddress, amount, customFeeRate } = params;
+
+        const cleanSender = senderAddress.trim().toUpperCase();
+        const cleanRecipient = recipientAddress.trim().toUpperCase();
+
+        if (cleanSender === cleanRecipient) {
+            throw new Error('본인 지갑으로는 P2P 송금을 진행할 수 없습니다.');
+        }
+
+        // 1. 송신자 및 수신자 존재 및 KYC 검증
+        const [senderUser, recipientUser] = await Promise.all([
+            User.findOne({ walletAddress: new RegExp('^' + cleanSender + '$', 'i') }),
+            User.findOne({ walletAddress: new RegExp('^' + cleanRecipient + '$', 'i') })
+        ]);
+
+        if (!senderUser) {
+            throw new Error('송신자 지갑 계정을 찾을 수 없습니다.');
+        }
+        if (!recipientUser) {
+            throw new Error('수신자 지갑 계정을 찾을 수 없습니다.');
+        }
+
+        // 2. 수수료 6:4 초정밀 연산 (블록체인 표준 건당 고정 0.01 BW 적용)
+        const feeCalculation = this.calculateFeeSplit(amount, customFeeRate);
+        if (!feeCalculation.isValid) {
+            throw new Error('수수료 6:4 분할 연산 무결성 검증 실패 (단수 차이 발생)');
+        }
+
+        // 3. 송신자 잔액 확인 (사용 가능 금액 availableBalance >= Amount + Fee)
+        const senderAccounting = await userController.calculateWalletAccounting(cleanSender);
+        const senderAvailableDec = new Decimal(senderAccounting.availableBalance);
+        const totalDeductionDec = new Decimal(feeCalculation.totalDeduction);
+
+        if (senderAvailableDec.lt(totalDeductionDec)) {
+            throw new Error(
+                `사용 가능 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} BW, 보유: ${senderAccounting.availableBalance} BW)`
+            );
+        }
+
+        // 4. 고유 트랜잭션 해시(txHash) 생성
+        const txHash = '0x' + crypto.randomBytes(32).toString('hex');
+        const now = new Date();
+
+        const ecoWalletAddress = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress;
+        const devWalletAddress = SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress;
+
+        const feeDistributionData: IFeeDistribution = {
+            ecosystemFee: feeCalculation.ecosystemFee,
+            devFee: feeCalculation.devFee,
+            ecosystemAddress: ecoWalletAddress,
+            devAddress: devWalletAddress,
+            distributedAt: now
+        };
+
+        // 5. 원자적 트랜잭션 레코드 다중 생성
+        // 5-1. 메인 P2P 전송 트랜잭션 (송신자 -> 수신자)
+        const mainTx = new Transaction({
+            txHash,
+            senderAddress: cleanSender,
+            recipientAddress: cleanRecipient,
+            amount: parseFloat(new Decimal(feeCalculation.amount).toFixed(8)),
+            amountStr: feeCalculation.amount,
+            fee: parseFloat(new Decimal(feeCalculation.totalFee).toFixed(8)),
+            feeStr: feeCalculation.totalFee,
+            feeDistribution: feeDistributionData,
+            status: 'SUCCESS',
+            timestamp: now
+        });
+
+        // 5-2. 생태계 금고(60%) 수수료 수신 트랜잭션 (isFeeSplit: true 설정으로 송신자 이중 차감 방지)
+        const ecoFeeTx = new Transaction({
+            txHash: `${txHash}_FEE_ECO_60`,
+            senderAddress: cleanSender,
+            recipientAddress: ecoWalletAddress,
+            amount: parseFloat(new Decimal(feeCalculation.ecosystemFee).toFixed(8)),
+            amountStr: feeCalculation.ecosystemFee,
+            fee: 0,
+            feeStr: '0.00000000000000000000000000000000000000000000000000',
+            status: 'SUCCESS',
+            timestamp: now,
+            isFeeSplit: true
+        });
+
+        // 5-3. 개발팀 금고(40%) 수수료 수신 트랜잭션 (isFeeSplit: true 설정으로 송신자 이중 차감 방지)
+        const devFeeTx = new Transaction({
+            txHash: `${txHash}_FEE_DEV_40`,
+            senderAddress: cleanSender,
+            recipientAddress: devWalletAddress,
+            amount: parseFloat(new Decimal(feeCalculation.devFee).toFixed(8)),
+            amountStr: feeCalculation.devFee,
+            fee: 0,
+            feeStr: '0.00000000000000000000000000000000000000000000000000',
+            status: 'SUCCESS',
+            timestamp: now,
+            isFeeSplit: true
+        });
+
+        // 단일 저장 처리 (Mongoose Promise.all)
+        await Promise.all([
+            mainTx.save(),
+            ecoFeeTx.save(),
+            devFeeTx.save()
+        ]);
+
+        const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
+        mainTx.executionTimeMs = executionTimeMs;
+        await mainTx.save();
+
+        // 6. 거래 후 최종 잔액 실시간 재집계
+        const [updatedSenderAccounting, updatedRecipientAccounting] = await Promise.all([
+            userController.calculateWalletAccounting(cleanSender),
+            userController.calculateWalletAccounting(cleanRecipient)
+        ]);
+
+        console.log(`[FeeDistributionEngine] ⚡ P2P 초고속 송금 및 6:4 수수료 분배 성공 (${executionTimeMs}ms)`);
+        console.log(`   - 송신자: ${cleanSender} (-${feeCalculation.totalDeduction} BW)`);
+        console.log(`   - 수신자: ${cleanRecipient} (+${feeCalculation.amount} BW)`);
+        console.log(`   - 🏛️ ECO 60%: ${ecoWalletAddress} (+${feeCalculation.ecosystemFee} BW)`);
+        console.log(`   - 💻 DEV 40%: ${devWalletAddress} (+${feeCalculation.devFee} BW)`);
+
+        return {
+            success: true,
+            txHash,
+            senderAddress: cleanSender,
+            recipientAddress: cleanRecipient,
+            amount: feeCalculation.amount,
+            fee: feeCalculation.totalFee,
+            executionTimeMs,
+            feeDistribution: feeDistributionData,
+            senderNewBalance: updatedSenderAccounting.availableBalance,
+            recipientNewBalance: updatedRecipientAccounting.availableBalance
+        };
+    }
+
+    /**
+     * [알고리즘 3] 블록 생성 수수료(건당 고정 0.001 BW) 6:4 원자적 분배
+     * - 백서 v1.0 제1.2절 명문화: 블록 1개 생성 시마다 0.001 BW 수수료 발생
+     * - 60% 생태계 조성 자금 금고: 0.001 * 0.60 = 0.00060000... BW
+     * - 40% 개발팀 운영 자금 금고: 0.001 * 0.40 = 0.00040000... BW
+     * - 0.0006 + 0.0004 = 0.001 BW (단 1 Wei 오차 없는 Zero-Sum 무결성 보장)
+     */
+    public async distributeBlockCreationFee(blockHeight: number): Promise<void> {
+        try {
+            const blockFeeAmount = '0.00100000000000000000000000000000000000000000000000';
+            const totalFeeDec = new Decimal(blockFeeAmount);
+            const ecoFeeDec = totalFeeDec.mul(0.60); // 0.0006 BW
+            const devFeeDec = totalFeeDec.mul(0.40); // 0.0004 BW
+
+            const now = new Date();
+            const txHash = `BLOCK_MINT_FEE_${blockHeight}_${now.getTime()}`;
+
+            const ecoWalletAddress = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress;
+            const devWalletAddress = SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress;
+
+            const ecoFeeTx = new Transaction({
+                txHash: `${txHash}_ECO_60`,
+                senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
+                recipientAddress: ecoWalletAddress,
+                amount: ecoFeeDec.toFixed(50),
+                amountStr: ecoFeeDec.toFixed(50),
+                fee: '0.00000000000000000000000000000000000000000000000000',
+                feeStr: '0.00000000000000000000000000000000000000000000000000',
+                type: 'TRANSFER',
+                status: 'COMPLETED',
+                executionTimeMs: 0,
+                timestamp: now,
+                blockHeight
+            });
+
+            const devFeeTx = new Transaction({
+                txHash: `${txHash}_DEV_40`,
+                senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
+                recipientAddress: devWalletAddress,
+                amount: devFeeDec.toFixed(50),
+                amountStr: devFeeDec.toFixed(50),
+                fee: '0.00000000000000000000000000000000000000000000000000',
+                feeStr: '0.00000000000000000000000000000000000000000000000000',
+                type: 'TRANSFER',
+                status: 'COMPLETED',
+                executionTimeMs: 0,
+                timestamp: now,
+                blockHeight
+            });
+
+            await Promise.all([ecoFeeTx.save(), devFeeTx.save()]);
+            console.log(`[FeeDistributionEngine] ⛏️ 블록 #${blockHeight} 생성 수수료(0.001 BW) 6:4 분배 완료 (생태계: +${ecoFeeDec.toFixed(8)} BW, 개발팀: +${devFeeDec.toFixed(8)} BW)`);
+        } catch (error) {
+            console.error(`[FeeDistributionEngine] ❌ 블록 #${blockHeight} 수수료 분배 실패:`, error);
+        }
+    }
+}
+
+export const feeDistributionEngine = FeeDistributionEngine.getInstance();

@@ -1,14 +1,74 @@
 import express from 'express';
 import crypto from 'crypto';
 import { Transaction } from '../models/Transaction';
-import { bwChainCore } from '../index'; // Optional: if we want to use the local core
-import axios from 'axios';
+import { feeDistributionEngine } from '../services/FeeDistributionEngine';
+import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
 
 const router = express.Router();
 
 /**
+ * @route POST /api/transactions/calculate-fee
+ * @desc 50자리 초정밀 수수료(0.01%) 및 6:4 원자적 분할 견적 산출 API
+ */
+router.post('/calculate-fee', (req, res) => {
+    try {
+        const { amount } = req.body;
+        if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
+            return res.status(400).json({ success: false, message: '유효한 전송 수량을 입력해 주십시오.' });
+        }
+
+        const feeCalculation = feeDistributionEngine.calculateFeeSplit(amount);
+        return res.status(200).json({
+            success: true,
+            data: {
+                ...feeCalculation,
+                ecosystemTreasuryAddress: SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress,
+                devOperationAddress: SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress
+            }
+        });
+    } catch (error: any) {
+        console.error('[Transaction] calculate-fee error:', error);
+        return res.status(400).json({ success: false, message: error.message || '수수료 계산 중 오류 발생' });
+    }
+});
+
+/**
+ * @route POST /api/transactions/transfer
+ * @desc [공정 1-2] 초고속 P2P 송금 및 6:4 수수료 원자적 자동 분배 API
+ */
+router.post('/transfer', async (req, res) => {
+    const requestStartTime = Date.now();
+    try {
+        const { senderAddress, recipientAddress, amount } = req.body;
+
+        if (!senderAddress || !recipientAddress || amount === undefined) {
+            return res.status(400).json({ success: false, message: '필수 요청 파라미터가 누락되었습니다.' });
+        }
+
+        const executionResult = await feeDistributionEngine.executeP2PTransfer({
+            senderAddress,
+            recipientAddress,
+            amount,
+            executionTimeMs: Date.now() - requestStartTime
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: '초고속 P2P 송금 및 6:4 수수료 분배가 성공적으로 완료되었습니다.',
+            data: executionResult
+        });
+    } catch (error: any) {
+        console.error('[Transaction] P2P Transfer Error:', error);
+        return res.status(400).json({
+            success: false,
+            message: error.message || 'P2P 송금 처리 중 서버 오류가 발생하였습니다.'
+        });
+    }
+});
+
+/**
  * @route POST /api/transactions/record
- * @desc 거래 내역 영구 저장 및 익스플로러 동기화
+ * @desc 거래 내역 영구 저장 (레거시 호환성 유지)
  */
 router.post('/record', async (req, res) => {
     try {
@@ -18,31 +78,18 @@ router.post('/record', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Missing required fields' });
         }
 
-        // 고유 트랜잭션 해시 생성 (실제 블록체인 노드 서명 전 임시/로컬 해시)
         const txHash = '0x' + crypto.randomBytes(32).toString('hex');
 
-        // 1. DB에 거래 내역 영구 저장
         const newTx = new Transaction({
             txHash,
             senderAddress,
             recipientAddress,
-            amount,
-            fee,
+            amount: parseFloat(amount),
+            fee: parseFloat(fee),
             status: 'SUCCESS'
         });
 
         await newTx.save();
-
-        // 2. BW Explorer API로 트랜잭션 해시 전송 (실시간 뱅킹 이체 내역 등록)
-        // 실제 운영 환경에서는 외부/내부 익스플로러 서버 주소로 POST 요청
-        try {
-            // 시뮬레이션: 익스플로러 서버가 5002번 포트라고 가정 (또는 메인넷 API)
-            // await axios.post('http://localhost:5002/api/explorer/broadcast', { txHash, senderAddress, recipientAddress, amount, fee });
-            console.log(`[Explorer Sync] 트랜잭션 해시 전송 완료: ${txHash}`);
-        } catch (explorerError) {
-            console.warn('[Explorer Sync Warning] 익스플로러 서버 통신 지연:', explorerError);
-            // 익스플로러 통신이 실패해도 DB 저장(본 거래)은 유지
-        }
 
         return res.status(200).json({
             success: true,
@@ -55,7 +102,6 @@ router.post('/record', async (req, res) => {
                 timestamp: newTx.timestamp
             }
         });
-
     } catch (error) {
         console.error('[Transaction Error] 거래 기록 중 오류 발생:', error);
         return res.status(500).json({ success: false, message: 'Internal server error' });
@@ -64,7 +110,7 @@ router.post('/record', async (req, res) => {
 
 /**
  * @route GET /api/transactions/latest
- * @desc 익스플로러 화면용 최신 거래 내역 조회 (퍼블릭)
+ * @desc 익스플로러 화면용 최신 거래 내역 조회 (6:4 분배 메타데이터 포함)
  */
 router.get('/latest', async (req, res) => {
     try {
@@ -72,8 +118,8 @@ router.get('/latest', async (req, res) => {
         const transactions = await Transaction.find()
             .sort({ timestamp: -1 })
             .limit(50)
-            .select('txHash senderAddress recipientAddress amount fee timestamp status -_id'); // 몽고DB 내부 _id 제외
-        
+            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs timestamp status -_id');
+
         return res.status(200).json({
             success: true,
             data: transactions

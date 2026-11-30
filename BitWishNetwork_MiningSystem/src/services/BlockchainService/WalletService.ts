@@ -34,6 +34,10 @@ export interface WalletData {
 }
 
 export class WalletService {
+  // [공정 1-1] 백서 v1.0 제1.2절 & 제1.5절 공인 2대 수수료 금고 지갑
+  public static readonly ECOSYSTEM_TREASURY_ADDRESS = 'BWE92E5CA8C72E662D2A890BF22DB0A554C38E4F22';
+  public static readonly DEV_OPERATION_ADDRESS = 'BW59992AC20194AC395CCD90941CE2149A93AAA8D9';
+
   private readonly STORAGE_KEY = 'bw_wallet_data';
   private readonly AUTH_SESSION_KEY = 'bw_auth_session';
   private readonly IP_LIMIT_KEY = 'bw_ip_creation_count';

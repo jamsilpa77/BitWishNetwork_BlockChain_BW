@@ -16,6 +16,7 @@ import KYCManager from './KYCManager';
 import { PartnerManager } from './PartnerManager';
 import HalvingManager from './HalvingManager';
 import ExtensionPolicyManager from './ExtensionPolicyManager';
+import TreasuryManager from './TreasuryManager';
 
 const AdminPage: React.FC = () => {
     // --- [플랫폼 및 전광판 제어용 신규 상태 변수] ---
@@ -1082,6 +1083,12 @@ const AdminPage: React.FC = () => {
                     onClick={() => setActiveTab('communityAdmin')}
                 >
                     💬 BW 커뮤니티 관리
+                </button>
+                <button
+                    className={`admin-tab ${activeTab === 'treasury' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('treasury')}
+                >
+                    🏛️ 재단 트레저리 (6:4)
                 </button>
                 <div className="admin-tab-dropdown-wrapper">
                     <button
@@ -2152,6 +2159,12 @@ const AdminPage: React.FC = () => {
                 {activeTab === 'extensionPolicy' && (
                     <div className="admin-panel animate-fade-in">
                         <ExtensionPolicyManager />
+                    </div>
+                )}
+
+                {activeTab === 'treasury' && (
+                    <div className="admin-panel animate-fade-in">
+                        <TreasuryManager />
                     </div>
                 )}
             </main>

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { splitFee64 } from '../utils/decimalUtil';
 import Decimal from 'decimal.js';
+import { feeDistributionEngine } from './FeeDistributionEngine';
 
 export interface BlockMiningResult {
     success: boolean;
@@ -208,6 +209,9 @@ export class BlockMiningService {
                 },
                 { upsert: true, session } // 세션이 존재하면 트랜잭션에 참여
             );
+
+            // [백서 v1.0 제1.2절 공인] 블록 생성 수수료(건당 고정 0.001 BW) 2대 수수료 금고 지갑(60%:40%) 즉시 실시간 이체
+            await feeDistributionEngine.distributeBlockCreationFee(currentHeight);
 
             // 4단계: 실시간 대시보드 갱신을 위해 현재까지 쌓인 전체 블록 개수를 DB에서 직접 실시간 카운팅
             const totalBlockCount = await this.getTotalBlockCount();

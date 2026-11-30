@@ -1026,6 +1026,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 walletAddress={walletAddress}
                 availableBalance={walletData.availableBalance}
                 currentLanguage={currentLanguage}
+                onSuccess={() => fetchWalletData()}
             />
         </div >
     );

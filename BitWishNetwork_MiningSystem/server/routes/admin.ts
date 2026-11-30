@@ -7,9 +7,12 @@ import BonusRecord from '../models/BonusRecord';
 import User from '../models/User'; // [추가] 가입 정보 조회를 위한 User 모델 추가
 import SystemConfig from '../models/SystemConfig';
 import MonthlySettlement from '../models/MonthlySettlement'; // [추가] 마이그레이션 상태 승격을 위한 모델 추가
+import Transaction from '../models/Transaction';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
 import { saveHalvingConfig, getExtensionPolicy, saveExtensionPolicy } from '../models/SystemConfig';
 import { settlementWorker } from '../cron/SettlementWorker';
+import { systemWalletService } from '../services/SystemWalletService';
+import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
 
 const router = express.Router();
 
@@ -94,6 +97,55 @@ router.get('/dashboard/stats', async (req, res) => {
         return res.status(500).json({
             success: false,
             message: '대시보드 통계 집계 중 오류 발생: ' + (error as any).message
+        });
+    }
+});
+
+/**
+ * [공정 1-3] GET /api/admin/treasury/status
+ * 백서 v1.0 공인 2대 수수료 금고(Treasury) 실시간 모니터링 API
+ * 6:4 분배 현황, 각 금고 실시간 가용 잔액(50자리) 및 누적 집계, 최근 수수료 분배 트랜잭션 로그 반환
+ */
+router.get('/treasury/status', async (req, res) => {
+    try {
+        const stats = await systemWalletService.getTreasuryStats();
+
+        // 최근 6:4 수수료 분배 내역 조회 (최신순 50건)
+        const recentDistributions = await Transaction.find({
+            $or: [
+                { 'feeDistribution.ecosystemFee': { $exists: true, $ne: null } },
+                {
+                    recipientAddress: {
+                        $in: [
+                            SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress,
+                            SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress
+                        ]
+                    }
+                }
+            ]
+        })
+            .sort({ timestamp: -1 })
+            .limit(50)
+            .lean();
+
+        // 수수료 분배 총 건수
+        const totalDistributionCount = await Transaction.countDocuments({
+            'feeDistribution.ecosystemFee': { $exists: true, $ne: null }
+        });
+
+        return res.json({
+            success: true,
+            data: {
+                ...stats,
+                totalDistributionCount,
+                recentDistributions
+            }
+        });
+    } catch (error: any) {
+        console.error('[Admin Treasury Status Error]:', error);
+        return res.status(500).json({
+            success: false,
+            message: '트레저리 현황 집계 중 오류 발생: ' + error.message
         });
     }
 });

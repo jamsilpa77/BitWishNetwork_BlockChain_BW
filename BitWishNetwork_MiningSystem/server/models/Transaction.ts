@@ -1,13 +1,54 @@
-import mongoose from 'mongoose';
+import mongoose, { Schema, Document } from 'mongoose';
 
-const transactionSchema = new mongoose.Schema({
+export interface IFeeDistribution {
+    ecosystemFee: string;       // 생태계 조성 자금 (60%) 50자리 정밀도
+    devFee: string;             // 개발팀 운영 자금 (40%) 50자리 정밀도
+    ecosystemAddress: string;   // 생태계 지갑 주소 (BWE92E5CA8C72E662D2A890BF22DB0A554C38E4F22)
+    devAddress: string;         // 개발팀 지갑 주소 (BW59992AC20194AC395CCD90941CE2149A93AAA8D9)
+    distributedAt: Date;        // 분배 완료 일시
+}
+
+export interface ITransaction extends Document {
+    txHash: string;
+    senderAddress: string;
+    recipientAddress: string;
+    amount: number;
+    amountStr?: string;         // 50자리 초정밀 전송 수량 문자열
+    fee: number;
+    feeStr?: string;            // 50자리 초정밀 총 수수료 문자열
+    executionTimeMs?: number;   // 거래 처리 소요 시간 (밀리초)
+    feeDistribution?: IFeeDistribution; // 6:4 원자적 분배 내역
+    type?: string;              // 거래 유형 ('TRANSFER', 'MINTING' 등)
+    timestamp: Date;
+    status: 'PENDING' | 'SUCCESS' | 'FAILED';
+    blockHeight?: number;
+    isFeeSplit?: boolean;       // 6:4 수수료 분할 입금 트랜잭션 여부 (송신자 이중 차감 방지 플래그)
+}
+
+const transactionSchema = new Schema({
     txHash: { type: String, required: true, unique: true },
-    senderAddress: { type: String, required: true },
-    recipientAddress: { type: String, required: true },
+    senderAddress: { type: String, required: true, index: true },
+    recipientAddress: { type: String, required: true, index: true },
     amount: { type: Number, required: true },
+    amountStr: { type: String },
     fee: { type: Number, required: true },
-    timestamp: { type: Date, default: Date.now },
+    feeStr: { type: String },
+    executionTimeMs: { type: Number, default: 0 },
+    feeDistribution: {
+        ecosystemFee: { type: String },
+        devFee: { type: String },
+        ecosystemAddress: { type: String },
+        devAddress: { type: String },
+        distributedAt: { type: Date, default: Date.now }
+    },
+    timestamp: { type: Date, default: Date.now, index: true },
     status: { type: String, enum: ['PENDING', 'SUCCESS', 'FAILED'], default: 'SUCCESS' },
+    type: { type: String, default: 'TRANSFER' },
+    blockHeight: { type: Number },
+    isFeeSplit: { type: Boolean, default: false, index: true }
+}, {
+    timestamps: true
 });
 
-export const Transaction = mongoose.model('Transaction', transactionSchema);
+export const Transaction = mongoose.model<ITransaction>('Transaction', transactionSchema);
+export default Transaction;
