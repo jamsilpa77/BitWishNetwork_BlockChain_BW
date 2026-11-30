@@ -7,6 +7,9 @@ interface IExtensionPolicy {
     description?: string;
     updatedAt?: string;
     updatedBy?: string;
+    remainingSeconds?: number | null;
+    isExpired?: boolean;
+    serverTime?: string;
 }
 
 const ExtensionPolicyManager: React.FC = () => {
@@ -14,6 +17,10 @@ const ExtensionPolicyManager: React.FC = () => {
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [isSaving, setIsSaving] = useState<boolean>(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+    // [공정 3 신설] 날짜 지정 예약 상태 변수
+    const [inputEndDate, setInputEndDate] = useState<string>('');
+    const [countdownText, setCountdownText] = useState<string>('');
 
     // 정책 조회
     const fetchPolicy = async () => {
@@ -23,6 +30,24 @@ const ExtensionPolicyManager: React.FC = () => {
             const data = await res.json();
             if (data.success && data.data) {
                 setPolicy(data.data);
+                if (data.data.betaEndDate) {
+                    // datetime-local input용 포맷 (YYYY-MM-DDTHH:mm)으로 변환
+                    try {
+                        const d = new Date(data.data.betaEndDate);
+                        if (!isNaN(d.getTime())) {
+                            const y = d.getFullYear();
+                            const m = String(d.getMonth() + 1).padStart(2, '0');
+                            const day = String(d.getDate()).padStart(2, '0');
+                            const hours = String(d.getHours()).padStart(2, '0');
+                            const mins = String(d.getMinutes()).padStart(2, '0');
+                            setInputEndDate(`${y}-${m}-${day}T${hours}:${mins}`);
+                        }
+                    } catch (e) {
+                        setInputEndDate(data.data.betaEndDate);
+                    }
+                } else {
+                    setInputEndDate('');
+                }
             }
         } catch (err: any) {
             setMessage({ type: 'error', text: '정책을 불러오는데 실패했습니다: ' + err.message });
@@ -34,6 +59,118 @@ const ExtensionPolicyManager: React.FC = () => {
     useEffect(() => {
         fetchPolicy();
     }, []);
+
+    // 실시간 D-day 카운트다운 타이머 연동 (1초 주기)
+    useEffect(() => {
+        const updateCountdown = () => {
+            if (!policy || !policy.betaEndDate || !policy.isBetaActive) {
+                setCountdownText('');
+                return;
+            }
+
+            const targetTime = new Date(policy.betaEndDate).getTime();
+            const now = Date.now();
+            const diff = targetTime - now;
+
+            if (diff <= 0) {
+                setCountdownText('⌛ 지정된 종료 시각이 도래하여 정규 10% 자동 전환 대기 중입니다.');
+            } else {
+                const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+                const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+                const secs = Math.floor((diff % (1000 * 60)) / 1000);
+                setCountdownText(`⏳ 베타 종료까지 남은 시간: D-${days} ${hours.toString().padStart(2, '0')}시간 ${mins.toString().padStart(2, '0')}분 ${secs.toString().padStart(2, '0')}초`);
+            }
+        };
+
+        updateCountdown();
+        const interval = setInterval(updateCountdown, 1000);
+        return () => clearInterval(interval);
+    }, [policy]);
+
+    // [공정 3 신설] 예약 날짜 저장 핸들러
+    const handleSaveSchedule = async () => {
+        if (!inputEndDate) {
+            alert('종료 예약 일시를 선택해 주세요.');
+            return;
+        }
+
+        const scheduledDate = new Date(inputEndDate);
+        if (isNaN(scheduledDate.getTime())) {
+            alert('올바른 날짜 형식이 아닙니다.');
+            return;
+        }
+
+        if (!window.confirm(`📅 클로즈 베타 자동 종료 일시를 [${scheduledDate.toLocaleString('ko-KR')}] 로 예약하시겠습니까?\n해당 시각이 되면 백엔드 크론 순찰대가 10% 정규 모드로 무인 자동 전환합니다.`)) {
+            return;
+        }
+
+        setIsSaving(true);
+        setMessage(null);
+
+        try {
+            const res = await fetch('/api/admin/extension/policy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    betaEndDate: scheduledDate.toISOString(),
+                    adminEmail: 'salmani1@naver.com'
+                })
+            });
+
+            const data = await res.json();
+            if (data.success) {
+                setPolicy(data.data);
+                setMessage({
+                    type: 'success',
+                    text: `✅ 클로즈 베타 종료 일시가 [${scheduledDate.toLocaleString('ko-KR')}] 로 안전하게 예약 저장되었습니다.`
+                });
+            } else {
+                setMessage({ type: 'error', text: data.message || '예약 저장에 실패했습니다.' });
+            }
+        } catch (err: any) {
+            setMessage({ type: 'error', text: '서버 통신 오류: ' + err.message });
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    // [공정 3 신설] 예약 일정 해제 핸들러
+    const handleClearSchedule = async () => {
+        if (!window.confirm('예약된 베타 종료 일정을 해제하시겠습니까?\n해제 시 관리자가 수동으로 버튼을 누르기 전까지 30% 베타 모드가 계속 유지됩니다.')) {
+            return;
+        }
+
+        setIsSaving(true);
+        setMessage(null);
+
+        try {
+            const res = await fetch('/api/admin/extension/policy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    betaEndDate: '',
+                    adminEmail: 'salmani1@naver.com'
+                })
+            });
+
+            const data = await res.json();
+            if (data.success) {
+                setPolicy(data.data);
+                setInputEndDate('');
+                setMessage({
+                    type: 'success',
+                    text: '✅ 베타 종료 예약 일정이 해제되었습니다. (수동 제어 모드)'
+                });
+            } else {
+                setMessage({ type: 'error', text: data.message || '예약 해제에 실패했습니다.' });
+            }
+        } catch (err: any) {
+            setMessage({ type: 'error', text: '서버 통신 오류: ' + err.message });
+        } finally {
+            setIsSaving(false);
+        }
+    };
 
     // 모드 전환 핸들러 (30% ↔ 10%)
     const handleToggleMode = async (targetBetaState: boolean) => {
@@ -171,7 +308,110 @@ const ExtensionPolicyManager: React.FC = () => {
                     <div style={{ fontSize: '13px', color: '#334155', lineHeight: '1.6' }}>
                         <div><strong>최종 수정:</strong> {policy?.updatedAt ? new Date(policy.updatedAt).toLocaleString('ko-KR') : '-'}</div>
                         <div><strong>정책 설명:</strong> {policy?.description || '-'}</div>
+                        <div>
+                            <strong>예약된 종료 일시:</strong>{' '}
+                            {policy?.betaEndDate
+                                ? <span style={{ color: '#2563eb', fontWeight: 700 }}>{new Date(policy.betaEndDate).toLocaleString('ko-KR')}</span>
+                                : <span style={{ color: '#94a3b8' }}>미설정 (수동 관리)</span>
+                            }
+                        </div>
                     </div>
+                </div>
+            </div>
+
+            {/* [공정 3 신설] 클로즈 베타 종료 일시 무인 자동화 예약 패널 */}
+            <div style={{
+                background: 'linear-gradient(135deg, rgba(240, 249, 255, 0.8) 0%, rgba(224, 242, 254, 0.5) 100%)',
+                border: '1.5px solid #bae6fd',
+                borderRadius: '12px',
+                padding: '20px',
+                marginBottom: '20px',
+                boxShadow: '0 2px 10px rgba(14, 165, 233, 0.08)'
+            }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+                    <div>
+                        <h3 style={{ margin: 0, fontSize: '16px', color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
+                            📅 클로즈 베타 자동 종료 일시 예약 설정 (무인 크론 감시)
+                        </h3>
+                        <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#0284c7' }}>
+                            종료 일시를 지정하면 해당 시각이 도달했을 때 백엔드 무인 순찰대가 10% 정규 모드로 자동 전환하고 전 사용자 채굴률을 안전하게 강등 조정합니다.
+                        </p>
+                    </div>
+
+                    {countdownText && (
+                        <div style={{
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            background: '#0369a1',
+                            color: '#ffffff',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            letterSpacing: '0.3px',
+                            boxShadow: '0 2px 6px rgba(3, 105, 161, 0.3)'
+                        }}>
+                            {countdownText}
+                        </div>
+                    )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>종료 예정 일시:</label>
+                        <input
+                            type="datetime-local"
+                            value={inputEndDate}
+                            onChange={(e) => setInputEndDate(e.target.value)}
+                            disabled={isSaving}
+                            style={{
+                                padding: '9px 12px',
+                                borderRadius: '8px',
+                                border: '1px solid #94a3b8',
+                                fontSize: '13px',
+                                outline: 'none',
+                                background: '#ffffff',
+                                color: '#1e293b',
+                                fontWeight: 600
+                            }}
+                        />
+                    </div>
+
+                    <button
+                        onClick={handleSaveSchedule}
+                        disabled={isSaving}
+                        style={{
+                            padding: '9px 18px',
+                            borderRadius: '8px',
+                            border: 'none',
+                            background: '#0284c7',
+                            color: '#ffffff',
+                            fontSize: '13px',
+                            fontWeight: 700,
+                            cursor: isSaving ? 'not-allowed' : 'pointer',
+                            boxShadow: '0 2px 6px rgba(2, 132, 199, 0.3)',
+                            transition: 'background 0.2s'
+                        }}
+                    >
+                        {isSaving ? '저장 중...' : '💾 베타 종료 예약 저장'}
+                    </button>
+
+                    {policy?.betaEndDate && (
+                        <button
+                            onClick={handleClearSchedule}
+                            disabled={isSaving}
+                            style={{
+                                padding: '9px 14px',
+                                borderRadius: '8px',
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#64748b',
+                                fontSize: '13px',
+                                fontWeight: 600,
+                                cursor: isSaving ? 'not-allowed' : 'pointer'
+                            }}
+                        >
+                            ✕ 예약 일정 해제
+                        </button>
+                    )}
                 </div>
             </div>
 

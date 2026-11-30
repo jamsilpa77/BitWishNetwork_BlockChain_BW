@@ -14,6 +14,7 @@ import User from '../models/User';
 import MiningState from '../models/MiningState';
 import MonthlySettlement from '../models/MonthlySettlement';
 import BonusRecord from '../models/BonusRecord';
+import { getExtensionPolicy, saveExtensionPolicy } from '../models/SystemConfig';
 
 import { BlockMiningService } from '../services/BlockMiningService';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
@@ -28,6 +29,7 @@ export class SettlementWorker {
         this.initializeMidnightPatrol();
         this.initializeMonthlySnapshot();
         this.initializeMonthlyHalvingSchedule();
+        this.initializeExtensionBetaPatrol();
         this.initializeGlobalBlockHeartbeat();
     }
 
@@ -53,12 +55,14 @@ export class SettlementWorker {
     }
 
     /**
-     * [자정 순찰대] 매일 밤 자정(00:00:00) 15일 타임락 기한 도래 검증 및 LOCKED -> UNLOCKED 전환
+     * [자정 순찰대] 매일 밤 자정(00:00:00 KST) 15일 타임락 기한 도래 검증 및 LOCKED -> UNLOCKED 전환
      */
     private initializeMidnightPatrol(): void {
         cron.schedule('0 0 * * *', async () => {
-            console.log(`[SettlementWorker] 🌙 자정 순찰대 가동: 타임락 15일 만료 유저 전수 검증 시작`);
+            console.log(`[SettlementWorker] 🌙 자정 순찰대 가동(KST): 타임락 15일 만료 유저 전수 검증 시작`);
             await this.executeTimelockRelease();
+        }, {
+            timezone: 'Asia/Seoul' // KST 한국 표준시 엄격 지정
         });
     }
 
@@ -95,6 +99,85 @@ export class SettlementWorker {
         }, {
             timezone: 'Asia/Seoul'
         });
+    }
+
+    /**
+     * [공정 4 신설] 크롬 확장프로그램 베타 종료 일시 무인 감시 순찰대
+     * 매 1분 주기 감시: 예약된 betaEndDate 도래 시 30% -> 10% 정규 모드로 무인 자동 전환
+     */
+    private initializeExtensionBetaPatrol(): void {
+        console.log('🛡️ [SettlementWorker] 크롬 확장프로그램 베타 무인 순찰대(ExtensionBetaPatrol) 기동 완료');
+        cron.schedule('*/1 * * * *', async () => {
+            await this.executeExtensionBetaCheck();
+        });
+    }
+
+    /**
+     * 크롬 확장프로그램 베타 종료 판별 및 10% 일괄 자동 전환 루틴
+     */
+    public async executeExtensionBetaCheck(): Promise<boolean> {
+        try {
+            const policy = await getExtensionPolicy();
+
+            // 베타가 가동 중(30%)이고, 종료 일시(betaEndDate)가 설정되어 있는 경우
+            if (policy.isBetaActive && policy.betaEndDate) {
+                const targetTime = new Date(policy.betaEndDate).getTime();
+                const now = Date.now();
+
+                // 지정 시각 도래 또는 경과 시 무인 자동 전환 가동
+                if (now >= targetTime) {
+                    console.log(`\n═══════════════════════════════════════════════════════════════════════════════`);
+                    console.log(`[ExtensionBetaPatrol] 🚀 크롬 확장프로그램 클로즈 베타 종료 일시 도래 (${policy.betaEndDate})`);
+                    console.log(`[ExtensionBetaPatrol] 🛡️ 30% 베타 모드를 공식 종료하고 10% 정규 운영 모드로 무인 자동 전환을 시작합니다...`);
+
+                    const updatedPolicy = await saveExtensionPolicy({
+                        isBetaActive: false,
+                        description: `크롬 확장프로그램 클로즈 베타가 지정 일시(${policy.betaEndDate})에 무인 자동 종료되어 10% 정규 모드로 전환되었습니다.`
+                    }, 'SYSTEM_PATROL_AUTO');
+
+                    const newTargetRate = updatedPolicy.currentRate; // 0.10
+                    const newTargetRateStr = new Decimal(newTargetRate).toFixed(50);
+
+                    // 전체 활성 마이너들의 extensionBonusRate 및 총 채굴률 일괄 강등 동기화
+                    const activeStates = await MiningState.find({
+                        extensionBonusRate: { $exists: true, $ne: '0.00000000000000000000000000000000000000000000000000' }
+                    });
+
+                    let updatedUserCount = 0;
+                    for (const state of activeStates) {
+                        const currentExt = parseFloat(state.extensionBonusRate || '0');
+                        if (currentExt > 0) {
+                            state.extensionBonusRate = newTargetRateStr;
+
+                            // 채굴률 재계산 (50자리 초정밀 연산)
+                            const baseRate = new Decimal(state.currentBaseRate || '0.25');
+                            const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
+                            const referralRate = new Decimal(state.referralBonusRate || '0');
+                            const partnerRate = state.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                            const extensionRate = new Decimal(newTargetRate);
+
+                            state.currentTotalRate = baseRate
+                                .mul(new Decimal(1).plus(attendanceRate))
+                                .mul(new Decimal(1).plus(referralRate))
+                                .mul(new Decimal(1).plus(partnerRate))
+                                .mul(new Decimal(1).plus(extensionRate))
+                                .toFixed(50);
+
+                            await state.save();
+                            updatedUserCount++;
+                        }
+                    }
+
+                    console.log(`[ExtensionBetaPatrol] ✅ 무인 자동 전환 완료! 전체 활성 마이너 ${updatedUserCount}명 요율 10% 정상 동기화 완료.`);
+                    console.log(`═══════════════════════════════════════════════════════════════════════════════\n`);
+                    return true;
+                }
+            }
+            return false;
+        } catch (error) {
+            console.error('[ExtensionBetaPatrol Error] 확장프로그램 베타 순찰 중 오류 발생:', error);
+            return false;
+        }
     }
 
     /**

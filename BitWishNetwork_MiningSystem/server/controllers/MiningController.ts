@@ -17,6 +17,7 @@ import MonthlySettlement from '../models/MonthlySettlement';
 import Decimal from 'decimal.js';
 import { BlockMiningService } from '../services/BlockMiningService';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
+import { userController } from './UserController';
 
 // 50자리 정밀도 설정
 Decimal.set({ precision: 50 });
@@ -478,25 +479,14 @@ export class MiningController {
                 await miningState.save();
             }
 
-            // [3단계 핵심] 실시간 상태 전환 (LOCKED -> UNLOCKED)
-            const now = new Date();
-            const timelockDuration = 15 * 24 * 60 * 60 * 1000;
-            await MonthlySettlement.updateMany(
-                {
-                    walletAddress,
-                    migrationStatus: 'LOCKED',
-                    settledAt: { $lte: new Date(now.getTime() - timelockDuration) }
-                },
-                { $set: { migrationStatus: 'UNLOCKED' } }
-            );
+            // [공정 1 수복] 50자리 초정밀 회계 정산 엔진 연동 (availableBalance, totalSettledAmount, unlockedSettledAmount, sent/received)
+            const accounting = await userController.calculateWalletAccounting(walletAddress);
+            const totalSettledAmount = new Decimal(accounting.totalSettledAmount);
+            const availableBalanceStr = accounting.availableBalance;
+            const unlockedSettledAmountStr = accounting.unlockedSettledAmount;
 
             // [2단계 핵심] 영구 장부(MonthlySettlement)에서 최신 정산 이력 조회 (대소문자 무시 검색 적용)
-            const miningHistory = await MonthlySettlement.find({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') }).sort({ year: -1, month: -1 });
-
-            // [수복 로직] 과거 모든 정산 내역 전수 합산 (Decimal.js 50자리 정밀도)
-            const totalSettledAmount = miningHistory.reduce((sum: any, item: any) => {
-                return sum.plus(new Decimal(item.totalAmount || '0'));
-            }, new Decimal(0));
+            const miningHistory = await MonthlySettlement.find({ walletAddress: new RegExp('^' + walletAddress.trim() + '$', 'i') }).sort({ year: -1, month: -1 });
 
             // [수복 2차] 랭킹 시스템과 100% 동일한 실시간 보정(LiveBoost) 엔진 가동
             let liveBoostAmount = new Decimal(0);
@@ -528,15 +518,22 @@ export class MiningController {
                 effectiveBaseRate: currentBaseRateStr,
                 user: user ? {
                     ...user.toObject(),
+                    availableBalance: availableBalanceStr,
+                    totalSettledAmount: accounting.totalSettledAmount,
+                    unlockedSettledAmount: unlockedSettledAmountStr,
+                    totalSent: accounting.totalSent,
+                    totalReceived: accounting.totalReceived,
                     referralBonusStorage: bonusRecord?.referralBonusStorage || '0',
                     referralRewardStorage: bonusRecord?.referralRewardStorage || '0',
                     referralList: bonusRecord?.referralList || []
                 } : null,
                 miningState: miningState ? {
                     ...miningState.toObject(),
+                    availableBalance: availableBalanceStr,
                     miningHistory, // 지갑 UI '이중 원장' 표출용 데이터
                     trueLifeTimeMined, // 랭킹과 100% 동기화된 실시간 전체 누적 보상
-                    totalSettledAmount: totalSettledAmount.toString(), // [수복 2차] 순수 과거 정산금 합계 (기준점)
+                    totalSettledAmount: accounting.totalSettledAmount, // [수복 2차] 순수 과거 정산금 합계 (50자리 초정밀)
+                    unlockedSettledAmount: unlockedSettledAmountStr,
                     effectiveBaseRate: currentBaseRateStr
                 } : {
                     isMining: false,
@@ -548,7 +545,9 @@ export class MiningController {
                     partnerStatus: 'NOT_REGISTERED',
                     accumulatedReward: '0',
                     trueLifeTimeMined: '0',
-                    totalSettledAmount: '0',
+                    totalSettledAmount: accounting.totalSettledAmount,
+                    availableBalance: availableBalanceStr,
+                    unlockedSettledAmount: unlockedSettledAmountStr,
                     miningHistory: [],
                     effectiveBaseRate: currentBaseRateStr
                 }

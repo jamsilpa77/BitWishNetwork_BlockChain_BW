@@ -250,7 +250,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
 
                 setWalletData({
                     balance: new Decimal(m?.accumulatedReward || '0'),
-                    availableBalance: new Decimal(m?.availableBalance || '0'),
+                    availableBalance: new Decimal(u?.availableBalance || m?.availableBalance || '0'),
                     referralReward: new Decimal(r?.referralRewardStorage || u?.referralRewardStorage || '0'),
                     referralBonus: new Decimal(r?.referralBonusStorage || u?.referralBonusStorage || '0'),
                     isOTPEnabled: u?.isOTPEnabled || false,

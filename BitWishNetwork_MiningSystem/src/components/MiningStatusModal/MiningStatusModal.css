@@ -527,6 +527,24 @@
     opacity: 0.9;
 }
 
+/* 새로고침 헤더 버튼 및 회전 애니메이션 */
+.refresh-header-btn {
+    transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.refresh-header-btn:hover {
+    background: rgba(255, 255, 255, 0.35) !important;
+}
+
+.refresh-header-btn.rotating {
+    animation: miningModalSpin 0.7s linear infinite;
+}
+
+@keyframes miningModalSpin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
 /* 마이닝 진행 중일 때 시작 버튼 비활성화 스타일 */
 .footer-btn.start.disabled,
 .footer-btn.start:disabled {

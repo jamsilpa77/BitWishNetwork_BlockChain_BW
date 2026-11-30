@@ -12,10 +12,139 @@ import { Request, Response } from 'express';
 import User from '../models/User';
 import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
+import MonthlySettlement from '../models/MonthlySettlement';
+import { Transaction } from '../models/Transaction';
 import Decimal from 'decimal.js';
 import { BlockMiningService } from '../services/BlockMiningService';
 
 export class UserController {
+
+    /**
+     * [공정 1 수복] 사용자 지갑 50자리 초정밀 회계 정산 엔진
+     * - MonthlySettlement UNLOCKED / MIGRATED 전수 합산
+     * - Transaction 입출금 합산 차감/가산
+     * - 15일 타임락 즉시 점검
+     */
+    public async calculateWalletAccounting(walletAddress: string) {
+        const cleanAddress = walletAddress.trim();
+        const addressRegex = new RegExp('^' + cleanAddress + '$', 'i');
+
+        // 1. 유저 조회
+        const user = await User.findOne({ walletAddress: addressRegex });
+
+        // 2. 15일 만료 타임락 즉시 점검 (KYC 승인자 한정)
+        const now = new Date();
+        const timelockDuration = 15 * 24 * 60 * 60 * 1000;
+        const isKycApproved = Boolean(user?.isKycVerified || user?.kycApplication?.status === 'APPROVED');
+
+        if (isKycApproved) {
+            await MonthlySettlement.updateMany(
+                {
+                    walletAddress: addressRegex,
+                    migrationStatus: 'LOCKED',
+                    settledAt: { $lte: new Date(now.getTime() - timelockDuration) }
+                },
+                { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
+            );
+        }
+
+        // 3. 정산 장부(MonthlySettlement) 전수 집계 (50자리 정밀도)
+        const settlements = await MonthlySettlement.find({ walletAddress: addressRegex });
+        let totalSettled = new Decimal(0);
+        let unlockedSettled = new Decimal(0);
+
+        for (const item of settlements) {
+            const itemTotal = new Decimal(item.totalAmount || '0');
+            totalSettled = totalSettled.plus(itemTotal);
+
+            if (item.migrationStatus === 'UNLOCKED' || item.migrationStatus === 'MIGRATED') {
+                unlockedSettled = unlockedSettled.plus(itemTotal);
+            }
+        }
+
+        // 4. P2P 거래 내역(Transaction) 출금/입금 집계 (50자리 정밀도)
+        const sentTxs = await Transaction.find({
+            senderAddress: addressRegex,
+            status: { $in: ['SUCCESS', 'PENDING'] }
+        });
+
+        let totalSent = new Decimal(0);
+        for (const tx of sentTxs) {
+            const amt = new Decimal(tx.amount || 0);
+            const fee = new Decimal(tx.fee || 0);
+            totalSent = totalSent.plus(amt).plus(fee);
+        }
+
+        const receivedTxs = await Transaction.find({
+            recipientAddress: addressRegex,
+            status: 'SUCCESS'
+        });
+
+        let totalReceived = new Decimal(0);
+        for (const tx of receivedTxs) {
+            const amt = new Decimal(tx.amount || 0);
+            totalReceived = totalReceived.plus(amt);
+        }
+
+        // 5. 실 거래 가능한 순수 사용 가능 잔액 (availableBalance) 산출: 0 하한선 보장
+        const availableBalanceDecimal = Decimal.max(
+            0,
+            unlockedSettled.plus(totalReceived).minus(totalSent)
+        );
+
+        return {
+            walletAddress: cleanAddress,
+            availableBalance: availableBalanceDecimal.toFixed(50),
+            totalSettledAmount: totalSettled.toFixed(50),
+            unlockedSettledAmount: unlockedSettled.toFixed(50),
+            totalSent: totalSent.toFixed(50),
+            totalReceived: totalReceived.toFixed(50),
+            user
+        };
+    }
+
+    /**
+     * [공정 1 수복] 사용자 상태 조회 API (/api/user/status/:walletAddress)
+     */
+    public async getUserStatus(req: Request, res: Response): Promise<void> {
+        try {
+            const { walletAddress } = req.params;
+            if (!walletAddress) {
+                res.status(400).json({ success: false, message: 'Wallet address required' });
+                return;
+            }
+
+            const accounting = await this.calculateWalletAccounting(walletAddress);
+            const user = accounting.user;
+
+            if (!user) {
+                res.status(404).json({ success: false, message: 'User not found' });
+                return;
+            }
+
+            const bonusRecord = await BonusRecord.findOne({
+                walletAddress: new RegExp('^' + walletAddress.trim() + '$', 'i')
+            });
+
+            res.status(200).json({
+                success: true,
+                user: {
+                    ...user.toObject(),
+                    availableBalance: accounting.availableBalance,
+                    totalSettledAmount: accounting.totalSettledAmount,
+                    unlockedSettledAmount: accounting.unlockedSettledAmount,
+                    totalSent: accounting.totalSent,
+                    totalReceived: accounting.totalReceived,
+                    referralBonusStorage: bonusRecord?.referralBonusStorage || '0',
+                    referralRewardStorage: bonusRecord?.referralRewardStorage || '0',
+                    referralList: bonusRecord?.referralList || []
+                }
+            });
+        } catch (error) {
+            console.error('[UserController] getUserStatus error:', error);
+            res.status(500).json({ success: false, message: 'Internal server error' });
+        }
+    }
 
     /**
      * 사용자 등록 (지갑 생성 시 호출)

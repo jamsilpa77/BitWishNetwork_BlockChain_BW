@@ -375,6 +375,25 @@ const TransferModal: React.FC<TransferModalProps> = ({
                         </div>
                     ) : (
                         <>
+                            {/* [공정 1 수복] 사용 가능 금액 실시간 표시 카드 */}
+                            <div style={{
+                                backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                                border: '1px solid rgba(59, 130, 246, 0.35)',
+                                borderRadius: '12px',
+                                padding: '12px 16px',
+                                marginBottom: '18px',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center'
+                            }}>
+                                <span style={{ fontSize: '13px', color: '#93c5fd', fontWeight: 600 }}>
+                                    {currentLanguage === 'ko' ? '사용 가능 금액' : 'Available Balance'}
+                                </span>
+                                <span style={{ fontSize: '15px', color: '#60a5fa', fontWeight: 800 }}>
+                                    {precisionCalculator.formatForUI(availableBalance)} <span style={{ fontSize: '12px', color: '#93c5fd' }}>BW</span>
+                                </span>
+                            </div>
+
                             <div style={styles.inputGroup}>
                                 <label style={styles.label}>{p2p.send.addressLabel}</label>
                                 <input

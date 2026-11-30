@@ -953,24 +953,44 @@ router.all('/audit/integrity', async (req, res) => {
 router.get('/extension/policy', async (req, res) => {
     try {
         const policy = await getExtensionPolicy();
+
+        // [공정 2 고도화] KST 기준 남은 시간 및 만료 여부 메타데이터 계산
+        let remainingSeconds = null;
+        let isExpired = false;
+
+        if (policy.betaEndDate) {
+            const endDate = new Date(policy.betaEndDate).getTime();
+            const now = Date.now();
+            remainingSeconds = Math.max(0, Math.floor((endDate - now) / 1000));
+            isExpired = now >= endDate;
+        }
+
         return res.json({
             success: true,
-            data: policy
+            data: {
+                ...policy,
+                remainingSeconds,
+                isExpired,
+                serverTime: new Date().toISOString()
+            }
         });
     } catch (error: any) {
         return res.status(500).json({ success: false, message: '확장프로그램 정책 조회 실패', error: error.message });
     }
 });
 
-// 2. 부스트 모드 변경 (베타 30% ↔ 정규 10% 원클릭 전환 및 기 활성 유저 채굴률 동기화)
+// 2. 부스트 모드 변경 및 베타 종료 예약 일시 저장
 router.post('/extension/policy', async (req, res) => {
     try {
         const { isBetaActive, betaEndDate, description, adminEmail } = req.body;
 
+        const currentPolicy = await getExtensionPolicy();
+        const targetBetaActive = isBetaActive !== undefined ? Boolean(isBetaActive) : currentPolicy.isBetaActive;
+
         const updatedPolicy = await saveExtensionPolicy({
-            isBetaActive: Boolean(isBetaActive),
-            betaEndDate: betaEndDate || '',
-            description: description || (isBetaActive ? '크롬 확장프로그램 클로즈 베타 30% 특전 가동 중' : '크롬 확장프로그램 정규 10% 표준 가동')
+            isBetaActive: targetBetaActive,
+            betaEndDate: betaEndDate !== undefined ? betaEndDate : (currentPolicy.betaEndDate || ''),
+            description: description || (targetBetaActive ? '크롬 확장프로그램 클로즈 베타 30% 특전 가동 중' : '크롬 확장프로그램 정규 10% 표준 가동')
         }, adminEmail || 'salmani1@naver.com');
 
         const newTargetRate = updatedPolicy.currentRate; // 0.30 또는 0.10

@@ -10,6 +10,9 @@ router.post('/register', (req, res) => userController.register(req, res));
 // 로그인 (지갑 복구/인증)
 router.post('/login', (req, res) => userController.login(req, res));
 
+// [공정 1 수복] 사용자 상태 및 50자리 사용 가능 잔액(availableBalance) 조회
+router.get('/status/:walletAddress', (req, res) => userController.getUserStatus(req, res));
+
 /**
  * POST /api/user/code
  * 추천인 코드를 서버 DB(User 컬렉션)에 영구 저장 (Step 2 작업)

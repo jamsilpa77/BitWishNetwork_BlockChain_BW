@@ -156,6 +156,7 @@ export async function saveExtensionPolicy(
     const updatedValue: IExtensionPolicyConfig = {
         ...current,
         ...config,
+        betaEndDate: config.betaEndDate !== undefined ? config.betaEndDate : current.betaEndDate,
         currentRate: config.isBetaActive !== undefined ? (config.isBetaActive ? 0.30 : 0.10) : (config.currentRate !== undefined ? config.currentRate : current.currentRate),
         updatedBy: adminEmail
     };

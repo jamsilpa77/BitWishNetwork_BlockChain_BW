@@ -61,6 +61,7 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
     const [accumulatedReward, setAccumulatedReward] = useState<Decimal>(new Decimal(0));
     const [totalSettledAmount, setTotalSettledAmount] = useState<Decimal>(new Decimal(0));
     const [isAttendanceModalOpen, setIsAttendanceModalOpen] = useState<boolean>(false);
+    const [isRotating, setIsRotating] = useState<boolean>(false);
 
     const [userStats, setUserStats] = useState<UserMiningStats>({
         baseRate: new Decimal(0.25),
@@ -219,6 +220,9 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
         };
 
         initializeData();
+
+        // [공정 1 수복] 사용자가 명시적으로 클릭할 수 있는 새로고침 핸들러
+        (window as any).__bw_refresh_mining_data = initializeData;
 
         // [복구됨] 실시간 관리자 초기화 감지 리스너
         const handleResetSignal = (e: StorageEvent) => {
@@ -456,29 +460,63 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                         <span className="gear-icon">⚙️</span>
                         <h2 className="modal-title">{getTranslation('bonus.title')}</h2>
                     </div>
-                    <button
-                        className="logout-header-button"
-                        onClick={() => {
-                            if (window.confirm('로그아웃 하시겠습니까?')) {
-                                localStorage.removeItem('bw_mining_auth');
-                                window.location.reload();
-                            }
-                        }}
-                        style={{
-                            backgroundColor: '#ff4444',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '4px',
-                            padding: '4px 8px',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: 'bold',
-                            height: '24px',
-                            lineHeight: '16px'
-                        }}
-                    >
-                        Logout
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <button
+                            className={`refresh-header-btn ${isRotating ? 'rotating' : ''}`}
+                            onClick={async (e) => {
+                                e.stopPropagation();
+                                if (isRotating) return;
+                                setIsRotating(true);
+                                try {
+                                    if (typeof (window as any).__bw_refresh_mining_data === 'function') {
+                                        await (window as any).__bw_refresh_mining_data();
+                                    }
+                                } finally {
+                                    setTimeout(() => setIsRotating(false), 700);
+                                }
+                            }}
+                            title="최신 채굴 데이터 즉시 동기화"
+                            style={{
+                                background: 'rgba(255, 255, 255, 0.2)',
+                                border: '1px solid rgba(255, 255, 255, 0.4)',
+                                color: '#ffffff',
+                                borderRadius: '4px',
+                                width: '24px',
+                                height: '24px',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '14px',
+                                fontWeight: 'bold'
+                            }}
+                        >
+                            ↻
+                        </button>
+                        <button
+                            className="logout-header-button"
+                            onClick={() => {
+                                if (window.confirm('로그아웃 하시겠습니까?')) {
+                                    localStorage.removeItem('bw_mining_auth');
+                                    window.location.reload();
+                                }
+                            }}
+                            style={{
+                                backgroundColor: '#ff4444',
+                                color: 'white',
+                                border: 'none',
+                                borderRadius: '4px',
+                                padding: '4px 8px',
+                                cursor: 'pointer',
+                                fontSize: '12px',
+                                fontWeight: 'bold',
+                                height: '24px',
+                                lineHeight: '16px'
+                            }}
+                        >
+                            Logout
+                        </button>
+                    </div>
                 </div>
 
                 <div className="modal-description-text">
