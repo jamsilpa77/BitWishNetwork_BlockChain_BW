@@ -489,6 +489,7 @@ export class MiningController {
             const miningHistory = await MonthlySettlement.find({ walletAddress: new RegExp('^' + walletAddress.trim() + '$', 'i') }).sort({ year: -1, month: -1 });
 
             // [수복 2차] 랭킹 시스템과 100% 동일한 실시간 보정(LiveBoost) 엔진 가동
+            const now = new Date();
             let liveBoostAmount = new Decimal(0);
 
             if (miningState?.isMining) {
