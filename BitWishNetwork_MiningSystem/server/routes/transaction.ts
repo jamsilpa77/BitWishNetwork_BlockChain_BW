@@ -110,12 +110,16 @@ router.post('/record', async (req, res) => {
 
 /**
  * @route GET /api/transactions/latest
- * @desc 익스플로러 화면용 최신 거래 내역 조회 (6:4 분배 메타데이터 포함)
+ * @desc 익스플로러 화면용 최신 거래 내역 조회 (순수 유저 P2P 송금 내역만 표출 / 내부 수수료 분할 트랜잭션 제외)
  */
 router.get('/latest', async (req, res) => {
     try {
-        // 최신 50개의 거래 내역을 시간 역순으로 조회
-        const transactions = await Transaction.find()
+        // [수복] 홈페이지 익스플로러 '실시간 뱅킹 이체 내역'은 순수 유저 간 P2P 송금만 표출 (내부 수수료 분할 및 블록 생성 수수료 제외)
+        const transactions = await Transaction.find({
+            isFeeSplit: { $ne: true },
+            senderAddress: { $ne: 'BITWISH_BLOCK_MINT_GENESIS' },
+            type: { $ne: 'FEE_SPLIT' }
+        })
             .sort({ timestamp: -1 })
             .limit(50)
             .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs timestamp status -_id');

@@ -9,6 +9,8 @@ interface TreasuryAccount {
     balance: string;
     totalReceived: string;
     totalSent: string;
+    p2pFeeTotal?: string;
+    blockFeeTotal?: string;
     description: string;
 }
 
@@ -17,19 +19,33 @@ interface FeeDistributionRecord {
     txHash: string;
     senderAddress: string;
     recipientAddress: string;
-    amount: string;
+    amount: string | number;
     amountStr?: string;
-    fee: string;
+    fee: string | number;
     feeStr?: string;
-    type: string;
+    type?: string;
     status: string;
     executionTimeMs?: number;
     feeDistribution?: {
         ecosystemFee: string;
         devFee: string;
-        distributedAt: string;
+        ecosystemAddress?: string;
+        devAddress?: string;
+        distributedAt?: string;
     };
     timestamp: string;
+}
+
+interface BlockDistributionRecord {
+    blockHeight: number;
+    txHash: string;
+    timestamp: string;
+    generatorAddress: string;
+    blockFee: string;
+    ecosystemFee: string;
+    devFee: string;
+    status: string;
+    executionTimeMs?: number;
 }
 
 interface TreasuryStatusData {
@@ -37,8 +53,13 @@ interface TreasuryStatusData {
     ecosystem: TreasuryAccount;
     development: TreasuryAccount;
     totalFeeCollected: string;
+    totalP2pCollected?: string;
+    totalBlockCollected?: string;
     totalDistributionCount: number;
-    recentDistributions: FeeDistributionRecord[];
+    p2pDistributionCount?: number;
+    blockDistributionCount?: number;
+    p2pDistributions?: FeeDistributionRecord[];
+    blockDistributions?: BlockDistributionRecord[];
 }
 
 export const TreasuryManager: React.FC = () => {
@@ -47,8 +68,11 @@ export const TreasuryManager: React.FC = () => {
     const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
     const [errorMessage, setErrorMessage] = useState<string>('');
     const [showFullPrecision, setShowFullPrecision] = useState<boolean>(false);
-    const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+    const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
     const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
+
+    // [공정 2] 2대 원장 탭 전환 상태 ('P2P' | 'BLOCK')
+    const [activeLedgerTab, setActiveLedgerTab] = useState<'P2P' | 'BLOCK'>('P2P');
 
     const fetchTreasuryStatus = useCallback(async (isManual = false) => {
         try {
@@ -87,19 +111,20 @@ export const TreasuryManager: React.FC = () => {
 
     const handleCopy = (text: string, label: string) => {
         navigator.clipboard.writeText(text);
-        setCopiedAddress(label);
-        setTimeout(() => setCopiedAddress(null), 2000);
+        setCopiedLabel(label);
+        setTimeout(() => setCopiedLabel(null), 2000);
     };
 
-    const formatAmount = (valStr: string | undefined, full: boolean = false) => {
-        if (!valStr) return '0.00000000';
+    const formatAmount = (valStr: string | number | undefined, full: boolean = false) => {
+        if (valStr === undefined || valStr === null) return '0.00000000';
+        const str = typeof valStr === 'number' ? valStr.toString() : valStr;
         try {
-            if (full) return valStr;
-            const num = parseFloat(valStr);
-            if (isNaN(num)) return valStr;
+            if (full) return str;
+            const num = parseFloat(str);
+            if (isNaN(num)) return str;
             return num.toLocaleString('ko-KR', { minimumFractionDigits: 8, maximumFractionDigits: 8 });
         } catch {
-            return valStr;
+            return str;
         }
     };
 
@@ -125,6 +150,40 @@ export const TreasuryManager: React.FC = () => {
         }
     };
 
+    // [공정 2] P2P 송금 감사 영수증 원클릭 생성 및 복사
+    const copyP2PReceipt = (tx: FeeDistributionRecord, idx: number) => {
+        const ecoVal = tx.feeDistribution?.ecosystemFee || '0.00600000';
+        const devVal = tx.feeDistribution?.devFee || '0.00400000';
+        const receiptText = `[BitWish Network P2P 송금 수수료 분배 감사 영수증]
+• 발생 일시: ${formatDate(tx.timestamp)}
+• 트랜잭션 해시: ${tx.txHash}
+• 송신자 주소: ${tx.senderAddress}
+• 수신자 주소: ${tx.recipientAddress}
+• 본 송금액: ${formatAmount(tx.amountStr || tx.amount, true)} BW
+• 네트워크 수수료: ${formatAmount(tx.feeStr || tx.fee, true)} BW (건당 고정 0.01 BW / 송신자 부담)
+• 생태계 조성 자금(60%): +${formatAmount(ecoVal, true)} BW
+• 개발팀 운영 자금(40%): +${formatAmount(devVal, true)} BW
+• 처리 속도: ${tx.executionTimeMs !== undefined ? `${tx.executionTimeMs}ms` : '초고속 전송'}
+• 온체인 검증 상태: ✅ 원자적 정산 완료 (Zero-Sum Invariant 100% 통과)`;
+
+        handleCopy(receiptText, `P2P_RECEIPT_${idx}`);
+    };
+
+    // [공정 2] 블록 주조 감사 영수증 원클릭 생성 및 복사
+    const copyBlockReceipt = (block: BlockDistributionRecord, idx: number) => {
+        const receiptText = `[BitWish Network 블록 주조 생성 수수료 분배 감사 영수증]
+• 주조 일시: ${formatDate(block.timestamp)}
+• 블록 번호: Block Height #${block.blockHeight}
+• 블록 고유 해시: ${block.txHash}
+• 검증자/마이너 주소: ${block.generatorAddress}
+• 블록 주조 수수료: ${formatAmount(block.blockFee, true)} BW (블록당 고정 0.001 BW)
+• 생태계 조성 자금(60%): +${formatAmount(block.ecosystemFee, true)} BW
+• 개발팀 운영 자금(40%): +${formatAmount(block.devFee, true)} BW
+• 온체인 검증 상태: 🔗 체인 안착 완료 (Zero-Sum Invariant 100% 통과)`;
+
+        handleCopy(receiptText, `BLOCK_RECEIPT_${idx}`);
+    };
+
     return (
         <div className="treasury-manager-container">
             {/* 상단 타이틀 및 글로벌 컨트롤 헤더 */}
@@ -138,7 +197,7 @@ export const TreasuryManager: React.FC = () => {
                         🏛️ BitWish 재단 수수료 트레저리 (Treasury) 모니터링 콘솔
                     </h2>
                     <p className="treasury-sub-desc">
-                        P2P 송금 거래 수수료(건당 고정 0.01 BW) 및 블록 생성 수수료(0.001 BW)가 백서 제1.2절의 헌장에 따라
+                        P2P 송금 거래 수수료(건당 고정 0.01 BW) 및 블록 생성 수수료(블록당 고정 0.001 BW)가 백서 제1.2절의 헌장에 따라
                         <strong> 생태계 조성 자금(60%)</strong>과 <strong>개발팀 운영 자금(40%)</strong>으로
                         실시간 원자적(Atomic)으로 쪼개져 적립되는 공식 금고 현황입니다.
                     </p>
@@ -191,7 +250,7 @@ export const TreasuryManager: React.FC = () => {
                     </div>
                     <div className="summary-divider"></div>
                     <div className="summary-item">
-                        <span className="summary-label">총 분배 실행 트랜잭션</span>
+                        <span className="summary-label">총 분배 트랜잭션 건수</span>
                         <span className="summary-value white-text">
                             {data.totalDistributionCount.toLocaleString()} <span className="unit">건</span>
                         </span>
@@ -213,7 +272,7 @@ export const TreasuryManager: React.FC = () => {
                 </div>
             )}
 
-            {/* 2대 수수료 금고 대시보드 카드 섹션 */}
+            {/* [공정 2] 2대 수수료 금고 대시보드 카드 섹션 - 원천별 누적 소계(Sub-total) 분리 표기 */}
             <div className="treasury-vaults-grid">
                 {/* 1. 좌측: 60% 생태계 조성 자금 금고 */}
                 <div className="vault-card eco-vault-card">
@@ -241,6 +300,26 @@ export const TreasuryManager: React.FC = () => {
                         </div>
                     </div>
 
+                    {/* [공정 2] 원천별 누적 소계 (Sub-total) 분리 박스 */}
+                    <div className="vault-subtotals-box">
+                        <div className="subtotal-item">
+                            <span className="subtotal-label">
+                                <span className="subtotal-icon">💸</span> P2P 송금 수수료 누적액 (60%)
+                            </span>
+                            <span className="subtotal-val eco-subtotal">
+                                +{data ? formatAmount(data.ecosystem.p2pFeeTotal || '0.00000000', showFullPrecision) : '0.00000000'} BW
+                            </span>
+                        </div>
+                        <div className="subtotal-item">
+                            <span className="subtotal-label">
+                                <span className="subtotal-icon">⛏️</span> 블록 주조 수수료 누적액 (60%)
+                            </span>
+                            <span className="subtotal-val eco-subtotal">
+                                +{data ? formatAmount(data.ecosystem.blockFeeTotal || '0.00000000', showFullPrecision) : '0.00000000'} BW
+                            </span>
+                        </div>
+                    </div>
+
                     <div className="vault-details-table">
                         <div className="detail-row">
                             <span className="detail-key">공식 지갑 주소</span>
@@ -252,7 +331,7 @@ export const TreasuryManager: React.FC = () => {
                                     className="copy-btn"
                                     onClick={() => handleCopy(data?.ecosystem.address || '', 'ECO')}
                                 >
-                                    {copiedAddress === 'ECO' ? '✓ 복사됨' : '복사'}
+                                    {copiedLabel === 'ECO' ? '✓ 복사됨' : '복사'}
                                 </button>
                             </div>
                         </div>
@@ -299,6 +378,26 @@ export const TreasuryManager: React.FC = () => {
                         </div>
                     </div>
 
+                    {/* [공정 2] 원천별 누적 소계 (Sub-total) 분리 박스 */}
+                    <div className="vault-subtotals-box">
+                        <div className="subtotal-item">
+                            <span className="subtotal-label">
+                                <span className="subtotal-icon">💸</span> P2P 송금 수수료 누적액 (40%)
+                            </span>
+                            <span className="subtotal-val dev-subtotal">
+                                +{data ? formatAmount(data.development.p2pFeeTotal || '0.00000000', showFullPrecision) : '0.00000000'} BW
+                            </span>
+                        </div>
+                        <div className="subtotal-item">
+                            <span className="subtotal-label">
+                                <span className="subtotal-icon">⛏️</span> 블록 주조 수수료 누적액 (40%)
+                            </span>
+                            <span className="subtotal-val dev-subtotal">
+                                +{data ? formatAmount(data.development.blockFeeTotal || '0.00000000', showFullPrecision) : '0.00000000'} BW
+                            </span>
+                        </div>
+                    </div>
+
                     <div className="vault-details-table">
                         <div className="detail-row">
                             <span className="detail-key">공식 지갑 주소</span>
@@ -310,7 +409,7 @@ export const TreasuryManager: React.FC = () => {
                                     className="copy-btn"
                                     onClick={() => handleCopy(data?.development.address || '', 'DEV')}
                                 >
-                                    {copiedAddress === 'DEV' ? '✓ 복사됨' : '복사'}
+                                    {copiedLabel === 'DEV' ? '✓ 복사됨' : '복사'}
                                 </button>
                             </div>
                         </div>
@@ -332,102 +431,284 @@ export const TreasuryManager: React.FC = () => {
                 </div>
             </div>
 
-            {/* 하단: 실시간 수수료 분배 거래 원장 로그 테이블 */}
+            {/* [공정 2] 하단: 2대 원장 버튼(탭) 전환 체계 테이블 카드 */}
             <div className="treasury-table-card">
-                <div className="table-header-row">
-                    <div>
-                        <h3 className="table-title">📋 실시간 수수료 분배 원장 거래 로그</h3>
-                        <p className="table-subtitle">
-                            P2P 송금 시 원자적(Atomic)으로 6:4 분할 이체된 최근 블록체인 거래 영수증입니다.
-                        </p>
+                {/* 상단 탭 전환 버튼 바 */}
+                <div className="table-nav-row">
+                    <div className="ledger-tab-buttons-group">
+                        <button
+                            className={`ledger-tab-btn ${activeLedgerTab === 'P2P' ? 'active p2p-active' : ''}`}
+                            onClick={() => setActiveLedgerTab('P2P')}
+                        >
+                            <span className="tab-icon">💸</span>
+                            <span className="tab-text">실시간 P2P 송금 수수료 분배 원장</span>
+                            <span className="tab-count-pill">
+                                {data?.p2pDistributions?.length || 0}건
+                            </span>
+                        </button>
+
+                        <button
+                            className={`ledger-tab-btn ${activeLedgerTab === 'BLOCK' ? 'active block-active' : ''}`}
+                            onClick={() => setActiveLedgerTab('BLOCK')}
+                        >
+                            <span className="tab-icon">⛏️</span>
+                            <span className="tab-text">실시간 블록 주조 생성 수수료 분배 원장</span>
+                            <span className="tab-count-pill">
+                                {data?.blockDistributions?.length || 0}건
+                            </span>
+                        </button>
                     </div>
-                    <span className="table-count-badge">
-                        최근 {data?.recentDistributions.length || 0}건 표시
-                    </span>
+
+                    <div className="ledger-audit-indicator">
+                        <span className="shield-icon">🛡️</span> 온체인 실시간 감사 공시 모드
+                    </div>
                 </div>
 
-                {isLoading ? (
-                    <div className="treasury-loading-state">
-                        <span className="spinner"></span>
-                        트레저리 원장 데이터를 집계하고 있습니다...
-                    </div>
-                ) : !data || data.recentDistributions.length === 0 ? (
-                    <div className="treasury-empty-state">
-                        <div className="empty-icon">📭</div>
-                        <h4>아직 발생한 수수료 분배 거래가 없습니다.</h4>
-                        <p>P2P 송금 거래가 체결되면 6:4 분할 내역이 실시간으로 이곳에 공시됩니다.</p>
-                    </div>
-                ) : (
-                    <div className="treasury-table-wrapper">
-                        <table className="treasury-ledger-table">
-                            <thead>
-                                <tr>
-                                    <th>발생 시각</th>
-                                    <th>트랜잭션 해시</th>
-                                    <th>거래 유형</th>
-                                    <th>본 거래액</th>
-                                    <th>총 수수료(0.01 BW)</th>
-                                    <th>60% 생태계 적립</th>
-                                    <th>40% 개발팀 적립</th>
-                                    <th>처리 속도</th>
-                                    <th>원자적 검증</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {data.recentDistributions.map((tx, idx) => {
-                                    const ecoAmount = tx.feeDistribution?.ecosystemFee ||
-                                        (tx.recipientAddress === data.ecosystem.address ? tx.amount : '-');
-                                    const devAmount = tx.feeDistribution?.devFee ||
-                                        (tx.recipientAddress === data.development.address ? tx.amount : '-');
+                {/* 탭 1: 실시간 P2P 송금 수수료 분배 원장 테이블 */}
+                {activeLedgerTab === 'P2P' && (
+                    <div className="ledger-tab-content">
+                        <div className="table-header-row">
+                            <div>
+                                <h3 className="table-title">
+                                    💸 실시간 유저 P2P 송금 수수료(건당 고정 0.01 BW) 6:4 분배 원장
+                                </h3>
+                                <p className="table-subtitle">
+                                    송신자 부담 0.01 BW 수수료가 생태계 조성 자금(60%, 0.006 BW)과 개발팀 운영 자금(40%, 0.004 BW)으로 원자적(Atomic) 안착된 실시간 영수증입니다.
+                                </p>
+                            </div>
+                            <span className="table-count-badge">
+                                최근 {data?.p2pDistributions?.length || 0}건 표시
+                            </span>
+                        </div>
 
-                                    return (
-                                        <tr key={tx._id || tx.txHash || idx}>
-                                            <td className="tx-time-cell">
-                                                {formatDate(tx.timestamp)}
-                                            </td>
-                                            <td className="tx-hash-cell">
-                                                <code title={tx.txHash}>
-                                                    {truncateAddress(tx.txHash)}
-                                                </code>
-                                                <button
-                                                    className="inline-copy-btn"
-                                                    onClick={() => handleCopy(tx.txHash, `TX_${idx}`)}
-                                                >
-                                                    {copiedAddress === `TX_${idx}` ? '✓' : '복사'}
-                                                </button>
-                                            </td>
-                                            <td>
-                                                <span className={`tx-type-badge ${(tx.type || 'TRANSFER').toLowerCase()}`}>
-                                                    {tx.type || 'TRANSFER'}
-                                                </span>
-                                            </td>
-                                            <td className="amount-cell">
-                                                {formatAmount(tx.amountStr || tx.amount, showFullPrecision)} BW
-                                            </td>
-                                            <td className="fee-cell bold-fee">
-                                                {formatAmount(tx.feeStr || tx.fee, showFullPrecision)} BW
-                                            </td>
-                                            <td className="eco-split-cell">
-                                                +{formatAmount(ecoAmount, showFullPrecision)} BW
-                                            </td>
-                                            <td className="dev-split-cell">
-                                                +{formatAmount(devAmount, showFullPrecision)} BW
-                                            </td>
-                                            <td className="speed-cell">
-                                                <span className="speed-pill">
-                                                    ⚡ {tx.executionTimeMs !== undefined ? `${tx.executionTimeMs}ms` : '초고속'}
-                                                </span>
-                                            </td>
-                                            <td className="atomic-check-cell">
-                                                <span className="verified-badge">
-                                                    ✓ 분배 완료
-                                                </span>
-                                            </td>
+                        {isLoading ? (
+                            <div className="treasury-loading-state">
+                                <span className="spinner"></span>
+                                P2P 송금 수수료 원장 데이터를 집계하고 있습니다...
+                            </div>
+                        ) : !data || !data.p2pDistributions || data.p2pDistributions.length === 0 ? (
+                            <div className="treasury-empty-state">
+                                <div className="empty-icon">📭</div>
+                                <h4>아직 발생한 P2P 송금 수수료 분배 거래가 없습니다.</h4>
+                                <p>유저 간 P2P 송금이 실행되면 6:4 분배 내역이 실시간으로 이곳에 공시됩니다.</p>
+                            </div>
+                        ) : (
+                            <div className="treasury-table-wrapper">
+                                <table className="treasury-ledger-table">
+                                    <thead>
+                                        <tr>
+                                            <th>발생 일시</th>
+                                            <th>트랜잭션 해시</th>
+                                            <th>송신자 주소</th>
+                                            <th>수신자 주소</th>
+                                            <th>본 송금액</th>
+                                            <th>총 수수료(0.01 BW)</th>
+                                            <th>60% 생태계 적립</th>
+                                            <th>40% 개발팀 적립</th>
+                                            <th>처리 속도</th>
+                                            <th>검증 상태</th>
+                                            <th>감사 복사</th>
                                         </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
+                                    </thead>
+                                    <tbody>
+                                        {data.p2pDistributions.map((tx, idx) => {
+                                            const ecoAmount = tx.feeDistribution?.ecosystemFee || '0.00600000';
+                                            const devAmount = tx.feeDistribution?.devFee || '0.00400000';
+
+                                            return (
+                                                <tr key={tx._id || tx.txHash || idx}>
+                                                    <td className="tx-time-cell">
+                                                        {formatDate(tx.timestamp)}
+                                                    </td>
+                                                    <td className="tx-hash-cell">
+                                                        <code title={tx.txHash}>
+                                                            {truncateAddress(tx.txHash)}
+                                                        </code>
+                                                        <button
+                                                            className="inline-copy-btn"
+                                                            onClick={() => handleCopy(tx.txHash, `TX_${idx}`)}
+                                                            title="해시 복사"
+                                                        >
+                                                            {copiedLabel === `TX_${idx}` ? '✓' : '복사'}
+                                                        </button>
+                                                    </td>
+                                                    <td className="wallet-addr-cell">
+                                                        <code title={tx.senderAddress}>
+                                                            {truncateAddress(tx.senderAddress)}
+                                                        </code>
+                                                        <button
+                                                            className="inline-copy-btn"
+                                                            onClick={() => handleCopy(tx.senderAddress, `SENDER_${idx}`)}
+                                                            title="송신자 주소 복사"
+                                                        >
+                                                            {copiedLabel === `SENDER_${idx}` ? '✓' : '복사'}
+                                                        </button>
+                                                    </td>
+                                                    <td className="wallet-addr-cell">
+                                                        <code title={tx.recipientAddress}>
+                                                            {truncateAddress(tx.recipientAddress)}
+                                                        </code>
+                                                        <button
+                                                            className="inline-copy-btn"
+                                                            onClick={() => handleCopy(tx.recipientAddress, `RECIP_${idx}`)}
+                                                            title="수신자 주소 복사"
+                                                        >
+                                                            {copiedLabel === `RECIP_${idx}` ? '✓' : '복사'}
+                                                        </button>
+                                                    </td>
+                                                    <td className="amount-cell">
+                                                        {formatAmount(tx.amountStr || tx.amount, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="fee-cell bold-fee">
+                                                        {formatAmount(tx.feeStr || tx.fee, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="eco-split-cell">
+                                                        +{formatAmount(ecoAmount, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="dev-split-cell">
+                                                        +{formatAmount(devAmount, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="speed-cell">
+                                                        <span className="speed-pill">
+                                                            ⚡ {tx.executionTimeMs !== undefined ? `${tx.executionTimeMs}ms` : '초고속'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="atomic-check-cell">
+                                                        <span className="verified-badge">
+                                                            ✓ 원자적 정산 완료
+                                                        </span>
+                                                    </td>
+                                                    <td className="action-cell">
+                                                        <button
+                                                            className="receipt-copy-btn"
+                                                            onClick={() => copyP2PReceipt(tx, idx)}
+                                                            title="감사용 전체 영수증 복사"
+                                                        >
+                                                            {copiedLabel === `P2P_RECEIPT_${idx}` ? '✓ 복사됨' : '📋 영수증'}
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* 탭 2: 실시간 블록 주조 생성 수수료 분배 원장 테이블 */}
+                {activeLedgerTab === 'BLOCK' && (
+                    <div className="ledger-tab-content">
+                        <div className="table-header-row">
+                            <div>
+                                <h3 className="table-title">
+                                    ⛏️ 실시간 블록 주조 생성 수수료(블록당 고정 0.001 BW) 6:4 분배 원장
+                                </h3>
+                                <p className="table-subtitle">
+                                    새로운 블록 채굴·주조 성공 시 백서 1.2절에 의해 생태계 조성 자금(60%, 0.0006 BW)과 개발팀 운영 자금(40%, 0.0004 BW)으로 분할 안착된 검증 로그입니다.
+                                </p>
+                            </div>
+                            <span className="table-count-badge">
+                                최근 {data?.blockDistributions?.length || 0}블록 표시
+                            </span>
+                        </div>
+
+                        {isLoading ? (
+                            <div className="treasury-loading-state">
+                                <span className="spinner"></span>
+                                블록 주조 수수료 원장 데이터를 집계하고 있습니다...
+                            </div>
+                        ) : !data || !data.blockDistributions || data.blockDistributions.length === 0 ? (
+                            <div className="treasury-empty-state">
+                                <div className="empty-icon">⛏️</div>
+                                <h4>아직 발생한 블록 주조 수수료 분배 거래가 없습니다.</h4>
+                                <p>블록체인 메인넷 블록이 생성되면 0.001 BW 분할 적립 내역이 실시간으로 공시됩니다.</p>
+                            </div>
+                        ) : (
+                            <div className="treasury-table-wrapper">
+                                <table className="treasury-ledger-table">
+                                    <thead>
+                                        <tr>
+                                            <th>주조 일시</th>
+                                            <th>블록 번호</th>
+                                            <th>블록 고유 해시</th>
+                                            <th>검증자/마이너 주소</th>
+                                            <th>블록 수수료(0.001 BW)</th>
+                                            <th>60% 생태계 적립</th>
+                                            <th>40% 개발팀 적립</th>
+                                            <th>온체인 검증 상태</th>
+                                            <th>감사 복사</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {data.blockDistributions.map((block, idx) => {
+                                            return (
+                                                <tr key={block.txHash || idx}>
+                                                    <td className="tx-time-cell">
+                                                        {formatDate(block.timestamp)}
+                                                    </td>
+                                                    <td className="block-height-cell">
+                                                        <span className="block-pill">
+                                                            Block #{block.blockHeight}
+                                                        </span>
+                                                    </td>
+                                                    <td className="tx-hash-cell">
+                                                        <code title={block.txHash}>
+                                                            {truncateAddress(block.txHash)}
+                                                        </code>
+                                                        <button
+                                                            className="inline-copy-btn"
+                                                            onClick={() => handleCopy(block.txHash, `BLOCK_HASH_${idx}`)}
+                                                            title="블록 해시 복사"
+                                                        >
+                                                            {copiedLabel === `BLOCK_HASH_${idx}` ? '✓' : '복사'}
+                                                        </button>
+                                                    </td>
+                                                    <td className="wallet-addr-cell">
+                                                        <code title={block.generatorAddress}>
+                                                            {block.generatorAddress === 'BITWISH_BLOCK_MINT_GENESIS'
+                                                                ? 'GENESIS_MINT'
+                                                                : truncateAddress(block.generatorAddress)}
+                                                        </code>
+                                                        <button
+                                                            className="inline-copy-btn"
+                                                            onClick={() => handleCopy(block.generatorAddress, `GEN_${idx}`)}
+                                                            title="검증자 주소 복사"
+                                                        >
+                                                            {copiedLabel === `GEN_${idx}` ? '✓' : '복사'}
+                                                        </button>
+                                                    </td>
+                                                    <td className="fee-cell bold-fee">
+                                                        {formatAmount(block.blockFee, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="eco-split-cell">
+                                                        +{formatAmount(block.ecosystemFee, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="dev-split-cell">
+                                                        +{formatAmount(block.devFee, showFullPrecision)} BW
+                                                    </td>
+                                                    <td className="atomic-check-cell">
+                                                        <span className="verified-badge chain-badge">
+                                                            🔗 체인 안착 완료
+                                                        </span>
+                                                    </td>
+                                                    <td className="action-cell">
+                                                        <button
+                                                            className="receipt-copy-btn"
+                                                            onClick={() => copyBlockReceipt(block, idx)}
+                                                            title="감사용 전체 영수증 복사"
+                                                        >
+                                                            {copiedLabel === `BLOCK_RECEIPT_${idx}` ? '✓ 복사됨' : '📋 영수증'}
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

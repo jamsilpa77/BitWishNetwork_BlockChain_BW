@@ -321,7 +321,50 @@
     border: 1px solid rgba(255, 255, 255, 0.05);
     border-radius: 12px;
     padding: 16px 20px;
+    margin-bottom: 14px;
+}
+
+/* [공정 2] 원천별 누적 소계 (Sub-total) 박스 */
+.vault-subtotals-box {
+    background: rgba(10, 16, 30, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 12px 16px;
     margin-bottom: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.subtotal-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.84rem;
+}
+
+.subtotal-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #94a3b8;
+}
+
+.subtotal-icon {
+    font-size: 0.95rem;
+}
+
+.subtotal-val {
+    font-family: monospace;
+    font-weight: 700;
+}
+
+.eco-subtotal {
+    color: #60a5fa;
+}
+
+.dev-subtotal {
+    color: #c084fc;
 }
 
 .balance-label {
@@ -433,6 +476,130 @@
     border-radius: 16px;
     padding: 24px;
     box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25);
+}
+
+/* [공정 2] 2대 원장 탭 내비게이션 바 */
+.table-nav-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.ledger-tab-buttons-group {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.ledger-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-radius: 10px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.03);
+    color: #94a3b8;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ledger-tab-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.ledger-tab-btn.active.p2p-active {
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.22) 0%, rgba(37, 99, 235, 0.32) 100%);
+    border-color: #3b82f6;
+    color: #60a5fa;
+    box-shadow: 0 4px 14px rgba(59, 130, 246, 0.25);
+}
+
+.ledger-tab-btn.active.block-active {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(217, 119, 6, 0.32) 100%);
+    border-color: #f59e0b;
+    color: #fde047;
+    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25);
+}
+
+.tab-icon {
+    font-size: 1.1rem;
+}
+
+.tab-text {
+    font-weight: 700;
+}
+
+.tab-count-pill {
+    background: rgba(0, 0, 0, 0.35);
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    margin-left: 4px;
+}
+
+.ledger-audit-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #10b981;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    padding: 6px 14px;
+    border-radius: 20px;
+}
+
+.block-height-cell {
+    white-space: nowrap;
+}
+
+.block-pill {
+    background: rgba(245, 158, 11, 0.15);
+    color: #f59e0b;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-weight: 700;
+    font-size: 0.82rem;
+}
+
+.chain-badge {
+    background: rgba(56, 189, 248, 0.12) !important;
+    color: #38bdf8 !important;
+    border: 1px solid rgba(56, 189, 248, 0.3) !important;
+}
+
+.receipt-copy-btn {
+    background: rgba(212, 175, 55, 0.12);
+    color: #f6d365;
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+}
+
+.receipt-copy-btn:hover {
+    background: rgba(212, 175, 55, 0.25);
+    color: #ffffff;
+    border-color: #f6d365;
+    transform: translateY(-1px);
 }
 
 .table-header-row {

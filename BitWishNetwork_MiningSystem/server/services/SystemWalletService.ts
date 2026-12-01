@@ -113,6 +113,7 @@ export class SystemWalletService {
 
     /**
      * 2대 수수료 금고 지갑의 실시간 자산 및 통계 현황 집계
+     * [공정 2] 원천별 소계 (P2P 송금 수수료 vs 블록 주조 수수료) 50자리 초정밀 집계
      */
     public async getTreasuryStats() {
         const ecoDef = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60;
@@ -122,6 +123,51 @@ export class SystemWalletService {
             userController.calculateWalletAccounting(ecoDef.walletAddress),
             userController.calculateWalletAccounting(devDef.walletAddress)
         ]);
+
+        // [공정 2] MongoDB 트랜잭션 원장에서 원천별(P2P vs 블록 주조) 실 수신액 정밀 집계
+        const Transaction = (await import('../models/Transaction')).default;
+
+        // 1. 생태계 금고 원천별 소계 집계
+        const ecoTxs = await Transaction.find({
+            recipientAddress: new RegExp('^' + ecoDef.walletAddress.trim() + '$', 'i'),
+            status: { $in: ['SUCCESS', 'COMPLETED'] }
+        }).lean();
+
+        let ecoP2pTotal = new Decimal(0);
+        let ecoBlockTotal = new Decimal(0);
+
+        ecoTxs.forEach(tx => {
+            const amountVal = new Decimal(tx.amountStr || tx.amount || 0);
+            if (tx.senderAddress === 'BITWISH_BLOCK_MINT_GENESIS' || (tx.txHash && tx.txHash.startsWith('BLOCK_MINT_FEE_'))) {
+                ecoBlockTotal = ecoBlockTotal.plus(amountVal);
+            } else {
+                ecoP2pTotal = ecoP2pTotal.plus(amountVal);
+            }
+        });
+
+        // 2. 개발팀 금고 원천별 소계 집계
+        const devTxs = await Transaction.find({
+            recipientAddress: new RegExp('^' + devDef.walletAddress.trim() + '$', 'i'),
+            status: { $in: ['SUCCESS', 'COMPLETED'] }
+        }).lean();
+
+        let devP2pTotal = new Decimal(0);
+        let devBlockTotal = new Decimal(0);
+
+        devTxs.forEach(tx => {
+            const amountVal = new Decimal(tx.amountStr || tx.amount || 0);
+            if (tx.senderAddress === 'BITWISH_BLOCK_MINT_GENESIS' || (tx.txHash && tx.txHash.startsWith('BLOCK_MINT_FEE_'))) {
+                devBlockTotal = devBlockTotal.plus(amountVal);
+            } else {
+                devP2pTotal = devP2pTotal.plus(amountVal);
+            }
+        });
+
+        const totalP2pCollected = ecoP2pTotal.plus(devP2pTotal).toFixed(50);
+        const totalBlockCollected = ecoBlockTotal.plus(devBlockTotal).toFixed(50);
+        const totalFeeCollected = new Decimal(ecoAccounting.totalReceived)
+            .plus(new Decimal(devAccounting.totalReceived))
+            .toFixed(50);
 
         return {
             timestamp: new Date().toISOString(),
@@ -133,6 +179,8 @@ export class SystemWalletService {
                 balance: ecoAccounting.availableBalance,
                 totalReceived: ecoAccounting.totalReceived,
                 totalSent: ecoAccounting.totalSent,
+                p2pFeeTotal: ecoP2pTotal.toFixed(50),
+                blockFeeTotal: ecoBlockTotal.toFixed(50),
                 description: ecoDef.description
             },
             development: {
@@ -143,11 +191,13 @@ export class SystemWalletService {
                 balance: devAccounting.availableBalance,
                 totalReceived: devAccounting.totalReceived,
                 totalSent: devAccounting.totalSent,
+                p2pFeeTotal: devP2pTotal.toFixed(50),
+                blockFeeTotal: devBlockTotal.toFixed(50),
                 description: devDef.description
             },
-            totalFeeCollected: new Decimal(ecoAccounting.totalReceived)
-                .plus(new Decimal(devAccounting.totalReceived))
-                .toFixed(50)
+            totalFeeCollected,
+            totalP2pCollected,
+            totalBlockCollected
         };
     }
 }

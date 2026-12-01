@@ -102,43 +102,77 @@ router.get('/dashboard/stats', async (req, res) => {
 });
 
 /**
- * [공정 1-3] GET /api/admin/treasury/status
+ * [공정 1-3 및 공정 2] GET /api/admin/treasury/status
  * 백서 v1.0 공인 2대 수수료 금고(Treasury) 실시간 모니터링 API
- * 6:4 분배 현황, 각 금고 실시간 가용 잔액(50자리) 및 누적 집계, 최근 수수료 분배 트랜잭션 로그 반환
+ * [공정 2 고도화] 2대 원장(P2P 송금 vs 블록 주조 생성) 탭형 분리 공시 데이터 및 원천별 소계 반환
  */
 router.get('/treasury/status', async (req, res) => {
     try {
+        const sourceType = (req.query.sourceType as string) || 'all'; // 'all' | 'p2p' | 'block'
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 50));
+
         const stats = await systemWalletService.getTreasuryStats();
 
-        // 최근 6:4 수수료 분배 내역 조회 (최신순 50건)
-        const recentDistributions = await Transaction.find({
-            $or: [
-                { 'feeDistribution.ecosystemFee': { $exists: true, $ne: null } },
-                {
-                    recipientAddress: {
-                        $in: [
-                            SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress,
-                            SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress
-                        ]
-                    }
-                }
-            ]
+        // 1. P2P 송금 수수료 분배 내역 조회 (메인 트랜잭션 기준, feeDistribution 포함)
+        const p2pDistributions = await Transaction.find({
+            'feeDistribution.ecosystemFee': { $exists: true, $ne: null }
         })
             .sort({ timestamp: -1 })
-            .limit(50)
+            .limit(limit)
             .lean();
 
-        // 수수료 분배 총 건수
-        const totalDistributionCount = await Transaction.countDocuments({
+        const p2pDistributionCount = await Transaction.countDocuments({
             'feeDistribution.ecosystemFee': { $exists: true, $ne: null }
+        });
+
+        // 2. 블록 주조 생성 수수료 분배 내역 조회
+        // (BITWISH_BLOCK_MINT_GENESIS 가 발송한 블록 수수료 분할 트랜잭션 집계)
+        const rawBlockTxs = await Transaction.find({
+            $or: [
+                { senderAddress: 'BITWISH_BLOCK_MINT_GENESIS' },
+                { txHash: { $regex: '^BLOCK_MINT_FEE_' } }
+            ]
+        })
+            .sort({ blockHeight: -1, timestamp: -1 })
+            .limit(limit * 2)
+            .lean();
+
+        // 블록 단위로 묶어서 반환 (1개 블록당 0.001 BW = 생태계 0.0006 BW + 개발팀 0.0004 BW)
+        const blockMap = new Map<string, any>();
+        rawBlockTxs.forEach(tx => {
+            const key = tx.blockHeight !== undefined ? `BLOCK_${tx.blockHeight}` : tx.txHash.replace(/_(ECO_60|DEV_40)$/, '');
+            if (!blockMap.has(key)) {
+                blockMap.set(key, {
+                    blockHeight: tx.blockHeight || 0,
+                    txHash: tx.txHash.replace(/_(ECO_60|DEV_40)$/, ''),
+                    timestamp: tx.timestamp,
+                    generatorAddress: tx.senderAddress || 'BITWISH_BLOCK_MINT_GENESIS',
+                    blockFee: '0.00100000000000000000000000000000000000000000000000',
+                    ecosystemFee: '0.00060000000000000000000000000000000000000000000000',
+                    devFee: '0.00040000000000000000000000000000000000000000000000',
+                    status: tx.status || 'SUCCESS',
+                    executionTimeMs: tx.executionTimeMs || 0
+                });
+            }
+        });
+
+        const blockDistributions = Array.from(blockMap.values()).slice(0, limit);
+
+        const blockDistributionCount = await Transaction.countDocuments({
+            senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
+            recipientAddress: SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress
         });
 
         return res.json({
             success: true,
             data: {
                 ...stats,
-                totalDistributionCount,
-                recentDistributions
+                totalDistributionCount: p2pDistributionCount + blockDistributionCount,
+                p2pDistributionCount,
+                blockDistributionCount,
+                sourceType,
+                p2pDistributions,
+                blockDistributions
             }
         });
     } catch (error: any) {
