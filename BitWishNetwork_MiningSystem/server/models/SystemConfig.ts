@@ -208,11 +208,16 @@ export async function saveExtensionPolicy(
 export async function getTreasuryPolicy(): Promise<ITreasuryPolicyConfig> {
     const config = await SystemConfig.findOne({ key: TREASURY_POLICY_KEY });
     if (!config || !config.value) {
-        return DEFAULT_TREASURY_POLICY;
+        return { ...DEFAULT_TREASURY_POLICY };
     }
+    const val = config.value;
+    const rawFixedFee = val.fixedTxFee !== undefined && val.fixedTxFee !== null ? String(val.fixedTxFee).trim() : '';
+    const isValidFixedFee = rawFixedFee !== '' && !isNaN(Number(rawFixedFee)) && Number(rawFixedFee) >= 0.01;
     return {
         ...DEFAULT_TREASURY_POLICY,
-        ...config.value,
+        ...val,
+        fixedTxFee: isValidFixedFee ? rawFixedFee : DEFAULT_TREASURY_POLICY.fixedTxFee,
+        blockFeeAmount: val.blockFeeAmount || DEFAULT_TREASURY_POLICY.blockFeeAmount,
         updatedAt: config.updatedAt
     };
 }

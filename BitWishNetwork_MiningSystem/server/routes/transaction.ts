@@ -8,7 +8,7 @@ const router = express.Router();
 
 /**
  * @route POST /api/transactions/calculate-fee
- * @desc 50자리 초정밀 수수료(0.01%) 및 6:4 원자적 분할 견적 산출 API
+ * @desc 50자리 초정밀 건당 고정 수수료(0.01 BW) 및 6:4 원자적 분할 견적 산출 API
  */
 router.post('/calculate-fee', (req, res) => {
     try {
@@ -34,22 +34,27 @@ router.post('/calculate-fee', (req, res) => {
 
 /**
  * @route POST /api/transactions/transfer
- * @desc [공정 1-2] 초고속 P2P 송금 및 6:4 수수료 원자적 자동 분배 API
+ * @desc [공정 1-2 & 공정 5] 보안 5단계 검증 후 초고속 P2P 송금 및 6:4 수수료 원자적 자동 분배 API
  */
 router.post('/transfer', async (req, res) => {
     const requestStartTime = Date.now();
     try {
-        const { senderAddress, recipientAddress, amount, network } = req.body;
+        const { senderAddress, recipientAddress, amount, otpCode, network } = req.body;
         const targetNetwork = network === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 
         if (!senderAddress || !recipientAddress || amount === undefined) {
-            return res.status(400).json({ success: false, message: '필수 요청 파라미터가 누락되었습니다.' });
+            return res.status(400).json({
+                success: false,
+                errorCode: 'MISSING_PARAMETERS',
+                message: '필수 요청 파라미터가 누락되었습니다.'
+            });
         }
 
         const executionResult = await feeDistributionEngine.executeP2PTransfer({
             senderAddress,
             recipientAddress,
             amount,
+            otpCode,
             network: targetNetwork,
             executionTimeMs: Date.now() - requestStartTime
         });
@@ -63,9 +68,11 @@ router.post('/transfer', async (req, res) => {
         });
     } catch (error: any) {
         console.error('[Transaction] P2P Transfer Error:', error);
-        return res.status(400).json({
+        const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+        return res.status(statusCode).json({
             success: false,
-            message: error.message || 'P2P 송금 처리 중 서버 오류가 발생하였습니다.'
+            errorCode: error?.code || 'TRANSFER_FAILED',
+            message: error?.message || 'P2P 송금 처리 중 서버 오류가 발생하였습니다.'
         });
     }
 });

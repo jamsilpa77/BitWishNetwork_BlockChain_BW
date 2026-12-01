@@ -1477,6 +1477,8 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 network={activeNetwork}
                 walletAddress={walletAddress}
                 availableBalance={activeNetwork === 'TESTNET' ? walletData.testnetAvailableBalance : walletData.availableBalance}
+                isKycVerified={walletData.isKycVerified}
+                isOTPEnabled={walletData.isOTPEnabled}
                 currentLanguage={currentLanguage}
                 onSuccess={() => fetchWalletData()}
             />

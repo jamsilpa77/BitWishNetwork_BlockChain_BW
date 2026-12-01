@@ -1310,7 +1310,55 @@ Pi Network(파이코인) 지갑과 똑같이, 가짜 테스트 계정을 새로 
 ==========
 
 
+### 📋 [공정 5] 초정밀 작업 완료 보고서
 
+#### 1. 기존에 무엇이 위험했고 왜 고쳐야 했나요?
+* 이전까지는 송금 화면과 서버 API가 연결되어 송금 자체는 빠르게 실행되었지만, **정작 가장 중요한 3가지 보안 관문(지갑 주소 규격 검사, 송·수신자 KYC 승인 확인, 실시간 Google OTP 6자리 검증)이 서버와 화면 양쪽에서 빠져 있었습니다.**
+* 이 때문에 KYC 승인을 받지 않거나 Google OTP 6자리를 틀리게(또는 빈칸으로) 보내도 메인넷 송금이 통과할 수 있는 보안 공백이 있었고, 다국어 파일 일부에는 구형 표기(`0.01%`)와 한국어 고정 문구도 남아 있었습니다.
+
+---
+
+#### 2. 이번에 구현한 5단계 보안 잠금 및 정책 통일 내역
+
+1. **서버 P2P 송금 엔진 5단계 보안 관문 구축** ([FeeDistributionEngine.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/FeeDistributionEngine.ts), [transaction.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/transaction.ts))
+   * **① 지갑 주소 형식 검증 및 시스템 금고 보호**: 보내는 지갑·받는 지갑 모두 BitWish 공식 규격(`BW` + 40자리 영문·숫자, 총 42자리)인지 검사하고, 자기 자신에게 보내기 및 재단 공식 금고 지갑(`ECOSYSTEM_FEE_60`, `DEV_FEE_40` 등 `isSystemWallet` 계정)으로의 일반 송금을 원천 차단했습니다.
+   * **② 네트워크 분기 (`MAINNET` vs `TESTNET`)**: `MAINNET`(실자산) 요청일 때만 아래 ③·④번 엄격한 보안 심사를 100% 강제하며, `TESTNET`(연습용 `Test-BW`)은 메인넷 자산과 분리된 상태에서 KYC/OTP 면제 규정을 그대로 유지합니다.
+   * **③ 송·수신자 양방향 KYC 승인 검증 (`MAINNET` 필수)**: 보내는 사람(`senderUser.isKycVerified`)과 받는 사람(`recipientUser.isKycVerified`) 모두 KYC 승인을 통과한 회원이어야만 메인넷 송금이 허용됩니다.
+   * **④ Google OTP 6자리 실시간 검증 (`MAINNET` 필수)**: 보내는 회원이 실제로 OTP를 등록했는지(`isOTPEnabled` 및 `otpSecret` 존재) 확인한 뒤, 요청에 담긴 `otpCode` 6자리 숫자를 `speakeasy` TOTP 알고리즘으로 즉시 대조해 불일치하거나 비어 있으면 오류 코드(`OTP_NOT_ENABLED`, `OTP_REQUIRED`, `OTP_INVALID`)와 함께 즉시 거절합니다.
+   * **⑤ 50자리 잔액 확인 및 건당 고정 `0.01 BW` 6:4 분배 통일** ([SystemConfig.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/SystemConfig.ts)): 외부에서 임의 수수료율(`customFeeRate`)을 조작해 넘겨도 무시되며, 거버넌스 정책(`getTreasuryPolicy`)의 고정 수수료 `0.01 BW`만 적용해 `보낼 금액 + 0.01 BW` 잔액 확인 후 수신자 `100%` 입금, 생태계 금고 `0.006 BW`(60%) · 개발팀 금고 `0.004 BW`(40%)로 나누어 기록합니다.
+
+2. **프론트엔드 송금 창 보안 가드 및 4개국어 완전 지원** ([TransferModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/TransferModal.tsx), [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx), [LanguageManager.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/utils/LanguageManager/LanguageManager.ts))
+   * `MyWalletModal`이 보유한 회원의 KYC 승인 여부(`isKycVerified`)와 OTP 등록 여부(`isOTPEnabled`)를 `TransferModal`로 직접 전달하도록 연결했습니다.
+   * 메인넷 송금 창을 열었을 때 KYC나 OTP가 미완료된 회원에게는 **상단 자물쇠 경고 배너**가 즉시 뜨며, 송금 버튼을 눌러도 주소 오류·KYC 미완료·OTP 미등록·OTP 6자리 누락 시 서버 요청 전 단계에서 4개국어 인라인 안내창으로 바로 차단합니다.
+   * `LanguageManager.ts` 4개국어(`ko`, `en`, `ja`, `zh`)에 남아 있던 `0.01%` 표기를 모두 **고정 수수료(`건당 고정` / `Fixed` / `固定`)** 표현으로 통일했고, `TransferModal.tsx`의 영수증 전체 복사 내용·확인 버튼·오류 메시지(`errorCode`별 상세 안내)를 한국어·영어·일본어·중국어 4개국어로 통일했습니다.
+
+---
+
+#### 3. 가시성 · 효율 · 효과 · 환경적 변화
+
+* **👀 가시성 (화면에서 바로 확인되는 변화)**
+  * 메인넷 송금 창 상단에 KYC 또는 OTP가 준비되지 않은 사용자를 위한 **보안 잠금 안내 배너**가 눈에 띄게 표시됩니다.
+  * 수수료 항목이 더 이상 `0.01%`와 `0.01 BW`로 엇갈리지 않고, 4개국어 모두 **`네트워크 수수료 (건당 고정): 0.01000000 BW`** 형태로 일관되게 보입니다.
+* **⚡ 효율 (불필요한 실수 및 고객 문의 감소)**
+  * 잘못된 지갑 주소, OTP 미입력, KYC 미승인 상태에서 송금 버튼을 눌렀을 때 서버까지 갔다 오기 전에 화면에서 즉시 원인을 알려주므로 사용자 혼선과 재시도가 크게 줄어듭니다.
+* **🛡️ 효과 (실제 자산 보호 및 정책 일관성)**
+  * 화면을 우회해서 API(`POST /api/transactions/transfer`)로 직접 공격하더라도 서버가 주소 규격·시스템 금고 보호·양방향 KYC·실시간 6자리 OTP·고정 0.01 BW 수수료·50자리 잔액 6단계를 모두 강제 차단하므로 **무단 송금이나 수수료 우회가 불가능**해집니다.
+* **🌐 환경적 변화 (작업 전 vs 작업 후)**
+  * **작업 전**: 주소 규격·KYC·Google OTP 검증 없이 송금 API가 열려 있던 보안 공백 상태 + 다국어 사전에 `0.01%` 잔재 및 한국어 고정 문구 혼재.
+  * **작업 후**: 메인넷 송금 전 5단계 실명(KYC)·2FA(Google OTP)·규격·잔액 검증 완벽 가동 + 테스트넷(`Test-BW`) 안전 격리 유지 + 4개국어 및 고정 `0.01 BW` 정책 100% 일치.
+
+---
+
+#### 4. 검증 결과 (직접 실행 확인)
+* **타입스크립트 검사**: 백엔드(`server/tsconfig.json`) 및 프론트엔드(`tsc --noEmit`) 오류 0건 통과 (`SERVER_TSC=0 FRONT_TSC=0`)
+* **프로덕션 빌드**: `npm run build` 정상 완료 (`exit code 0`)
+* **실측 통합 보안 테스트 (MongoDB + 실제 `/api/transactions/transfer` 호출, 테스트 데이터는 종료 시 자동 삭제)**:
+  * 잘못된 지갑 주소 차단 확인 (`INVALID_ADDRESS_FORMAT`, `400`)
+  * 시스템 금고 지갑 송금 차단 확인 (`SYSTEM_WALLET_PROTECTED`, `403`)
+  * 송신자 KYC 미승인 차단 (`KYC_REQUIRED_SENDER`, `403`) 및 수신자 KYC 미승인 차단 (`KYC_REQUIRED_RECIPIENT`, `403`) 확인
+  * OTP 미등록 계정 차단 (`OTP_NOT_ENABLED`, `403`), OTP 빈칸 차단 (`OTP_REQUIRED`, `400`), 틀린 OTP 차단 (`OTP_INVALID`, `403`) 확인
+  * 실측 TOTP 6자리 검증 통과 후 `2 BW` 메인넷 송금 성공 확인 (수수료 조작 시도 `customFeeRate: 0.0001`을 무시하고 정확히 `0.01 BW` 고정 적용, 생태계 `0.006 BW` / 개발팀 `0.004 BW` 분할, 송신자 `5.0 -> 2.99 BW` · 수신자 `0 -> 2.0 BW`)
+  * 동일 조건에서 `TESTNET` 모의 송금(`10 Test-BW`)은 OTP 면제 및 `100 -> 89.99 Test-BW` 격리 차감 정상 통과 확인
 
 
 =================================================================================================

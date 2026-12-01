@@ -6,17 +6,33 @@
 import Decimal from 'decimal.js';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import speakeasy from 'speakeasy';
 import { Transaction, ITransaction, IFeeDistribution } from '../models/Transaction';
 import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
 import { userController } from '../controllers/UserController';
 import User from '../models/User';
+import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy } from '../models/SystemConfig';
 
 // 50자리 초정밀 연산 강제
 Decimal.set({ precision: 50 });
 
+export const BW_ADDRESS_REGEX = /^BW[0-9A-Fa-f]{40}$/;
+
+export class TransferSecurityError extends Error {
+    public readonly code: string;
+    public readonly statusCode: number;
+
+    constructor(code: string, statusCode: number, message: string) {
+        super(message);
+        this.name = 'TransferSecurityError';
+        this.code = code;
+        this.statusCode = statusCode;
+    }
+}
+
 export interface ICalculateFeeResult {
     amount: string;             // 전송 원금 (50자리)
-    totalFee: string;           // 총 수수료 (0.01% 또는 고정 수수료, 50자리)
+    totalFee: string;           // 총 수수료 (건당 고정 0.01 BW, 50자리)
     ecosystemFee: string;       // 생태계 조성 자금 (60%, 50자리)
     devFee: string;             // 개발팀 운영 자금 (40%, 50자리)
     totalDeduction: string;     // 송신자 총 차감액 (Amount + Fee, 50자리)
@@ -27,7 +43,8 @@ export interface ITransferExecutionParams {
     senderAddress: string;
     recipientAddress: string;
     amount: string | number;
-    customFeeRate?: number;     // 기본값 0.0001 (0.01%)
+    otpCode?: string;           // [공정 5] 메인넷 실시간 Google OTP 6자리 코드
+    customFeeRate?: number;     // 레거시 호환용 (건당 고정 0.01 BW 정책 우선)
     executionTimeMs?: number;
     network?: 'MAINNET' | 'TESTNET'; // [공정 3-2] 메인넷 / 테스트넷 분기
 }
@@ -50,7 +67,7 @@ export interface ITransferExecutionResult {
 export class FeeDistributionEngine {
     private static instance: FeeDistributionEngine;
 
-    public static readonly FIXED_P2P_FEE = '0.01000000000000000000000000000000000000000000000000';
+    public static readonly FIXED_P2P_FEE = new Decimal(DEFAULT_TREASURY_POLICY.fixedTxFee).toFixed(50);
 
     public static getInstance(): FeeDistributionEngine {
         if (!FeeDistributionEngine.instance) {
@@ -110,41 +127,127 @@ export class FeeDistributionEngine {
      */
     public async executeP2PTransfer(params: ITransferExecutionParams): Promise<ITransferExecutionResult> {
         const startTime = Date.now();
-        const { senderAddress, recipientAddress, amount, customFeeRate } = params;
+        const { senderAddress, recipientAddress, amount, otpCode } = params;
         const targetNetwork: 'MAINNET' | 'TESTNET' = params.network === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 
-        const cleanSender = senderAddress.trim().toUpperCase();
-        const cleanRecipient = recipientAddress.trim().toUpperCase();
+        const cleanSender = String(senderAddress || '').trim().toUpperCase();
+        const cleanRecipient = String(recipientAddress || '').trim().toUpperCase();
 
-        if (cleanSender === cleanRecipient) {
-            throw new Error('본인 지갑으로는 P2P 송금을 진행할 수 없습니다.');
+        // [공정 5 - 1단계] 지갑 주소 규격(/BW + 40자리 Hex/) 및 자기 자신 송금 원천 차단
+        if (!BW_ADDRESS_REGEX.test(cleanSender) || !BW_ADDRESS_REGEX.test(cleanRecipient)) {
+            throw new TransferSecurityError(
+                'INVALID_ADDRESS_FORMAT',
+                400,
+                '유효하지 않은 지갑 주소 형식입니다. (BW로 시작하는 42자리 주소 필요)'
+            );
         }
 
-        // 1. 송신자 및 수신자 존재 검증
+        if (cleanSender === cleanRecipient) {
+            throw new TransferSecurityError(
+                'SELF_TRANSFER_FORBIDDEN',
+                400,
+                '본인 지갑으로는 P2P 송금을 진행할 수 없습니다.'
+            );
+        }
+
+        const ecoDefaultAddr = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress.toUpperCase();
+        const devDefaultAddr = SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress.toUpperCase();
+        if (cleanSender === ecoDefaultAddr || cleanSender === devDefaultAddr ||
+            cleanRecipient === ecoDefaultAddr || cleanRecipient === devDefaultAddr) {
+            throw new TransferSecurityError(
+                'SYSTEM_WALLET_PROTECTED',
+                403,
+                '시스템 금고 지갑은 P2P 송금 대상으로 사용할 수 없습니다.'
+            );
+        }
+
+        // 송신자 및 수신자 DB 계정 존재 검증
         const [senderUser, recipientUser] = await Promise.all([
             User.findOne({ walletAddress: new RegExp('^' + cleanSender + '$', 'i') }),
             User.findOne({ walletAddress: new RegExp('^' + cleanRecipient + '$', 'i') })
         ]);
 
         if (!senderUser) {
-            throw new Error('송신자 지갑 계정을 찾을 수 없습니다.');
+            throw new TransferSecurityError('SENDER_NOT_FOUND', 404, '송신자 지갑 계정을 찾을 수 없습니다.');
         }
         if (!recipientUser) {
-            throw new Error('수신자 지갑 계정을 찾을 수 없습니다.');
+            throw new TransferSecurityError('RECIPIENT_NOT_FOUND', 404, '수신자 지갑 계정을 찾을 수 없습니다.');
         }
 
-        // 2. 수수료 6:4 초정밀 연산 (블록체인 표준 건당 고정 0.01 BW 적용)
-        const feeCalculation = this.calculateFeeSplit(amount, customFeeRate);
+        if (senderUser.isSystemWallet || recipientUser.isSystemWallet) {
+            throw new TransferSecurityError(
+                'SYSTEM_WALLET_PROTECTED',
+                403,
+                '시스템 금고 지갑은 P2P 송금 대상으로 사용할 수 없습니다.'
+            );
+        }
+
+        // [공정 5 - 2/3/4단계] MAINNET 전용 보안 관문 강제 집행 (TESTNET은 조건부 면제)
+        if (targetNetwork === 'MAINNET') {
+            // 3단계: 송·수신자 KYC 승인 검증
+            if (!senderUser.isKycVerified) {
+                throw new TransferSecurityError(
+                    'KYC_REQUIRED_SENDER',
+                    403,
+                    '송신자 KYC 인증이 완료되지 않아 메인넷 송금을 이용할 수 없습니다.'
+                );
+            }
+            if (!recipientUser.isKycVerified) {
+                throw new TransferSecurityError(
+                    'KYC_REQUIRED_RECIPIENT',
+                    403,
+                    '수신자 지갑이 아직 KYC 인증을 완료하지 않아 메인넷 P2P 송금을 받을 수 없습니다.'
+                );
+            }
+
+            // 4단계: Google OTP 활성화 및 6자리 실시간 TOTP 수학적 검증
+            if (!senderUser.isOTPEnabled || !senderUser.otpSecret) {
+                throw new TransferSecurityError(
+                    'OTP_NOT_ENABLED',
+                    403,
+                    'Google OTP 2단계 보안 인증을 먼저 등록해 주십시오.'
+                );
+            }
+
+            const cleanOtp = String(otpCode || '').trim();
+            if (!/^\d{6}$/.test(cleanOtp)) {
+                throw new TransferSecurityError(
+                    'OTP_REQUIRED',
+                    400,
+                    '메인넷 송금을 위해 Google OTP 6자리 숫자 코드를 정확히 입력해 주십시오.'
+                );
+            }
+
+            const isOtpValid = speakeasy.totp.verify({
+                secret: senderUser.otpSecret,
+                encoding: 'base32',
+                token: cleanOtp,
+                window: 1
+            });
+
+            if (!isOtpValid) {
+                throw new TransferSecurityError(
+                    'OTP_INVALID',
+                    403,
+                    'Google OTP 6자리 인증 코드가 일치하지 않거나 만료되었습니다.'
+                );
+            }
+        }
+
+        // [공정 5 - 5단계] 거버넌스 정책 기반 고정 0.01 BW 수수료 및 6:4 초정밀 연산
+        const treasuryPolicy = await getTreasuryPolicy();
+        const fixedPolicyFee = treasuryPolicy.fixedTxFee || DEFAULT_TREASURY_POLICY.fixedTxFee;
+        const feeCalculation = this.calculateFeeSplit(amount, fixedPolicyFee);
         if (!feeCalculation.isValid) {
-            throw new Error('수수료 6:4 분할 연산 무결성 검증 실패 (단수 차이 발생)');
+            throw new TransferSecurityError('FEE_SPLIT_ERROR', 500, '수수료 6:4 분할 연산 무결성 검증 실패 (단수 차이 발생)');
         }
 
         const totalDeductionDec = new Decimal(feeCalculation.totalDeduction);
         const amountDec = new Decimal(feeCalculation.amount);
         const txHash = '0x' + crypto.randomBytes(32).toString('hex');
         const now = new Date();
-        const ecoWalletAddress = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress;
-        const devWalletAddress = SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress;
+        const ecoWalletAddress = treasuryPolicy.ecosystemTreasuryAddress || SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress;
+        const devWalletAddress = treasuryPolicy.devOperationAddress || SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress;
 
         const feeDistributionData: IFeeDistribution = {
             ecosystemFee: feeCalculation.ecosystemFee,
@@ -158,10 +261,6 @@ export class FeeDistributionEngine {
         // [공정 3-2] TESTNET 분기 — Google OTP/KYC 조건부 면제 & 메인넷 실자산/금고 100% 격리
         // ══════════════════════════════════════════════════════════════════════════
         if (targetNetwork === 'TESTNET') {
-            if (senderUser.isSystemWallet || recipientUser.isSystemWallet) {
-                throw new Error('시스템 금고 지갑으로는 테스트넷 송금을 진행할 수 없습니다.');
-            }
-
             const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
             const prevSenderStr = senderUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
             const prevRecipientStr = recipientUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
@@ -170,7 +269,9 @@ export class FeeDistributionEngine {
             const recipientTestnetDec = new Decimal(prevRecipientStr);
 
             if (senderTestnetDec.lt(totalDeductionDec)) {
-                throw new Error(
+                throw new TransferSecurityError(
+                    'INSUFFICIENT_BALANCE',
+                    400,
                     `테스트넷 가용 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} Test-BW, 보유: ${senderTestnetDec.toFixed(8)} Test-BW)`
                 );
             }
@@ -234,7 +335,9 @@ export class FeeDistributionEngine {
         const senderAvailableDec = new Decimal(senderAccounting.availableBalance);
 
         if (senderAvailableDec.lt(totalDeductionDec)) {
-            throw new Error(
+            throw new TransferSecurityError(
+                'INSUFFICIENT_BALANCE',
+                400,
                 `사용 가능 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} BW, 보유: ${senderAccounting.availableBalance} BW)`
             );
         }

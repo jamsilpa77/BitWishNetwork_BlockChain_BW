@@ -31,9 +31,13 @@ interface TransferModalProps {
     network?: 'MAINNET' | 'TESTNET';
     walletAddress: string;
     availableBalance: Decimal;
+    isKycVerified?: boolean;
+    isOTPEnabled?: boolean;
     currentLanguage: string;
     onSuccess?: () => void;
 }
+
+const BW_ADDRESS_REGEX = /^BW[0-9A-Fa-f]{40}$/;
 
 const TransferModal: React.FC<TransferModalProps> = ({
     isOpen,
@@ -42,6 +46,8 @@ const TransferModal: React.FC<TransferModalProps> = ({
     network = 'MAINNET',
     walletAddress,
     availableBalance,
+    isKycVerified,
+    isOTPEnabled,
     currentLanguage,
     onSuccess
 }) => {
@@ -185,27 +191,139 @@ const TransferModal: React.FC<TransferModalProps> = ({
     const copyFullReceipt = (receipt: ReceiptData) => {
         const rUnit = receipt.network === 'TESTNET' ? 'Test-BW' : 'BW';
         const headerLine = receipt.network === 'TESTNET'
-            ? '[BitWish Testnet 모의 P2P 송금 영수증]'
-            : '[BitWish Network 초고속 P2P 송금 영수증]';
+            ? tLocal({
+                ko: '[BitWish Testnet 모의 P2P 송금 영수증]',
+                en: '[BitWish Testnet P2P Transfer Receipt]',
+                ja: '[BitWish Testnet P2P送金レシート]',
+                zh: '[BitWish Testnet P2P转账收据]'
+            })
+            : tLocal({
+                ko: '[BitWish Network 초고속 P2P 송금 영수증]',
+                en: '[BitWish Network P2P Transfer Receipt]',
+                ja: '[BitWish Network P2P送金レシート]',
+                zh: '[BitWish Network P2P转账收据]'
+            });
+        const speedLabel = tLocal({ ko: '처리 속도', en: 'Speed', ja: '処理速度', zh: '处理速度' });
+        const secUnit = tLocal({ ko: '초', en: 's', ja: '秒', zh: '秒' });
+        const doneWord = tLocal({ ko: '완료', en: 'done', ja: '完了', zh: '完成' });
+        const amountLabel = tLocal({ ko: '송금 금액', en: 'Amount', ja: '送金額', zh: '转账金额' });
+        const feeTitle = tLocal({ ko: '네트워크 수수료', en: 'Network Fee', ja: 'ネットワーク手数料', zh: '网络手续费' });
+        const feeDesc = tLocal({ ko: '건당 고정 0.01', en: 'Fixed 0.01', ja: '固定 0.01', zh: '固定 0.01' });
+        const splitTitle = tLocal({ ko: '재단 6:4 분배 기준', en: '6:4 Fee Split', ja: '6:4 分配基準', zh: '6:4 手续费分配' });
+        const ecoTitle = tLocal({ ko: '생태계 조성 자금(60%)', en: 'Ecosystem Fund(60%)', ja: 'エコシステム基金(60%)', zh: '生态建设基金(60%)' });
+        const devTitle = tLocal({ ko: '개발팀 운영 자금(40%)', en: 'Development Fund(40%)', ja: '開発運営資金(40%)', zh: '开发运营资金(40%)' });
+        const hashTitle = tLocal({ ko: '트랜잭션 해시', en: 'Tx Hash', ja: 'TXハッシュ', zh: '交易哈希' });
+        const senderTitle = tLocal({ ko: '송신자 지갑', en: 'Sender', ja: '送金者', zh: '发送方' });
+        const recipientTitle = tLocal({ ko: '수신자 지갑', en: 'Recipient', ja: '受取人', zh: '接收方' });
+        const timeTitle = tLocal({ ko: '체결 일시', en: 'Timestamp', ja: '締結日時', zh: '成交时间' });
+        const localeCode = currentLanguage === 'en' ? 'en-US' : currentLanguage === 'ja' ? 'ja-JP' : currentLanguage === 'zh' ? 'zh-CN' : 'ko-KR';
+
         const text = `${headerLine}
-⚡ 처리 속도: ${receipt.latencySeconds}초 (${receipt.latencyMs}ms 완료)
-💸 송금 금액: ${receipt.amount} ${rUnit}
-🏷️ 네트워크 수수료: 0.01000000 ${rUnit} (건당 고정 0.01 ${rUnit} / 송신자 부담)
-🏛️ 재단 6:4 분배 기준:
-  - 🌱 생태계 조성 자금(60%): +${receipt.ecosystemFee} ${rUnit}
-  - 💻 개발팀 운영 자금(40%): +${receipt.devFee} ${rUnit}
-🔗 트랜잭션 해시: ${receipt.txHash}
-📤 송신자 지갑: ${receipt.senderAddress}
-📥 수신자 지갑: ${receipt.recipientAddress}
-🕒 체결 일시: ${new Date(receipt.timestamp).toLocaleString('ko-KR')}`;
+⚡ ${speedLabel}: ${receipt.latencySeconds}${secUnit} (${receipt.latencyMs}ms ${doneWord})
+💸 ${amountLabel}: ${receipt.amount} ${rUnit}
+🏷️ ${feeTitle}: 0.01000000 ${rUnit} (${feeDesc} ${rUnit})
+🏛️ ${splitTitle}:
+  - 🌱 ${ecoTitle}: +${receipt.ecosystemFee} ${rUnit}
+  - 💻 ${devTitle}: +${receipt.devFee} ${rUnit}
+🔗 ${hashTitle}: ${receipt.txHash}
+📤 ${senderTitle}: ${receipt.senderAddress}
+📥 ${recipientTitle}: ${receipt.recipientAddress}
+🕒 ${timeTitle}: ${new Date(receipt.timestamp).toLocaleString(localeCode)}`;
         navigator.clipboard.writeText(text);
         setCopiedField('FULL_RECEIPT');
         setTimeout(() => setCopiedField(null), 2000);
     };
 
-    // [공정 1-4 & 공정 3-4] 초고속 P2P 송금 실행 및 왕복 시간(ms) 실측 함수
+    const translateTransferError = (errorCode?: string, fallbackMsg?: string): string => {
+        const errorMap: Record<string, Record<string, string>> = {
+            INVALID_ADDRESS_FORMAT: {
+                ko: '유효하지 않은 BW 지갑 주소 형식입니다. (BW로 시작하는 42자리 주소 필요)',
+                en: 'Invalid BW wallet address format. (42 chars starting with BW required)',
+                ja: '無効なBWウォレットアドレス形式です。(BWで始まる42文字が必要)',
+                zh: '无效的 BW 钱包地址格式。(需要以 BW 开头的42位地址)'
+            },
+            SELF_TRANSFER_FORBIDDEN: {
+                ko: '본인 지갑으로는 P2P 송금을 진행할 수 없습니다.',
+                en: 'Cannot transfer to your own wallet address.',
+                ja: 'ご自身のウォレットにはP2P送金できません。',
+                zh: '不能向自己的钱包地址进行P2P转账。'
+            },
+            SYSTEM_WALLET_PROTECTED: {
+                ko: '시스템 금고 지갑은 P2P 송금 대상으로 사용할 수 없습니다.',
+                en: 'System treasury wallets cannot be used for P2P transfers.',
+                ja: 'システム金庫ウォレットにはP2P送金できません。',
+                zh: '系统金库钱包不能用于P2P转账。'
+            },
+            SENDER_NOT_FOUND: {
+                ko: '송신자 지갑 계정을 찾을 수 없습니다.',
+                en: 'Sender wallet account not found.',
+                ja: '送金者ウォレットアカウントが見つかりません。',
+                zh: '未找到发送方钱包账户。'
+            },
+            RECIPIENT_NOT_FOUND: {
+                ko: '수신자 지갑 계정을 찾을 수 없습니다. 주소를 다시 확인해 주십시오.',
+                en: 'Recipient wallet account not found. Please check the address.',
+                ja: '受取人のウォレットアカウントが見つかりません。アドレスをご確認ください。',
+                zh: '未找到接收方钱包账户，请重新核对地址。'
+            },
+            KYC_REQUIRED_SENDER: {
+                ko: '송신자 KYC 인증이 완료되지 않아 메인넷 P2P 송금을 이용할 수 없습니다.',
+                en: 'Sender KYC verification is required for Mainnet P2P transfers.',
+                ja: '送金者のKYC承認が完了していないため、メインネットP2P送金をご利用いただけません。',
+                zh: '发送方尚未完成KYC认证，无法使用主网P2P转账。'
+            },
+            KYC_REQUIRED_RECIPIENT: {
+                ko: '수신자 지갑이 아직 KYC 인증을 완료하지 않아 메인넷 송금을 받을 수 없습니다.',
+                en: 'Recipient wallet has not completed KYC verification yet.',
+                ja: '受取人のウォレットがまだKYC承認を完了していないため、メインネット送金を受け取れません。',
+                zh: '接收方钱包尚未完成KYC认证，无法接收主网转账。'
+            },
+            OTP_NOT_ENABLED: {
+                ko: 'Google OTP 2단계 보안 인증을 먼저 등록해 주십시오.',
+                en: 'Please enable Google OTP 2FA security first.',
+                ja: '先にGoogle OTP 2段階認証を設定してください。',
+                zh: '请先绑定 Google OTP 双重安全验证。'
+            },
+            OTP_REQUIRED: {
+                ko: '메인넷 송금을 위해 Google OTP 6자리 숫자 코드를 정확히 입력해 주십시오.',
+                en: 'Please enter a valid 6-digit Google OTP code for Mainnet transfer.',
+                ja: 'メインネット送金のため、Google OTP 6桁の数字コードを正確に入力してください。',
+                zh: '主网转账需要输入正确的6位 Google OTP 数字验证码。'
+            },
+            OTP_INVALID: {
+                ko: 'Google OTP 6자리 인증 코드가 일치하지 않거나 만료되었습니다.',
+                en: 'Google OTP 6-digit code is incorrect or expired.',
+                ja: 'Google OTP 6桁の認証コードが一致しないか、有効期限が切れています。',
+                zh: 'Google OTP 6位验证码不匹配或已过期。'
+            }
+        };
+
+        if (errorCode && errorMap[errorCode]) {
+            return tLocal(errorMap[errorCode]);
+        }
+        return fallbackMsg || tLocal({
+            ko: '송금 처리에 실패했습니다.',
+            en: 'Transfer failed.',
+            ja: '送金処理に失敗しました。',
+            zh: '转账处理失败。'
+        });
+    };
+
+    // [공정 1-4, 공정 3-4, 공정 5] 보안 5단계 검증 + 초고속 P2P 송금 실행 함수
     const handleSend = async () => {
         if (type !== 'send') return;
+
+        // [공정 5] 메인넷 송금 시 송신자 KYC·Google OTP 사전 보안 상태 검증
+        if (!isTestnet) {
+            if (isKycVerified === false) {
+                setAlertModal({ isOpen: true, message: translateTransferError('KYC_REQUIRED_SENDER') });
+                return;
+            }
+            if (isOTPEnabled === false) {
+                setAlertModal({ isOpen: true, message: translateTransferError('OTP_NOT_ENABLED') });
+                return;
+            }
+        }
 
         const cleanRecipient = recipientAddress.trim().toUpperCase();
         if (!cleanRecipient) {
@@ -221,16 +339,18 @@ const TransferModal: React.FC<TransferModalProps> = ({
             return;
         }
 
+        if (!BW_ADDRESS_REGEX.test(cleanRecipient)) {
+            setAlertModal({ isOpen: true, message: translateTransferError('INVALID_ADDRESS_FORMAT') });
+            return;
+        }
+
         if (cleanRecipient === walletAddress.trim().toUpperCase()) {
-            setAlertModal({
-                isOpen: true,
-                message: tLocal({
-                    ko: '본인 지갑으로는 P2P 송금을 진행할 수 없습니다.',
-                    en: 'Cannot transfer to your own wallet address.',
-                    ja: 'ご自身のウォレットにはP2P送金できません。',
-                    zh: '不能向自己的钱包地址进行P2P转账。'
-                })
-            });
+            setAlertModal({ isOpen: true, message: translateTransferError('SELF_TRANSFER_FORBIDDEN') });
+            return;
+        }
+
+        if (!isTestnet && !/^\d{6}$/.test(otpCode.trim())) {
+            setAlertModal({ isOpen: true, message: translateTransferError('OTP_REQUIRED') });
             return;
         }
 
@@ -321,14 +441,19 @@ const TransferModal: React.FC<TransferModalProps> = ({
             } else {
                 setAlertModal({
                     isOpen: true,
-                    message: result.message || (currentLanguage === 'ko' ? '송금 처리에 실패했습니다.' : 'Transfer failed.')
+                    message: translateTransferError(result.errorCode, result.message)
                 });
             }
         } catch (error: any) {
             console.error('P2P Transfer network error:', error);
             setAlertModal({
                 isOpen: true,
-                message: currentLanguage === 'ko' ? '서버와의 통신 오류가 발생했습니다.' : 'Network communication error.'
+                message: tLocal({
+                    ko: '서버와의 통신 오류가 발생했습니다.',
+                    en: 'Network communication error.',
+                    ja: 'サーバーとの通信エラーが発生しました。',
+                    zh: '与服务器通信时发生错误。'
+                })
             });
         } finally {
             setIsProcessing(false);
@@ -754,6 +879,34 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                 </span>
                             </div>
 
+                            {/* [공정 5] 메인넷 보안 상태 안내 배너 (KYC 미인증 / OTP 미등록 시 즉시 안내) */}
+                            {!isTestnet && (isKycVerified === false || isOTPEnabled === false) && (
+                                <div style={{
+                                    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                                    border: '1px solid rgba(248, 113, 113, 0.45)',
+                                    borderRadius: '10px',
+                                    padding: '10px 12px',
+                                    marginBottom: '14px',
+                                    fontSize: '12px',
+                                    color: '#fecaca',
+                                    lineHeight: '1.5'
+                                }}>
+                                    🔒 {isKycVerified === false
+                                        ? tLocal({
+                                            ko: 'KYC 인증 승인 완료 후 메인넷 P2P 송금을 이용할 수 있습니다.',
+                                            en: 'Mainnet P2P transfer unlocks after KYC approval.',
+                                            ja: 'KYC承認完了後にメインネットP2P送金が利用可能になります。',
+                                            zh: '通过 KYC 认证后即可使用主网 P2P 转账。'
+                                        })
+                                        : tLocal({
+                                            ko: 'Google OTP 2단계 보안 인증 등록 후 메인넷 P2P 송금이 가능합니다.',
+                                            en: 'Please enable Google OTP 2FA before sending on Mainnet.',
+                                            ja: 'Google OTP 2段階認証の登録後にメインネット送金が可能です。',
+                                            zh: '请先绑定 Google OTP 双重验证后再进行主网转账。'
+                                        })}
+                                </div>
+                            )}
+
                             <div style={styles.inputGroup}>
                                 <label style={styles.label}>{p2p.send.addressLabel}</label>
                                 <input
@@ -780,6 +933,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                 <label style={styles.label}>{p2p.send.otpLabel}</label>
                                 <input
                                     style={styles.input}
+                                    inputMode="numeric"
                                     maxLength={6}
                                     placeholder={isTestnet
                                         ? tLocal({
@@ -790,7 +944,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                         })
                                         : p2p.send.otpPlaceholder}
                                     value={otpCode}
-                                    onChange={e => setOtpCode(e.target.value)}
+                                    onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                                 />
                             </div>
                             <div style={styles.cautionBox}>
@@ -845,7 +999,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                 style={styles.alertBtn}
                                 onClick={() => setAlertModal({ isOpen: false, message: '' })}
                             >
-                                {currentLanguage === 'ko' ? '확인' : 'Confirm'}
+                                {tLocal({ ko: '확인', en: 'Confirm', ja: '確認', zh: '确认' })}
                             </button>
                         </div>
                     </div>
