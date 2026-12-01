@@ -108,60 +108,70 @@ router.get('/dashboard/stats', async (req, res) => {
  */
 router.get('/treasury/status', async (req, res) => {
     try {
-        const sourceType = (req.query.sourceType as string) || 'all'; // 'all' | 'p2p' | 'block'
+        const sourceType = ((req.query.sourceType as string) || 'all').toLowerCase(); // 'all' | 'p2p' | 'block'
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 50));
 
         const stats = await systemWalletService.getTreasuryStats();
 
-        // 1. P2P 송금 수수료 분배 내역 조회 (메인 트랜잭션 기준, feeDistribution 포함)
-        const p2pDistributions = await Transaction.find({
-            'feeDistribution.ecosystemFee': { $exists: true, $ne: null }
-        })
-            .sort({ timestamp: -1 })
-            .limit(limit)
-            .lean();
+        const [p2pDistributionCount, blockDistributionCount] = await Promise.all([
+            Transaction.countDocuments({
+                'feeDistribution.ecosystemFee': { $exists: true, $ne: null },
+                network: { $ne: 'TESTNET' }
+            }),
+            Transaction.countDocuments({
+                senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
+                recipientAddress: SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress,
+                network: { $ne: 'TESTNET' }
+            })
+        ]);
 
-        const p2pDistributionCount = await Transaction.countDocuments({
-            'feeDistribution.ecosystemFee': { $exists: true, $ne: null }
-        });
+        // 1. P2P 송금 수수료 분배 내역 조회 (메인넷 전용, sourceType이 'all' 또는 'p2p'일 때만 조회)
+        let p2pDistributions: any[] = [];
+        if (sourceType === 'all' || sourceType === 'p2p') {
+            p2pDistributions = await Transaction.find({
+                'feeDistribution.ecosystemFee': { $exists: true, $ne: null },
+                network: { $ne: 'TESTNET' }
+            })
+                .sort({ timestamp: -1 })
+                .limit(limit)
+                .lean();
+        }
 
-        // 2. 블록 주조 생성 수수료 분배 내역 조회
-        // (BITWISH_BLOCK_MINT_GENESIS 가 발송한 블록 수수료 분할 트랜잭션 집계)
-        const rawBlockTxs = await Transaction.find({
-            $or: [
-                { senderAddress: 'BITWISH_BLOCK_MINT_GENESIS' },
-                { txHash: { $regex: '^BLOCK_MINT_FEE_' } }
-            ]
-        })
-            .sort({ blockHeight: -1, timestamp: -1 })
-            .limit(limit * 2)
-            .lean();
+        // 2. 블록 주조 생성 수수료 분배 내역 조회 (메인넷 전용, sourceType이 'all' 또는 'block'일 때만 조회)
+        let blockDistributions: any[] = [];
+        if (sourceType === 'all' || sourceType === 'block') {
+            const rawBlockTxs = await Transaction.find({
+                network: { $ne: 'TESTNET' },
+                $or: [
+                    { senderAddress: 'BITWISH_BLOCK_MINT_GENESIS' },
+                    { txHash: { $regex: '^BLOCK_MINT_FEE_' } }
+                ]
+            })
+                .sort({ blockHeight: -1, timestamp: -1 })
+                .limit(limit * 2)
+                .lean();
 
-        // 블록 단위로 묶어서 반환 (1개 블록당 0.001 BW = 생태계 0.0006 BW + 개발팀 0.0004 BW)
-        const blockMap = new Map<string, any>();
-        rawBlockTxs.forEach(tx => {
-            const key = tx.blockHeight !== undefined ? `BLOCK_${tx.blockHeight}` : tx.txHash.replace(/_(ECO_60|DEV_40)$/, '');
-            if (!blockMap.has(key)) {
-                blockMap.set(key, {
-                    blockHeight: tx.blockHeight || 0,
-                    txHash: tx.txHash.replace(/_(ECO_60|DEV_40)$/, ''),
-                    timestamp: tx.timestamp,
-                    generatorAddress: tx.senderAddress || 'BITWISH_BLOCK_MINT_GENESIS',
-                    blockFee: '0.00100000000000000000000000000000000000000000000000',
-                    ecosystemFee: '0.00060000000000000000000000000000000000000000000000',
-                    devFee: '0.00040000000000000000000000000000000000000000000000',
-                    status: tx.status || 'SUCCESS',
-                    executionTimeMs: tx.executionTimeMs || 0
-                });
-            }
-        });
+            // 블록 단위로 묶어서 반환 (1개 블록당 0.001 BW = 생태계 0.0006 BW + 개발팀 0.0004 BW)
+            const blockMap = new Map<string, any>();
+            rawBlockTxs.forEach(tx => {
+                const key = tx.blockHeight !== undefined ? `BLOCK_${tx.blockHeight}` : tx.txHash.replace(/_(ECO_60|DEV_40)$/, '');
+                if (!blockMap.has(key)) {
+                    blockMap.set(key, {
+                        blockHeight: tx.blockHeight || 0,
+                        txHash: tx.txHash.replace(/_(ECO_60|DEV_40)$/, ''),
+                        timestamp: tx.timestamp,
+                        generatorAddress: tx.senderAddress || 'BITWISH_BLOCK_MINT_GENESIS',
+                        blockFee: '0.00100000000000000000000000000000000000000000000000',
+                        ecosystemFee: '0.00060000000000000000000000000000000000000000000000',
+                        devFee: '0.00040000000000000000000000000000000000000000000000',
+                        status: tx.status || 'SUCCESS',
+                        executionTimeMs: tx.executionTimeMs || 0
+                    });
+                }
+            });
 
-        const blockDistributions = Array.from(blockMap.values()).slice(0, limit);
-
-        const blockDistributionCount = await Transaction.countDocuments({
-            senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
-            recipientAddress: SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress
-        });
+            blockDistributions = Array.from(blockMap.values()).slice(0, limit);
+        }
 
         return res.json({
             success: true,

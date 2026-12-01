@@ -47,8 +47,8 @@ export interface ITreasuryPolicyConfig {
     devOperationAddress: string;       // 개발팀 운영 자금 지갑 (40%)
     splitRatioEco: number;             // 0.60
     splitRatioDev: number;             // 0.40
-    txFeeRate: number;                 // 0.0001 (0.01%)
-    blockFeeAmount: string;            // '0.001' BW
+    fixedTxFee: string;                // '0.01' BW (건당 고정 P2P 수수료)
+    blockFeeAmount: string;            // '0.001' BW (블록당 고정 주조 수수료)
     description: string;
     updatedAt?: Date;
 }
@@ -58,9 +58,9 @@ export const DEFAULT_TREASURY_POLICY: ITreasuryPolicyConfig = {
     devOperationAddress: 'BW59992AC20194AC395CCD90941CE2149A93AAA8D9',
     splitRatioEco: 0.60,
     splitRatioDev: 0.40,
-    txFeeRate: 0.0001,
+    fixedTxFee: '0.01',
     blockFeeAmount: '0.001',
-    description: '백서 v1.0 제1.2절 공인 6:4 수수료 원자적 분배 거버넌스 정책'
+    description: '백서 v1.0 제1.2절 공인 건당 고정 0.01 BW / 블록당 0.001 BW 6:4 원자적 분배 거버넌스 정책'
 };
 
 /**

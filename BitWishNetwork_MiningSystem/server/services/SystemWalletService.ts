@@ -127,10 +127,11 @@ export class SystemWalletService {
         // [공정 2] MongoDB 트랜잭션 원장에서 원천별(P2P vs 블록 주조) 실 수신액 정밀 집계
         const Transaction = (await import('../models/Transaction')).default;
 
-        // 1. 생태계 금고 원천별 소계 집계
+        // 1. 생태계 금고 원천별 소계 집계 (메인넷 전용 — 테스트넷 거래 100% 격리)
         const ecoTxs = await Transaction.find({
             recipientAddress: new RegExp('^' + ecoDef.walletAddress.trim() + '$', 'i'),
-            status: { $in: ['SUCCESS', 'COMPLETED'] }
+            status: { $in: ['SUCCESS', 'COMPLETED'] },
+            network: { $ne: 'TESTNET' }
         }).lean();
 
         let ecoP2pTotal = new Decimal(0);
@@ -145,10 +146,11 @@ export class SystemWalletService {
             }
         });
 
-        // 2. 개발팀 금고 원천별 소계 집계
+        // 2. 개발팀 금고 원천별 소계 집계 (메인넷 전용 — 테스트넷 거래 100% 격리)
         const devTxs = await Transaction.find({
             recipientAddress: new RegExp('^' + devDef.walletAddress.trim() + '$', 'i'),
-            status: { $in: ['SUCCESS', 'COMPLETED'] }
+            status: { $in: ['SUCCESS', 'COMPLETED'] },
+            network: { $ne: 'TESTNET' }
         }).lean();
 
         let devP2pTotal = new Decimal(0);

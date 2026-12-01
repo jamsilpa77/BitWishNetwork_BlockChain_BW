@@ -88,8 +88,8 @@ router.get('/global-stats', async (req, res) => {
         const verifiedUsers = await User.find({ isKycVerified: true, kycVerifiedDate: { $exists: true } });
 
         for (const user of verifiedUsers) {
-            const T0 = new Date(user.kycVerifiedDate.getTime() + timelockDuration); // KYC 15일 대기 종료점
-            if (now < T0) continue; // 아직 최초 해제 시점도 안 됨
+            const kycTime = user.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
+            const T0 = new Date(kycTime + timelockDuration); // KYC 15일 대기 종료점
 
             // 해당 유저의 모든 정산 내역을 날짜순으로 정렬하여 가져옴
             const userSettlements = await MonthlySettlement.find({
@@ -100,13 +100,18 @@ router.get('/global-stats', async (req, res) => {
                 const settlement = userSettlements[i];
                 if (settlement.migrationStatus !== 'LOCKED') continue;
 
-                // N번째 정산분의 해제 예정 시각: T0 + (i개월 * 30일)
-                const unlockTime = new Date(T0.getTime() + (i * 30 * 24 * 60 * 60 * 1000));
+                // [단일 기준일] max(settledAt, kycVerifiedDate) + 15일 보장 (+ 월별 릴레이 i*30일)
+                const settledTime = settlement.settledAt
+                    ? new Date(settlement.settledAt).getTime()
+                    : (settlement.createdAt ? new Date(settlement.createdAt).getTime() : 0);
+                const settledUnlockTime = settledTime + timelockDuration;
+                const relayUnlockTime = T0.getTime() + (i * 30 * 24 * 60 * 60 * 1000);
+                const unlockTime = new Date(Math.max(settledUnlockTime, relayUnlockTime));
 
                 if (now >= unlockTime) {
                     await MonthlySettlement.updateOne(
                         { _id: settlement._id },
-                        { $set: { migrationStatus: 'UNLOCKED' } }
+                        { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
                     );
                 }
             }

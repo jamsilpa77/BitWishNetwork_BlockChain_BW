@@ -43,10 +43,14 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     const [precisionCalculator] = useState(() => new PrecisionCalculator());
     const [realTimeSyncService] = useState(() => RealTimeSyncService.getInstance());
     const [activeTab, setActiveTab] = useState('overview');
+    const [activeNetwork, setActiveNetwork] = useState<'MAINNET' | 'TESTNET'>('MAINNET');
+    const [isFaucetLoading, setIsFaucetLoading] = useState(false);
+    const [faucetMessage, setFaucetMessage] = useState<string | null>(null);
     const [walletAddress, setWalletAddress] = useState('');
     const [walletData, setWalletData] = useState<{
         balance: Decimal;
         availableBalance: Decimal;
+        testnetAvailableBalance: Decimal;
         referralReward: Decimal;
         referralBonus: Decimal;
         isOTPEnabled: boolean;
@@ -60,6 +64,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     }>({
         balance: new Decimal(0),
         availableBalance: new Decimal(0),
+        testnetAvailableBalance: new Decimal(100),
         referralReward: new Decimal(0),
         referralBonus: new Decimal(0),
         isOTPEnabled: false,
@@ -251,6 +256,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 setWalletData({
                     balance: new Decimal(m?.accumulatedReward || '0'),
                     availableBalance: new Decimal(u?.availableBalance || m?.availableBalance || '0'),
+                    testnetAvailableBalance: new Decimal(u?.testnetAvailableBalance ?? '100'),
                     referralReward: new Decimal(r?.referralRewardStorage || u?.referralRewardStorage || '0'),
                     referralBonus: new Decimal(r?.referralBonusStorage || u?.referralBonusStorage || '0'),
                     isOTPEnabled: u?.isOTPEnabled || false,
@@ -315,6 +321,47 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
         alert(getTranslation('wallet.dashboard.address') + ' ' + getTranslation('wallet.referral.modal.copied'));
     };
 
+    const netDict: Record<string, Record<string, string>> = {
+        mainnetLabel: { ko: '🌐 BitWish 메인넷', en: '🌐 BitWish Mainnet', ja: '🌐 BitWish メインネット', zh: '🌐 BitWish 主网' },
+        testnetLabel: { ko: '🧪 BitWish 테스트넷', en: '🧪 BitWish Testnet', ja: '🧪 BitWish テストネット', zh: '🧪 BitWish 测试网' },
+        testnetBadge: { ko: '🧪 Testnet Mode (P2P 실시간 전송 테스트 전용)', en: '🧪 Testnet Mode (P2P Transfer Test Only)', ja: '🧪 Testnet Mode (P2P送金テスト専用)', zh: '🧪 Testnet Mode (仅限P2P转账测试)' },
+        testnetAvailable: { ko: '테스트넷 사용 가능 금액', en: 'Testnet Available Balance', ja: 'テストネット利用可能残高', zh: '测试网可用余额' },
+        testnetDesc: { ko: '메인넷 실자산과 100% 격리되어 OTP 없이도 내 지갑 주소로 안전하게 P2P 송금·수수료·속도를 테스트할 수 있습니다.', en: '100% isolated from Mainnet assets. Safely test P2P transfers, fees, and speed without OTP.', ja: 'メインネット資産と完全に分離されており、OTPなしでP2P送金・手数料・速度を安全にテストできます。', zh: '与主网真实资产100%隔离，无需OTP即可安全测试P2P转账、手续费和速度。' },
+        faucetBtn: { ko: '🔄 100 Test-BW 무료 충전 (Faucet)', en: '🔄 Refill 100 Test-BW (Faucet)', ja: '🔄 100 Test-BW 無料補充 (Faucet)', zh: '🔄 免费充值 100 Test-BW (Faucet)' },
+        faucetLoading: { ko: '충전 중...', en: 'Refilling...', ja: '補充中...', zh: '充值中...' },
+        faucetSuccess: { ko: '✅ 100.00000000 Test-BW가 충전되었습니다.', en: '✅ Refilled 100.00000000 Test-BW.', ja: '✅ 100.00000000 Test-BW が補充されました。', zh: '✅ 已充值 100.00000000 Test-BW。' },
+        faucetFail: { ko: '충전에 실패했습니다. 다시 시도해 주세요.', en: 'Refill failed. Please try again.', ja: '補充に失敗しました。再試行してください。', zh: '充值失败，请重试。' }
+    };
+    const nt = (key: string) => netDict[key]?.[currentLanguage] || netDict[key]?.['en'] || key;
+
+    const handleFaucetRefill = async () => {
+        if (!walletAddress || isFaucetLoading) return;
+        setIsFaucetLoading(true);
+        setFaucetMessage(null);
+        try {
+            const resp = await fetch('/api/user/testnet/faucet', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ walletAddress })
+            });
+            const result = await resp.json();
+            if (result.success) {
+                setWalletData(prev => ({
+                    ...prev,
+                    testnetAvailableBalance: new Decimal(result.testnetAvailableBalance || '100')
+                }));
+                setFaucetMessage(nt('faucetSuccess'));
+            } else {
+                setFaucetMessage(result.message || nt('faucetFail'));
+            }
+        } catch {
+            setFaucetMessage(nt('faucetFail'));
+        } finally {
+            setIsFaucetLoading(false);
+            setTimeout(() => setFaucetMessage(null), 3500);
+        }
+    };
+
     const handleRefresh = () => {
         setIsRotating(true);
         fetchWalletData();
@@ -357,7 +404,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 }}
             >
                 {/* Header */}
-                <div className="wallet-header" style={{ cursor: 'grab', userSelect: 'none' }}>
+                <div className={`wallet-header ${activeNetwork === 'TESTNET' ? 'testnet-header' : ''}`} style={{ cursor: 'grab', userSelect: 'none' }}>
                     <div className="header-top-row">
                         <div className="header-left-group">
                             <h2 className="header-title">{getTranslation('wallet.dashboard.title')}</h2>
@@ -379,6 +426,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     setWalletData({
                                         balance: new Decimal(0),
                                         availableBalance: new Decimal(0),
+                                        testnetAvailableBalance: new Decimal(100),
                                         referralReward: new Decimal(0),
                                         referralBonus: new Decimal(0),
                                         isOTPEnabled: false,
@@ -435,6 +483,24 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                             </button>
                         </div>
                     </div>
+
+                    {/* [공정 3-3] Pi Network 스타일 듀얼 네트워크 스위처 (메인넷 BW vs 테스트 BW) */}
+                    <div className="network-switcher-bar">
+                        <button
+                            type="button"
+                            className={`network-pill-btn ${activeNetwork === 'MAINNET' ? 'active-mainnet' : ''}`}
+                            onClick={() => { setActiveNetwork('MAINNET'); setFaucetMessage(null); }}
+                        >
+                            {nt('mainnetLabel')}
+                        </button>
+                        <button
+                            type="button"
+                            className={`network-pill-btn ${activeNetwork === 'TESTNET' ? 'active-testnet' : ''}`}
+                            onClick={() => { setActiveNetwork('TESTNET'); setFaucetMessage(null); }}
+                        >
+                            {nt('testnetLabel')}
+                        </button>
+                    </div>
                 </div>
 
                 {/* Tabs */}
@@ -483,30 +549,70 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                         <div className="overview-container">
                             <div className="cards-grid">
                                 {/* Balance Card */}
-                                <div className="info-card balance-card">
-                                    <h3 className="card-title" style={{ display: 'block', fontSize: '1.2rem', fontWeight: 800, color: '#111827', marginBottom: '20px', marginTop: 0 }}>{getTranslation('wallet.dashboard.balance.title')}</h3>
+                                <div className={`info-card balance-card ${activeNetwork === 'TESTNET' ? 'testnet-balance-card' : ''}`}>
+                                    {activeNetwork === 'TESTNET' ? (
+                                        <>
+                                            <div className="testnet-mode-badge">{nt('testnetBadge')}</div>
+                                            <h3 className="card-title" style={{ display: 'block', fontSize: '1.15rem', fontWeight: 800, color: '#5B21B6', marginBottom: '16px', marginTop: 0 }}>
+                                                {nt('testnetAvailable')}
+                                            </h3>
 
-                                    <div className="balance-row">
-                                        <span className="balance-label">{getTranslation('wallet.dashboard.balance.realTimeReward')}</span>
-                                        <span className="balance-value-wrapper">
-                                            <span className="balance-value green">{precisionCalculator.formatForUI(walletData.balance)}<span className="unit">BW</span></span>
-                                            <span className="balance-tooltip">{precisionCalculator.formatForUI(walletData.balance)} BW</span>
-                                        </span>
-                                    </div>
-                                    <div className="info-box purple-bg">
-                                        {getTranslation('wallet.dashboard.balance.realTimeDesc')}
-                                    </div>
+                                            <div className="balance-row">
+                                                <span className="balance-label">{nt('testnetAvailable')}</span>
+                                                <span className="balance-value-wrapper">
+                                                    <span className="balance-value purple-testnet">
+                                                        {precisionCalculator.formatForUI(walletData.testnetAvailableBalance)}
+                                                        <span className="unit">Test-BW</span>
+                                                    </span>
+                                                    <span className="balance-tooltip">{precisionCalculator.formatForUI(walletData.testnetAvailableBalance)} Test-BW</span>
+                                                </span>
+                                            </div>
 
-                                    <div className="balance-row mt-20">
-                                        <span className="balance-label">{getTranslation('wallet.dashboard.balance.available')}</span>
-                                        <span className="balance-value-wrapper">
-                                            <span className="balance-value black">{precisionCalculator.formatForUI(walletData.availableBalance)}<span className="unit">BW</span></span>
-                                            <span className="balance-tooltip">{precisionCalculator.formatForUI(walletData.availableBalance)} BW</span>
-                                        </span>
-                                    </div>
-                                    <div className="info-box blue-bg">
-                                        {getTranslation('wallet.dashboard.balance.availableDesc')}
-                                    </div>
+                                            <div className="info-box purple-bg" style={{ marginTop: '12px' }}>
+                                                {nt('testnetDesc')}
+                                            </div>
+
+                                            <div className="faucet-action-row">
+                                                <button
+                                                    type="button"
+                                                    className="testnet-faucet-btn"
+                                                    onClick={handleFaucetRefill}
+                                                    disabled={isFaucetLoading}
+                                                >
+                                                    {isFaucetLoading ? nt('faucetLoading') : nt('faucetBtn')}
+                                                </button>
+                                            </div>
+                                            {faucetMessage && (
+                                                <div className="faucet-feedback-msg">{faucetMessage}</div>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <>
+                                            <h3 className="card-title" style={{ display: 'block', fontSize: '1.2rem', fontWeight: 800, color: '#111827', marginBottom: '20px', marginTop: 0 }}>{getTranslation('wallet.dashboard.balance.title')}</h3>
+
+                                            <div className="balance-row">
+                                                <span className="balance-label">{getTranslation('wallet.dashboard.balance.realTimeReward')}</span>
+                                                <span className="balance-value-wrapper">
+                                                    <span className="balance-value green">{precisionCalculator.formatForUI(walletData.balance)}<span className="unit">BW</span></span>
+                                                    <span className="balance-tooltip">{precisionCalculator.formatForUI(walletData.balance)} BW</span>
+                                                </span>
+                                            </div>
+                                            <div className="info-box purple-bg">
+                                                {getTranslation('wallet.dashboard.balance.realTimeDesc')}
+                                            </div>
+
+                                            <div className="balance-row mt-20">
+                                                <span className="balance-label">{getTranslation('wallet.dashboard.balance.available')}</span>
+                                                <span className="balance-value-wrapper">
+                                                    <span className="balance-value black">{precisionCalculator.formatForUI(walletData.availableBalance)}<span className="unit">BW</span></span>
+                                                    <span className="balance-tooltip">{precisionCalculator.formatForUI(walletData.availableBalance)} BW</span>
+                                                </span>
+                                            </div>
+                                            <div className="info-box blue-bg">
+                                                {getTranslation('wallet.dashboard.balance.availableDesc')}
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
 
                                 {/* Referral Bonus Card */}
@@ -697,9 +803,12 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                                                 );
                                                             }
 
-                                                            // 2. KYC 승인 회원의 15일 타임락 D-day 카운트다운 타이머 계산
-                                                            const baseDate = (walletData as any).kycVerifiedDate ? new Date((walletData as any).kycVerifiedDate) : settledDate;
-                                                            const unlockDate = new Date(baseDate.getTime() + (15 * 24 * 60 * 60 * 1000));
+                                                            // 2. KYC 승인 회원의 15일 타임락 D-day 카운트다운 타이머 계산 ([단일 기준일]: max(settledAt, kycVerifiedDate))
+                                                            const kycDate = (walletData as any).kycVerifiedDate ? new Date((walletData as any).kycVerifiedDate) : null;
+                                                            const settledMs = isNaN(settledDate.getTime()) ? 0 : settledDate.getTime();
+                                                            const kycMs = (kycDate && !isNaN(kycDate.getTime())) ? kycDate.getTime() : 0;
+                                                            const baseMs = Math.max(settledMs, kycMs) || Date.now();
+                                                            const unlockDate = new Date(baseMs + (15 * 24 * 60 * 60 * 1000));
                                                             const now = currentTime;
                                                             const diff = unlockDate.getTime() - now.getTime();
 
@@ -1018,13 +1127,14 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 walletAddress={walletAddress}
             />
 
-            {/* [Phase 2] P2P 송금/받기 통합 모달 */}
+            {/* [Phase 2 & 공정 3-4] P2P 송금/받기 통합 모달 (메인넷/테스트넷 네트워크 분리 연동) */}
             <TransferModal
                 isOpen={transferModal.isOpen}
                 onClose={() => setTransferModal({ ...transferModal, isOpen: false })}
                 type={transferModal.type}
+                network={activeNetwork}
                 walletAddress={walletAddress}
-                availableBalance={walletData.availableBalance}
+                availableBalance={activeNetwork === 'TESTNET' ? walletData.testnetAvailableBalance : walletData.availableBalance}
                 currentLanguage={currentLanguage}
                 onSuccess={() => fetchWalletData()}
             />

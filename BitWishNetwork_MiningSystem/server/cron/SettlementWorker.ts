@@ -236,9 +236,13 @@ export class SettlementWorker {
                     continue;
                 }
 
-                // settledAt 기준 15일 경과 여부 측정 (15일 = 15 * 24 * 60 * 60 * 1000 ms)
-                const settledTime = record.settledAt ? new Date(record.settledAt).getTime() : record.createdAt ? new Date(record.createdAt).getTime() : now.getTime();
-                const diffTime = now.getTime() - settledTime;
+                // [단일 기준일] max(settledAt, kycVerifiedDate) 기준 15일 경과 여부 측정
+                const settledTime = record.settledAt
+                    ? new Date(record.settledAt).getTime()
+                    : (record.createdAt ? new Date(record.createdAt).getTime() : now.getTime());
+                const kycTime = user.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
+                const baseTime = Math.max(settledTime, kycTime);
+                const diffTime = now.getTime() - baseTime;
                 const diffDays = diffTime / (1000 * 60 * 60 * 24);
 
                 if (diffDays >= 15) {

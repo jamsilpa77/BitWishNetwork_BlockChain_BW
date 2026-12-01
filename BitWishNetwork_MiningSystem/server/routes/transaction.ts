@@ -39,7 +39,8 @@ router.post('/calculate-fee', (req, res) => {
 router.post('/transfer', async (req, res) => {
     const requestStartTime = Date.now();
     try {
-        const { senderAddress, recipientAddress, amount } = req.body;
+        const { senderAddress, recipientAddress, amount, network } = req.body;
+        const targetNetwork = network === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 
         if (!senderAddress || !recipientAddress || amount === undefined) {
             return res.status(400).json({ success: false, message: '필수 요청 파라미터가 누락되었습니다.' });
@@ -49,12 +50,15 @@ router.post('/transfer', async (req, res) => {
             senderAddress,
             recipientAddress,
             amount,
+            network: targetNetwork,
             executionTimeMs: Date.now() - requestStartTime
         });
 
         return res.status(200).json({
             success: true,
-            message: '초고속 P2P 송금 및 6:4 수수료 분배가 성공적으로 완료되었습니다.',
+            message: targetNetwork === 'TESTNET'
+                ? '테스트넷 초고속 P2P 모의 송금이 성공적으로 완료되었습니다.'
+                : '초고속 P2P 송금 및 6:4 수수료 분배가 성공적으로 완료되었습니다.',
             data: executionResult
         });
     } catch (error: any) {
@@ -110,22 +114,33 @@ router.post('/record', async (req, res) => {
 
 /**
  * @route GET /api/transactions/latest
- * @desc 익스플로러 화면용 최신 거래 내역 조회 (순수 유저 P2P 송금 내역만 표출 / 내부 수수료 분할 트랜잭션 제외)
+ * @desc [공정 3-5] 익스플로러 화면용 최신 거래 내역 조회 (MAINNET vs TESTNET 완전 분리)
  */
 router.get('/latest', async (req, res) => {
     try {
-        // [수복] 홈페이지 익스플로러 '실시간 뱅킹 이체 내역'은 순수 유저 간 P2P 송금만 표출 (내부 수수료 분할 및 블록 생성 수수료 제외)
-        const transactions = await Transaction.find({
-            isFeeSplit: { $ne: true },
-            senderAddress: { $ne: 'BITWISH_BLOCK_MINT_GENESIS' },
-            type: { $ne: 'FEE_SPLIT' }
-        })
+        const targetNetwork = ((req.query.network as string) || 'MAINNET').toUpperCase() === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+
+        const filter = targetNetwork === 'TESTNET'
+            ? {
+                network: 'TESTNET',
+                isFeeSplit: { $ne: true },
+                type: { $ne: 'FEE_SPLIT' }
+            }
+            : {
+                network: { $ne: 'TESTNET' },
+                isFeeSplit: { $ne: true },
+                senderAddress: { $ne: 'BITWISH_BLOCK_MINT_GENESIS' },
+                type: { $ne: 'FEE_SPLIT' }
+            };
+
+        const transactions = await Transaction.find(filter)
             .sort({ timestamp: -1 })
             .limit(50)
-            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs timestamp status -_id');
+            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs network timestamp status -_id');
 
         return res.status(200).json({
             success: true,
+            network: targetNetwork,
             data: transactions
         });
     } catch (error) {

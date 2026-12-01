@@ -29,10 +29,12 @@ export interface ITransferExecutionParams {
     amount: string | number;
     customFeeRate?: number;     // 기본값 0.0001 (0.01%)
     executionTimeMs?: number;
+    network?: 'MAINNET' | 'TESTNET'; // [공정 3-2] 메인넷 / 테스트넷 분기
 }
 
 export interface ITransferExecutionResult {
     success: boolean;
+    network: 'MAINNET' | 'TESTNET';
     txHash: string;
     senderAddress: string;
     recipientAddress: string;
@@ -109,6 +111,7 @@ export class FeeDistributionEngine {
     public async executeP2PTransfer(params: ITransferExecutionParams): Promise<ITransferExecutionResult> {
         const startTime = Date.now();
         const { senderAddress, recipientAddress, amount, customFeeRate } = params;
+        const targetNetwork: 'MAINNET' | 'TESTNET' = params.network === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 
         const cleanSender = senderAddress.trim().toUpperCase();
         const cleanRecipient = recipientAddress.trim().toUpperCase();
@@ -117,7 +120,7 @@ export class FeeDistributionEngine {
             throw new Error('본인 지갑으로는 P2P 송금을 진행할 수 없습니다.');
         }
 
-        // 1. 송신자 및 수신자 존재 및 KYC 검증
+        // 1. 송신자 및 수신자 존재 검증
         const [senderUser, recipientUser] = await Promise.all([
             User.findOne({ walletAddress: new RegExp('^' + cleanSender + '$', 'i') }),
             User.findOne({ walletAddress: new RegExp('^' + cleanRecipient + '$', 'i') })
@@ -136,21 +139,10 @@ export class FeeDistributionEngine {
             throw new Error('수수료 6:4 분할 연산 무결성 검증 실패 (단수 차이 발생)');
         }
 
-        // 3. 송신자 잔액 확인 (사용 가능 금액 availableBalance >= Amount + Fee)
-        const senderAccounting = await userController.calculateWalletAccounting(cleanSender);
-        const senderAvailableDec = new Decimal(senderAccounting.availableBalance);
         const totalDeductionDec = new Decimal(feeCalculation.totalDeduction);
-
-        if (senderAvailableDec.lt(totalDeductionDec)) {
-            throw new Error(
-                `사용 가능 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} BW, 보유: ${senderAccounting.availableBalance} BW)`
-            );
-        }
-
-        // 4. 고유 트랜잭션 해시(txHash) 생성
+        const amountDec = new Decimal(feeCalculation.amount);
         const txHash = '0x' + crypto.randomBytes(32).toString('hex');
         const now = new Date();
-
         const ecoWalletAddress = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress;
         const devWalletAddress = SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress;
 
@@ -162,22 +154,111 @@ export class FeeDistributionEngine {
             distributedAt: now
         };
 
-        // 5. 원자적 트랜잭션 레코드 다중 생성
-        // 5-1. 메인 P2P 전송 트랜잭션 (송신자 -> 수신자)
+        // ══════════════════════════════════════════════════════════════════════════
+        // [공정 3-2] TESTNET 분기 — Google OTP/KYC 조건부 면제 & 메인넷 실자산/금고 100% 격리
+        // ══════════════════════════════════════════════════════════════════════════
+        if (targetNetwork === 'TESTNET') {
+            if (senderUser.isSystemWallet || recipientUser.isSystemWallet) {
+                throw new Error('시스템 금고 지갑으로는 테스트넷 송금을 진행할 수 없습니다.');
+            }
+
+            const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
+            const prevSenderStr = senderUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
+            const prevRecipientStr = recipientUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
+
+            const senderTestnetDec = new Decimal(prevSenderStr);
+            const recipientTestnetDec = new Decimal(prevRecipientStr);
+
+            if (senderTestnetDec.lt(totalDeductionDec)) {
+                throw new Error(
+                    `테스트넷 가용 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} Test-BW, 보유: ${senderTestnetDec.toFixed(8)} Test-BW)`
+                );
+            }
+
+            const newSenderTestnetStr = senderTestnetDec.minus(totalDeductionDec).toFixed(50);
+            const newRecipientTestnetStr = recipientTestnetDec.plus(amountDec).toFixed(50);
+            const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
+
+            const testnetMainTx = new Transaction({
+                txHash,
+                senderAddress: cleanSender,
+                recipientAddress: cleanRecipient,
+                amount: parseFloat(amountDec.toFixed(8)),
+                amountStr: feeCalculation.amount,
+                fee: parseFloat(new Decimal(feeCalculation.totalFee).toFixed(8)),
+                feeStr: feeCalculation.totalFee,
+                feeDistribution: feeDistributionData,
+                executionTimeMs,
+                status: 'SUCCESS',
+                type: 'TRANSFER',
+                network: 'TESTNET',
+                isFeeSplit: false,
+                timestamp: now
+            });
+
+            // 잔액 차감/가산 + TESTNET 원장 저장 (실패 시 원상복구)
+            await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: newSenderTestnetStr } });
+            try {
+                await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: newRecipientTestnetStr } });
+                await testnetMainTx.save();
+            } catch (err) {
+                await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: prevSenderStr } }).catch(() => {});
+                await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: prevRecipientStr } }).catch(() => {});
+                throw err;
+            }
+
+            console.log(`[FeeDistributionEngine] 🧪 테스트넷 초고속 P2P 송금 완료 (${executionTimeMs}ms)`);
+            console.log(`   - 송신자: ${cleanSender} (-${feeCalculation.totalDeduction} Test-BW)`);
+            console.log(`   - 수신자: ${cleanRecipient} (+${feeCalculation.amount} Test-BW)`);
+
+            return {
+                success: true,
+                network: 'TESTNET',
+                txHash,
+                senderAddress: cleanSender,
+                recipientAddress: cleanRecipient,
+                amount: feeCalculation.amount,
+                fee: feeCalculation.totalFee,
+                executionTimeMs,
+                feeDistribution: feeDistributionData,
+                senderNewBalance: newSenderTestnetStr,
+                recipientNewBalance: newRecipientTestnetStr
+            };
+        }
+
+        // ══════════════════════════════════════════════════════════════════════════
+        // MAINNET 파이프라인
+        // ══════════════════════════════════════════════════════════════════════════
+        // 3. 송신자 잔액 확인 (사용 가능 금액 availableBalance >= Amount + Fee)
+        const senderAccounting = await userController.calculateWalletAccounting(cleanSender);
+        const senderAvailableDec = new Decimal(senderAccounting.availableBalance);
+
+        if (senderAvailableDec.lt(totalDeductionDec)) {
+            throw new Error(
+                `사용 가능 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} BW, 보유: ${senderAccounting.availableBalance} BW)`
+            );
+        }
+
+        // 4. 원자적 트랜잭션 레코드 다중 생성 및 저장 (단일 save + 실패 시 보상 롤백 보장)
+        const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
+
+        // 4-1. 메인 P2P 전송 트랜잭션 (송신자 -> 수신자)
         const mainTx = new Transaction({
             txHash,
             senderAddress: cleanSender,
             recipientAddress: cleanRecipient,
-            amount: parseFloat(new Decimal(feeCalculation.amount).toFixed(8)),
+            amount: parseFloat(amountDec.toFixed(8)),
             amountStr: feeCalculation.amount,
             fee: parseFloat(new Decimal(feeCalculation.totalFee).toFixed(8)),
             feeStr: feeCalculation.totalFee,
             feeDistribution: feeDistributionData,
+            executionTimeMs,
             status: 'SUCCESS',
+            network: 'MAINNET',
             timestamp: now
         });
 
-        // 5-2. 생태계 금고(60%) 수수료 수신 트랜잭션 (isFeeSplit: true 설정으로 송신자 이중 차감 방지)
+        // 4-2. 생태계 금고(60%) 수수료 수신 트랜잭션 (isFeeSplit: true 설정으로 송신자 이중 차감 방지)
         const ecoFeeTx = new Transaction({
             txHash: `${txHash}_FEE_ECO_60`,
             senderAddress: cleanSender,
@@ -187,11 +268,12 @@ export class FeeDistributionEngine {
             fee: 0,
             feeStr: '0.00000000000000000000000000000000000000000000000000',
             status: 'SUCCESS',
+            network: 'MAINNET',
             timestamp: now,
             isFeeSplit: true
         });
 
-        // 5-3. 개발팀 금고(40%) 수수료 수신 트랜잭션 (isFeeSplit: true 설정으로 송신자 이중 차감 방지)
+        // 4-3. 개발팀 금고(40%) 수수료 수신 트랜잭션 (isFeeSplit: true 설정으로 송신자 이중 차감 방지)
         const devFeeTx = new Transaction({
             txHash: `${txHash}_FEE_DEV_40`,
             senderAddress: cleanSender,
@@ -201,22 +283,58 @@ export class FeeDistributionEngine {
             fee: 0,
             feeStr: '0.00000000000000000000000000000000000000000000000000',
             status: 'SUCCESS',
+            network: 'MAINNET',
             timestamp: now,
             isFeeSplit: true
         });
 
-        // 단일 저장 처리 (Mongoose Promise.all)
-        await Promise.all([
-            mainTx.save(),
-            ecoFeeTx.save(),
-            devFeeTx.save()
-        ]);
+        // MongoDB Replica Set 세션 우선 시도, Standalone 환경에서는 보상 삭제(Rollback Compensation) 가드로 원자성 보장
+        const txDocs = [mainTx, ecoFeeTx, devFeeTx];
+        let session: mongoose.ClientSession | null = null;
+        let usedSessionTx = false;
 
-        const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
-        mainTx.executionTimeMs = executionTimeMs;
-        await mainTx.save();
+        try {
+            session = await mongoose.startSession();
+            session.startTransaction();
+            await Transaction.insertMany(txDocs.map(d => d.toObject()), { session });
+            await session.commitTransaction();
+            usedSessionTx = true;
+        } catch (sessionErr: any) {
+            if (session) {
+                try { await session.abortTransaction(); } catch {}
+            }
+            const errMsg = String(sessionErr?.message || '');
+            const isStandaloneUnsupported =
+                errMsg.includes('replica set') ||
+                errMsg.includes('Transaction numbers are only allowed') ||
+                sessionErr?.code === 20 ||
+                sessionErr?.codeName === 'IllegalOperation';
 
-        // 6. 거래 후 최종 잔액 실시간 재집계
+            if (!isStandaloneUnsupported) {
+                throw sessionErr;
+            }
+        } finally {
+            if (session) {
+                await session.endSession();
+            }
+        }
+
+        if (!usedSessionTx) {
+            const savedIds: any[] = [];
+            try {
+                for (const doc of txDocs) {
+                    const saved = await doc.save();
+                    savedIds.push(saved._id);
+                }
+            } catch (saveErr) {
+                if (savedIds.length > 0) {
+                    await Transaction.deleteMany({ _id: { $in: savedIds } }).catch(() => {});
+                }
+                throw saveErr;
+            }
+        }
+
+        // 5. 거래 후 최종 잔액 실시간 재집계
         const [updatedSenderAccounting, updatedRecipientAccounting] = await Promise.all([
             userController.calculateWalletAccounting(cleanSender),
             userController.calculateWalletAccounting(cleanRecipient)
@@ -230,6 +348,7 @@ export class FeeDistributionEngine {
 
         return {
             success: true,
+            network: 'MAINNET',
             txHash,
             senderAddress: cleanSender,
             recipientAddress: cleanRecipient,
@@ -266,12 +385,13 @@ export class FeeDistributionEngine {
                 txHash: `${txHash}_ECO_60`,
                 senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
                 recipientAddress: ecoWalletAddress,
-                amount: ecoFeeDec.toFixed(50),
+                amount: parseFloat(ecoFeeDec.toFixed(8)),
                 amountStr: ecoFeeDec.toFixed(50),
-                fee: '0.00000000000000000000000000000000000000000000000000',
+                fee: 0,
                 feeStr: '0.00000000000000000000000000000000000000000000000000',
-                type: 'TRANSFER',
-                status: 'COMPLETED',
+                type: 'BLOCK_MINT_FEE',
+                status: 'SUCCESS',
+                isFeeSplit: true,
                 executionTimeMs: 0,
                 timestamp: now,
                 blockHeight
@@ -281,12 +401,13 @@ export class FeeDistributionEngine {
                 txHash: `${txHash}_DEV_40`,
                 senderAddress: 'BITWISH_BLOCK_MINT_GENESIS',
                 recipientAddress: devWalletAddress,
-                amount: devFeeDec.toFixed(50),
+                amount: parseFloat(devFeeDec.toFixed(8)),
                 amountStr: devFeeDec.toFixed(50),
-                fee: '0.00000000000000000000000000000000000000000000000000',
+                fee: 0,
                 feeStr: '0.00000000000000000000000000000000000000000000000000',
-                type: 'TRANSFER',
-                status: 'COMPLETED',
+                type: 'BLOCK_MINT_FEE',
+                status: 'SUCCESS',
+                isFeeSplit: true,
                 executionTimeMs: 0,
                 timestamp: now,
                 blockHeight

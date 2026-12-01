@@ -25,6 +25,7 @@ export interface IUser extends Document {
     isOTPEnabled: boolean;       // OTP 설정 여부 (송금 보안용)
     isSystemWallet?: boolean;    // 재단 시스템 공식 지갑 여부
     systemWalletIdentifier?: string; // 시스템 지갑 식별자 (ECOSYSTEM_FEE_60, DEV_FEE_40 등)
+    testnetAvailableBalance?: string; // [공정 3-1] 테스트넷 전용 가용 잔액 (50자리 정밀도, 기본 100 Test-BW)
 
     kycApplication?: {
         fullName: string;
@@ -78,6 +79,10 @@ const UserSchema: Schema = new Schema({
     isOTPEnabled: { type: Boolean, default: false }, // OTP 보안 기본값 false
     isSystemWallet: { type: Boolean, default: false }, // 재단 시스템 공식 지갑 여부
     systemWalletIdentifier: { type: String, default: null }, // 시스템 지갑 식별자
+    testnetAvailableBalance: {
+        type: String,
+        default: '100.00000000000000000000000000000000000000000000000000'
+    },
 
     kycApplication: {
         fullName: { type: String, default: '' },

@@ -7,6 +7,7 @@ import { Decimal } from 'decimal.js';
 import { PrecisionCalculator } from '../../utils/PrecisionCalculator/PrecisionCalculator';
 
 interface ReceiptData {
+    network: 'MAINNET' | 'TESTNET';
     latencySeconds: string;
     latencyMs: number;
     serverTimeMs: number;
@@ -27,6 +28,7 @@ interface TransferModalProps {
     isOpen: boolean;
     onClose: () => void;
     type: 'send' | 'receive';
+    network?: 'MAINNET' | 'TESTNET';
     walletAddress: string;
     availableBalance: Decimal;
     currentLanguage: string;
@@ -37,11 +39,14 @@ const TransferModal: React.FC<TransferModalProps> = ({
     isOpen,
     onClose,
     type,
+    network = 'MAINNET',
     walletAddress,
     availableBalance,
     currentLanguage,
     onSuccess
 }) => {
+    const isTestnet = network === 'TESTNET';
+    const unitLabel = isTestnet ? 'Test-BW' : 'BW';
     const [langManager] = useState(() => new LanguageManager());
     const [precisionCalculator] = useState(() => new PrecisionCalculator());
 
@@ -158,9 +163,12 @@ const TransferModal: React.FC<TransferModalProps> = ({
 
     if (!isOpen) return null;
 
+    const tLocal = (dict: Record<string, string>): string => dict[currentLanguage] || dict['en'] || Object.values(dict)[0] || '';
+
     const handleCopyAddress = () => {
         navigator.clipboard.writeText(walletAddress);
-        alert(getTranslation('wallet.dashboard.copyAddress') + '!');
+        setCopiedField('WALLET_ADDRESS');
+        setTimeout(() => setCopiedField(null), 2000);
     };
 
     const handleCopyText = (text: string, field: string) => {
@@ -175,13 +183,17 @@ const TransferModal: React.FC<TransferModalProps> = ({
     };
 
     const copyFullReceipt = (receipt: ReceiptData) => {
-        const text = `[BitWish Network 초고속 P2P 송금 영수증]
+        const rUnit = receipt.network === 'TESTNET' ? 'Test-BW' : 'BW';
+        const headerLine = receipt.network === 'TESTNET'
+            ? '[BitWish Testnet 모의 P2P 송금 영수증]'
+            : '[BitWish Network 초고속 P2P 송금 영수증]';
+        const text = `${headerLine}
 ⚡ 처리 속도: ${receipt.latencySeconds}초 (${receipt.latencyMs}ms 완료)
-💸 송금 금액: ${receipt.amount} BW
-🏷️ 네트워크 수수료: 0.01000000 BW (건당 고정 0.01 BW / 송신자 부담)
-🏛️ 재단 6:4 자동 분배:
-  - 🌱 생태계 조성 자금(60%): +${receipt.ecosystemFee} BW
-  - 💻 개발팀 운영 자금(40%): +${receipt.devFee} BW
+💸 송금 금액: ${receipt.amount} ${rUnit}
+🏷️ 네트워크 수수료: 0.01000000 ${rUnit} (건당 고정 0.01 ${rUnit} / 송신자 부담)
+🏛️ 재단 6:4 분배 기준:
+  - 🌱 생태계 조성 자금(60%): +${receipt.ecosystemFee} ${rUnit}
+  - 💻 개발팀 운영 자금(40%): +${receipt.devFee} ${rUnit}
 🔗 트랜잭션 해시: ${receipt.txHash}
 📤 송신자 지갑: ${receipt.senderAddress}
 📥 수신자 지갑: ${receipt.recipientAddress}
@@ -191,7 +203,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
         setTimeout(() => setCopiedField(null), 2000);
     };
 
-    // [공정 1-4] 초고속 P2P 송금 실행 및 왕복 시간(ms) 실측 함수
+    // [공정 1-4 & 공정 3-4] 초고속 P2P 송금 실행 및 왕복 시간(ms) 실측 함수
     const handleSend = async () => {
         if (type !== 'send') return;
 
@@ -199,7 +211,12 @@ const TransferModal: React.FC<TransferModalProps> = ({
         if (!cleanRecipient) {
             setAlertModal({
                 isOpen: true,
-                message: currentLanguage === 'ko' ? '수신자 지갑 주소를 입력해 주십시오.' : 'Please enter the recipient wallet address.'
+                message: tLocal({
+                    ko: '수신자 지갑 주소를 입력해 주십시오.',
+                    en: 'Please enter the recipient wallet address.',
+                    ja: '受取人のウォレットアドレスを入力してください。',
+                    zh: '请输入接收方钱包地址。'
+                })
             });
             return;
         }
@@ -207,7 +224,12 @@ const TransferModal: React.FC<TransferModalProps> = ({
         if (cleanRecipient === walletAddress.trim().toUpperCase()) {
             setAlertModal({
                 isOpen: true,
-                message: currentLanguage === 'ko' ? '본인 지갑으로는 P2P 송금을 진행할 수 없습니다.' : 'Cannot transfer to your own wallet address.'
+                message: tLocal({
+                    ko: '본인 지갑으로는 P2P 송금을 진행할 수 없습니다.',
+                    en: 'Cannot transfer to your own wallet address.',
+                    ja: 'ご自身のウォレットにはP2P送金できません。',
+                    zh: '不能向自己的钱包地址进行P2P转账。'
+                })
             });
             return;
         }
@@ -215,7 +237,12 @@ const TransferModal: React.FC<TransferModalProps> = ({
         if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
             setAlertModal({
                 isOpen: true,
-                message: currentLanguage === 'ko' ? '유효한 송금 수량을 입력해 주십시오.' : 'Please enter a valid transfer amount.'
+                message: tLocal({
+                    ko: '유효한 송금 수량을 입력해 주십시오.',
+                    en: 'Please enter a valid transfer amount.',
+                    ja: '有効な送金額を入力してください。',
+                    zh: '请输入有效的转账金额。'
+                })
             });
             return;
         }
@@ -227,9 +254,12 @@ const TransferModal: React.FC<TransferModalProps> = ({
         if (availableBalance.lt(totalRequiredDec)) {
             setAlertModal({
                 isOpen: true,
-                message: currentLanguage === 'ko'
-                    ? `사용 가능 금액이 부족합니다.\n(필요: ${totalRequiredDec.toFixed(8)} BW, 보유: ${availableBalance.toFixed(8)} BW)`
-                    : `Insufficient available balance.\n(Required: ${totalRequiredDec.toFixed(8)} BW, Available: ${availableBalance.toFixed(8)} BW)`
+                message: tLocal({
+                    ko: `사용 가능 금액이 부족합니다.\n(필요: ${totalRequiredDec.toFixed(8)} ${unitLabel}, 보유: ${availableBalance.toFixed(8)} ${unitLabel})`,
+                    en: `Insufficient available balance.\n(Required: ${totalRequiredDec.toFixed(8)} ${unitLabel}, Available: ${availableBalance.toFixed(8)} ${unitLabel})`,
+                    ja: `利用可能残高が不足しています。\n(必要: ${totalRequiredDec.toFixed(8)} ${unitLabel}, 保有: ${availableBalance.toFixed(8)} ${unitLabel})`,
+                    zh: `可用余额不足。\n(需要: ${totalRequiredDec.toFixed(8)} ${unitLabel}, 拥有: ${availableBalance.toFixed(8)} ${unitLabel})`
+                })
             });
             return;
         }
@@ -245,7 +275,8 @@ const TransferModal: React.FC<TransferModalProps> = ({
                     senderAddress: walletAddress.trim(),
                     recipientAddress: cleanRecipient,
                     amount: sendAmountDec.toFixed(50),
-                    otpCode: otpCode.trim()
+                    otpCode: otpCode.trim(),
+                    network: isTestnet ? 'TESTNET' : 'MAINNET'
                 })
             });
 
@@ -258,6 +289,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
             if (result.success && result.data) {
                 const txData = result.data;
                 const receipt: ReceiptData = {
+                    network: isTestnet ? 'TESTNET' : 'MAINNET',
                     latencySeconds: executionSeconds,
                     latencyMs: totalLatencyMs,
                     serverTimeMs: txData.executionTimeMs !== undefined ? txData.executionTimeMs : totalLatencyMs,
@@ -650,7 +682,32 @@ const TransferModal: React.FC<TransferModalProps> = ({
                     className="transfer-header-handle"
                     onMouseDown={handleMouseDown}
                 >
-                    <h2 style={styles.title}>{type === 'receive' ? p2p.receive.title : p2p.send.title}</h2>
+                    <h2 style={styles.title}>
+                        {isTestnet
+                            ? (type === 'receive'
+                                ? tLocal({ ko: '🧪 Testnet 송금받기', en: '🧪 Testnet Receive', ja: '🧪 Testnet 受取', zh: '🧪 Testnet 收款' })
+                                : tLocal({ ko: '🧪 Testnet P2P 송금하기', en: '🧪 Testnet P2P Transfer', ja: '🧪 Testnet P2P送金', zh: '🧪 Testnet P2P转账' }))
+                            : (type === 'receive' ? p2p.receive.title : p2p.send.title)}
+                    </h2>
+                    {isTestnet && (
+                        <div style={{
+                            display: 'inline-block',
+                            backgroundColor: 'rgba(168, 85, 247, 0.22)',
+                            border: '1px solid rgba(192, 132, 252, 0.5)',
+                            color: '#e9d5ff',
+                            borderRadius: '999px',
+                            padding: '3px 12px',
+                            fontSize: '11px',
+                            fontWeight: 700
+                        }}>
+                            {tLocal({
+                                ko: '테스트넷 전용 (메인넷 자산 100% 분리)',
+                                en: 'Testnet Only (Isolated from Mainnet)',
+                                ja: 'テストネット専用 (メインネット資産と分離)',
+                                zh: '仅限测试网 (与主网资产完全隔离)'
+                            })}
+                        </div>
+                    )}
                 </div>
 
                 <div style={styles.content}>
@@ -669,15 +726,17 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                 <div style={styles.addressBox}>{walletAddress}</div>
                             </div>
                             <button style={styles.copyBtn} onClick={handleCopyAddress}>
-                                {p2p.receive.copyBtn}
+                                {copiedField === 'WALLET_ADDRESS'
+                                    ? tLocal({ ko: '✓ 주소 복사 완료', en: '✓ Address Copied', ja: '✓ コピー完了', zh: '✓ 地址已复制' })
+                                    : p2p.receive.copyBtn}
                             </button>
                         </div>
                     ) : (
                         <>
-                            {/* [공정 1 수복] 사용 가능 금액 실시간 표시 카드 */}
+                            {/* [공정 1 & 공정 3-4] 사용 가능 금액 실시간 표시 카드 */}
                             <div style={{
-                                backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                                border: '1px solid rgba(59, 130, 246, 0.35)',
+                                backgroundColor: isTestnet ? 'rgba(147, 51, 234, 0.16)' : 'rgba(59, 130, 246, 0.12)',
+                                border: isTestnet ? '1px solid rgba(168, 85, 247, 0.45)' : '1px solid rgba(59, 130, 246, 0.35)',
                                 borderRadius: '12px',
                                 padding: '12px 16px',
                                 marginBottom: '18px',
@@ -685,11 +744,13 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                 justifyContent: 'space-between',
                                 alignItems: 'center'
                             }}>
-                                <span style={{ fontSize: '13px', color: '#93c5fd', fontWeight: 600 }}>
-                                    {currentLanguage === 'ko' ? '사용 가능 금액' : 'Available Balance'}
+                                <span style={{ fontSize: '13px', color: isTestnet ? '#e9d5ff' : '#93c5fd', fontWeight: 600 }}>
+                                    {isTestnet
+                                        ? tLocal({ ko: '테스트넷 가용 금액', en: 'Testnet Available', ja: 'テストネット残高', zh: '测试网可用余额' })
+                                        : tLocal({ ko: '사용 가능 금액', en: 'Available Balance', ja: '利用可能残高', zh: '可用余额' })}
                                 </span>
-                                <span style={{ fontSize: '15px', color: '#60a5fa', fontWeight: 800 }}>
-                                    {precisionCalculator.formatForUI(availableBalance)} <span style={{ fontSize: '12px', color: '#93c5fd' }}>BW</span>
+                                <span style={{ fontSize: '15px', color: isTestnet ? '#c084fc' : '#60a5fa', fontWeight: 800 }}>
+                                    {precisionCalculator.formatForUI(availableBalance)} <span style={{ fontSize: '12px', color: isTestnet ? '#e9d5ff' : '#93c5fd' }}>{unitLabel}</span>
                                 </span>
                             </div>
 
@@ -712,7 +773,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                     onChange={e => setAmount(e.target.value)}
                                 />
                                 <span style={styles.feeInfo}>
-                                    {p2p.send.feeLabel}: {precisionCalculator.formatForUI(fee)} BW
+                                    {p2p.send.feeLabel}: {precisionCalculator.formatForUI(fee)} {unitLabel}
                                 </span>
                             </div>
                             <div style={styles.inputGroup}>
@@ -720,7 +781,14 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                 <input
                                     style={styles.input}
                                     maxLength={6}
-                                    placeholder={p2p.send.otpPlaceholder}
+                                    placeholder={isTestnet
+                                        ? tLocal({
+                                            ko: '(테스트넷 모드: OTP 입력 생략 가능)',
+                                            en: '(Testnet Mode: OTP optional)',
+                                            ja: '(テストネット: OTP入力省略可)',
+                                            zh: '(测试网模式: 可跳过OTP输入)'
+                                        })
+                                        : p2p.send.otpPlaceholder}
                                     value={otpCode}
                                     onChange={e => setOtpCode(e.target.value)}
                                 />
@@ -783,96 +851,103 @@ const TransferModal: React.FC<TransferModalProps> = ({
                     </div>
                 )}
 
-                {/* [공정 1-4] 초고속 송금 완료 영수증 모달 */}
-                {receiptModal.isOpen && receiptModal.data && (
+                {/* [공정 1-4 & 공정 3-4] 초고속 송금 완료 영수증 모달 */}
+                {receiptModal.isOpen && receiptModal.data && (() => {
+                    const r = receiptModal.data;
+                    const rUnit = r.network === 'TESTNET' ? 'Test-BW' : 'BW';
+                    return (
                     <div style={styles.receiptOverlay}>
                         <div style={styles.receiptBox}>
                             <div style={styles.receiptHeader}>
                                 <div style={styles.receiptSpeedBadge}>
                                     <span style={styles.livePulseDot}></span>
-                                    ⚡ {receiptModal.data.latencySeconds}초 ({receiptModal.data.latencyMs}ms) - 초고속 전송 완료
+                                    ⚡ {r.latencySeconds}s ({r.latencyMs}ms) {tLocal({ ko: '초고속 전송 완료', en: 'Ultra-Fast Completed', ja: '超高速送金完了', zh: '超高速转账完成' })}
                                 </div>
                                 <h3 style={styles.receiptTitle}>
-                                    {currentLanguage === 'ko' ? '초고속 P2P 송금 완료 영수증' : 'P2P Transfer Receipt'}
+                                    {r.network === 'TESTNET'
+                                        ? tLocal({ ko: '🧪 테스트넷 P2P 송금 완료 영수증', en: '🧪 Testnet P2P Transfer Receipt', ja: '🧪 Testnet P2P送金完了レシート', zh: '🧪 测试网 P2P转账收据' })
+                                        : tLocal({ ko: '초고속 P2P 송금 완료 영수증', en: 'P2P Transfer Receipt', ja: 'P2P送金完了レシート', zh: 'P2P转账收据' })}
                                 </h3>
                                 <p style={styles.receiptSubText}>
-                                    {currentLanguage === 'ko' ? '블록체인 메인넷 원장에 즉시 등재 및 6:4 분배 완료되었습니다.' : 'Recorded on Mainnet ledger and 6:4 fee split completed.'}
+                                    {r.network === 'TESTNET'
+                                        ? tLocal({ ko: '테스트넷 원장에 등재 완료 (메인넷 실자산·금고와 100% 분리)', en: 'Recorded on Testnet ledger (100% isolated from Mainnet).', ja: 'テストネット台帳に記録完了（メインネット資産と完全分離）', zh: '已记录至测试网账本（与主网资产100%隔离）' })
+                                        : tLocal({ ko: '블록체인 메인넷 원장에 즉시 등재 및 6:4 분배 완료되었습니다.', en: 'Recorded on Mainnet ledger and 6:4 fee split completed.', ja: 'メインネット台帳に記録および6:4分配が完了しました。', zh: '已记录至主网账本并完成6:4手续费分配。' })}
                                 </p>
                             </div>
 
                             <div style={styles.receiptAmountCard}>
                                 <span style={styles.receiptAmountLabel}>
-                                    {currentLanguage === 'ko' ? '전송 수량' : 'Transferred Amount'}
+                                    {tLocal({ ko: '전송 수량', en: 'Transferred Amount', ja: '送金数量', zh: '转账金额' })}
                                 </span>
                                 <div style={styles.receiptAmountValue}>
-                                    {receiptModal.data.amount} <span style={{ fontSize: '15px', color: '#fbbf24' }}>BW</span>
+                                    {r.amount} <span style={{ fontSize: '15px', color: '#fbbf24' }}>{rUnit}</span>
                                 </div>
                             </div>
 
                             <div style={styles.receiptDetailsList}>
                                 <div style={styles.receiptDetailRow}>
                                     <span style={styles.receiptDetailKey}>
-                                        {currentLanguage === 'ko' ? '네트워크 수수료' : 'Network Fee'}
+                                        {tLocal({ ko: '네트워크 수수료', en: 'Network Fee', ja: 'ネットワーク手数料', zh: '网络手续费' })}
                                     </span>
                                     <span style={{ ...styles.receiptDetailVal, color: '#fbbf24', fontWeight: 700 }}>
-                                        {receiptModal.data.fee} BW (고정 / 송신자 부담)
+                                        {r.fee} {rUnit} ({tLocal({ ko: '건당 고정 / 송신자 부담', en: 'Fixed / Sender pays', ja: '固定 / 送金者負担', zh: '固定 / 发送方承担' })})
                                     </span>
                                 </div>
 
                                 <div style={styles.receiptDetailRow}>
                                     <span style={styles.receiptDetailKey}>
-                                        {currentLanguage === 'ko' ? '백서 6:4 자동 분배' : '6:4 Fee Distribution'}
+                                        {tLocal({ ko: '백서 6:4 분배 기준', en: '6:4 Fee Split', ja: '6:4 分配基準', zh: '6:4 手续费分配' })}
                                     </span>
                                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
                                         <span style={{ fontSize: '11px', color: '#60a5fa' }}>
-                                            🌱 생태계 조성(60%): +{receiptModal.data.ecosystemFee} BW
+                                            🌱 {tLocal({ ko: '생태계 조성(60%)', en: 'Ecosystem(60%)', ja: 'エコシステム(60%)', zh: '生态基金(60%)' })}: +{r.ecosystemFee} {rUnit}
                                         </span>
                                         <span style={{ fontSize: '11px', color: '#c084fc' }}>
-                                            💻 개발팀 운영(40%): +{receiptModal.data.devFee} BW
+                                            💻 {tLocal({ ko: '개발팀 운영(40%)', en: 'Development(40%)', ja: '開発運営(40%)', zh: '开发运营(40%)' })}: +{r.devFee} {rUnit}
                                         </span>
                                     </div>
                                 </div>
 
                                 <div style={styles.receiptDetailRow}>
                                     <span style={styles.receiptDetailKey}>
-                                        {currentLanguage === 'ko' ? '수신자 지갑 주소' : 'Recipient Address'}
+                                        {tLocal({ ko: '수신자 지갑 주소', en: 'Recipient Address', ja: '受取人アドレス', zh: '接收方地址' })}
                                     </span>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                         <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#38bdf8' }}>
-                                            {truncateMiddle(receiptModal.data.recipientAddress)}
+                                            {truncateMiddle(r.recipientAddress)}
                                         </span>
                                         <button
                                             style={styles.receiptMiniCopyBtn}
-                                            onClick={() => handleCopyText(receiptModal.data!.recipientAddress, 'RECIPIENT')}
+                                            onClick={() => handleCopyText(r.recipientAddress, 'RECIPIENT')}
                                         >
-                                            {copiedField === 'RECIPIENT' ? '✓' : '복사'}
+                                            {copiedField === 'RECIPIENT' ? '✓' : tLocal({ ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' })}
                                         </button>
                                     </div>
                                 </div>
 
                                 <div style={styles.receiptDetailRow}>
                                     <span style={styles.receiptDetailKey}>
-                                        {currentLanguage === 'ko' ? '트랜잭션 해시' : 'Transaction Hash'}
+                                        {tLocal({ ko: '트랜잭션 해시', en: 'Transaction Hash', ja: 'トランザクションハッシュ', zh: '交易哈希' })}
                                     </span>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                         <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#a78bfa' }}>
-                                            {truncateMiddle(receiptModal.data.txHash)}
+                                            {truncateMiddle(r.txHash)}
                                         </span>
                                         <button
                                             style={styles.receiptMiniCopyBtn}
-                                            onClick={() => handleCopyText(receiptModal.data!.txHash, 'TXHASH')}
+                                            onClick={() => handleCopyText(r.txHash, 'TXHASH')}
                                         >
-                                            {copiedField === 'TXHASH' ? '✓' : '복사'}
+                                            {copiedField === 'TXHASH' ? '✓' : tLocal({ ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' })}
                                         </button>
                                     </div>
                                 </div>
 
                                 <div style={styles.receiptDetailRow}>
                                     <span style={styles.receiptDetailKey}>
-                                        {currentLanguage === 'ko' ? '처리 속도 실측' : 'Measured Speed'}
+                                        {tLocal({ ko: '처리 속도 실측', en: 'Measured Speed', ja: '処理速度実測', zh: '处理速度实测' })}
                                     </span>
                                     <span style={{ ...styles.receiptDetailVal, color: '#34d399', fontWeight: 700 }}>
-                                        왕복 {receiptModal.data.latencyMs}ms (서버 검증 {receiptModal.data.serverTimeMs}ms)
+                                        {r.latencyMs}ms ({tLocal({ ko: '서버', en: 'Server', ja: 'サーバー', zh: '服务器' })} {r.serverTimeMs}ms)
                                     </span>
                                 </div>
                             </div>
@@ -880,11 +955,11 @@ const TransferModal: React.FC<TransferModalProps> = ({
                             <div style={styles.receiptActionGroup}>
                                 <button
                                     style={styles.receiptCopyAllBtn}
-                                    onClick={() => copyFullReceipt(receiptModal.data!)}
+                                    onClick={() => copyFullReceipt(r)}
                                 >
                                     {copiedField === 'FULL_RECEIPT'
-                                        ? (currentLanguage === 'ko' ? '✓ 영수증 복사 완료!' : '✓ Receipt Copied!')
-                                        : (currentLanguage === 'ko' ? '📋 영수증 전체 복사' : '📋 Copy Full Receipt')}
+                                        ? tLocal({ ko: '✓ 영수증 복사 완료!', en: '✓ Receipt Copied!', ja: '✓ レシートコピー完了！', zh: '✓ 收据已复制！' })
+                                        : tLocal({ ko: '📋 영수증 전체 복사', en: '📋 Copy Full Receipt', ja: '📋 レシート全体コピー', zh: '📋 复制完整收据' })}
                                 </button>
                                 <button
                                     style={styles.receiptCloseBtn}
@@ -893,12 +968,13 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                         onClose();
                                     }}
                                 >
-                                    {currentLanguage === 'ko' ? '확인 및 닫기' : 'Confirm & Close'}
+                                    {tLocal({ ko: '확인 및 닫기', en: 'Confirm & Close', ja: '確認して閉じる', zh: '确认并关闭' })}
                                 </button>
                             </div>
                         </div>
                     </div>
-                )}
+                    );
+                })()}
             </div>
         </div>
     );

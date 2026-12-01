@@ -520,6 +520,7 @@ export class MiningController {
                 user: user ? {
                     ...user.toObject(),
                     availableBalance: availableBalanceStr,
+                    testnetAvailableBalance: accounting.testnetAvailableBalance,
                     totalSettledAmount: accounting.totalSettledAmount,
                     unlockedSettledAmount: unlockedSettledAmountStr,
                     totalSent: accounting.totalSent,

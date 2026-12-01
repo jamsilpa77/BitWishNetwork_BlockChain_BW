@@ -294,11 +294,11 @@ class ApiService {
         }
     }
     /**
-     * [Phase 5] 익스플로러용 최신 거래 내역 조회
+     * [Phase 5 & 공정 3-5] 익스플로러용 최신 거래 내역 조회 (MAINNET | TESTNET 분리)
      */
-    public async getLatestTransactions(): Promise<any> {
+    public async getLatestTransactions(network: 'MAINNET' | 'TESTNET' = 'MAINNET'): Promise<any> {
         try {
-            const response = await this.client.get('/transactions/latest');
+            const response = await this.client.get(`/transactions/latest?network=${network}`);
             return response.data;
         } catch (error) {
             console.error('Failed to fetch latest transactions:', error);

@@ -29,23 +29,44 @@ export class UserController {
         const cleanAddress = walletAddress.trim();
         const addressRegex = new RegExp('^' + cleanAddress + '$', 'i');
 
-        // 1. 유저 조회
+        // 1. 유저 조회 및 기존 유저 테스트넷 잔액 자동 시딩 (Auto-Seed 100 Test-BW)
         const user = await User.findOne({ walletAddress: addressRegex });
+        const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
+        if (user && (user.testnetAvailableBalance === undefined || user.testnetAvailableBalance === null || user.testnetAvailableBalance === '')) {
+            await User.updateOne(
+                { _id: user._id },
+                { $set: { testnetAvailableBalance: DEFAULT_TESTNET_BALANCE } }
+            );
+            user.testnetAvailableBalance = DEFAULT_TESTNET_BALANCE;
+        }
 
-        // 2. 15일 만료 타임락 즉시 점검 (KYC 승인자 한정)
+        // 2. 15일 만료 타임락 즉시 점검 (KYC 승인자 한정, 기준일: max(settledAt, kycVerifiedDate))
         const now = new Date();
         const timelockDuration = 15 * 24 * 60 * 60 * 1000;
         const isKycApproved = Boolean(user?.isKycVerified || user?.kycApplication?.status === 'APPROVED');
 
         if (isKycApproved) {
-            await MonthlySettlement.updateMany(
-                {
-                    walletAddress: addressRegex,
-                    migrationStatus: 'LOCKED',
-                    settledAt: { $lte: new Date(now.getTime() - timelockDuration) }
-                },
-                { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
-            );
+            const kycTime = user?.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
+            const lockedList = await MonthlySettlement.find({
+                walletAddress: addressRegex,
+                migrationStatus: 'LOCKED'
+            });
+            const unlockIds: any[] = [];
+            for (const item of lockedList) {
+                const settledTime = item.settledAt
+                    ? new Date(item.settledAt).getTime()
+                    : (item.createdAt ? new Date(item.createdAt).getTime() : 0);
+                const baseTime = Math.max(settledTime, kycTime);
+                if (baseTime > 0 && (now.getTime() - baseTime) >= timelockDuration) {
+                    unlockIds.push(item._id);
+                }
+            }
+            if (unlockIds.length > 0) {
+                await MonthlySettlement.updateMany(
+                    { _id: { $in: unlockIds } },
+                    { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
+                );
+            }
         }
 
         // 3. 정산 장부(MonthlySettlement) 전수 집계 (50자리 정밀도)
@@ -62,28 +83,30 @@ export class UserController {
             }
         }
 
-        // 4. P2P 거래 내역(Transaction) 출금/입금 집계 (50자리 정밀도, isFeeSplit 제외로 이중 차감 방지)
+        // 4. P2P 거래 내역(Transaction) 출금/입금 집계 (메인넷 전용 — 테스트넷 거래 100% 격리, 50자리 amountStr/feeStr 우선)
         const sentTxs = await Transaction.find({
             senderAddress: addressRegex,
             isFeeSplit: { $ne: true },
+            network: { $ne: 'TESTNET' },
             status: { $in: ['SUCCESS', 'PENDING'] }
         });
 
         let totalSent = new Decimal(0);
         for (const tx of sentTxs) {
-            const amt = new Decimal(tx.amount || 0);
-            const fee = new Decimal(tx.fee || 0);
+            const amt = new Decimal(tx.amountStr || tx.amount || 0);
+            const fee = new Decimal(tx.feeStr || tx.fee || 0);
             totalSent = totalSent.plus(amt).plus(fee);
         }
 
         const receivedTxs = await Transaction.find({
             recipientAddress: addressRegex,
-            status: 'SUCCESS'
+            network: { $ne: 'TESTNET' },
+            status: { $in: ['SUCCESS', 'COMPLETED'] }
         });
 
         let totalReceived = new Decimal(0);
         for (const tx of receivedTxs) {
-            const amt = new Decimal(tx.amount || 0);
+            const amt = new Decimal(tx.amountStr || tx.amount || 0);
             totalReceived = totalReceived.plus(amt);
         }
 
@@ -96,6 +119,7 @@ export class UserController {
         return {
             walletAddress: cleanAddress,
             availableBalance: availableBalanceDecimal.toFixed(50),
+            testnetAvailableBalance: new Decimal(user?.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE).toFixed(50),
             totalSettledAmount: totalSettled.toFixed(50),
             unlockedSettledAmount: unlockedSettled.toFixed(50),
             totalSent: totalSent.toFixed(50),
@@ -132,6 +156,7 @@ export class UserController {
                 user: {
                     ...user.toObject(),
                     availableBalance: accounting.availableBalance,
+                    testnetAvailableBalance: accounting.testnetAvailableBalance,
                     totalSettledAmount: accounting.totalSettledAmount,
                     unlockedSettledAmount: accounting.unlockedSettledAmount,
                     totalSent: accounting.totalSent,

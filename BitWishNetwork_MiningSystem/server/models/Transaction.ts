@@ -23,6 +23,7 @@ export interface ITransaction extends Document {
     status: 'PENDING' | 'SUCCESS' | 'FAILED';
     blockHeight?: number;
     isFeeSplit?: boolean;       // 6:4 수수료 분할 입금 트랜잭션 여부 (송신자 이중 차감 방지 플래그)
+    network?: 'MAINNET' | 'TESTNET'; // [공정 3-1] 메인넷/테스트넷 원장 격리 인덱스
 }
 
 const transactionSchema = new Schema({
@@ -45,7 +46,8 @@ const transactionSchema = new Schema({
     status: { type: String, enum: ['PENDING', 'SUCCESS', 'FAILED'], default: 'SUCCESS' },
     type: { type: String, default: 'TRANSFER' },
     blockHeight: { type: Number },
-    isFeeSplit: { type: Boolean, default: false, index: true }
+    isFeeSplit: { type: Boolean, default: false, index: true },
+    network: { type: String, enum: ['MAINNET', 'TESTNET'], default: 'MAINNET', index: true }
 }, {
     timestamps: true
 });

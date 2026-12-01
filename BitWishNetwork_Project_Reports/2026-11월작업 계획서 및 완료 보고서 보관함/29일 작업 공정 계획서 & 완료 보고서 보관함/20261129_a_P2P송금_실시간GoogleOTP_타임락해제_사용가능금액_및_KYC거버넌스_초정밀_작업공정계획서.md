@@ -1,49 +1,46 @@
-# [초정밀 작업공정계획서] P2P 온체인 송금·실시간 Google OTP·15일 타임락 해제 사용가능금액 회계 엔진 및 KYC 거버넌스 전면 수복
+# [초정밀 작업공정계획서] P2P 온체인 송금·실시간 Google OTP·15일 타임락 해제 사용가능금액·익스플로러 단일화 및 KYC 거버넌스 전면 수복
 
-> **문서 번호**: BW-PLAN-P2P-OTP-KYC-20261129-A1  
-> **수립 일자**: 2026-11-29  
+> **문서 번호**: BW-PLAN-P2P-OTP-KYC-20261129-A1 (Rev 2.0 전면 재정비)  
+> **최초 수립**: 2026-11-29 | **정밀 감사 재정비**: 2026-12-01  
 > **보관 위치**: `c:\BitWishNetwork_BlockChainMainnet\BitWishNetwork_Project_Reports\2026-11월작업 계획서 및 완료 보고서 보관함\29일 작업 공정 계획서 & 완료 보고서 보관함\`  
-> **대상 시스템**: `BitWishNetwork_MiningSystem` (나의 지갑 모달, P2P 송수신 모달, 백엔드 트랜잭션 엔진, TOTP 인증 모듈, 관리자 KYC 센터)  
+> **대상 시스템**: `BitWishNetwork_MiningSystem` (나의 지갑 모달, P2P 송수신 모달, 백엔드 트랜잭션/회계 엔진, TOTP 인증 모듈, 관리자 KYC/트레저리 센터, BW 블록 익스플로러)  
 > **책임 아키텍트**: Antigravity 코어 엔지니어링 팀  
-> **상태**: 승인 대기 (대기 모드 준수 — 사용자 착수 승인 전 실제 구동 코드 일체 수정 금지)  
+> **상태**: **전면 재정비 완료 / 착수 승인 대기** (공정 1~2 1차 완료 · 실코드 감사 적발 결함 수복(`[공정 2-R]`) 및 `[공정 3~7]` 착수 전까지 구동 코드 수정 금지)  
 
 ---
 
-## 1. 수립 배경 및 근본 결함 분석
+## 1. 수립 배경, 실코드 감사 결과 및 전면 재정비 로드맵
 
-본 초정밀 작업공정계획서는 대표님의 2026년 11월 29일 현장 상태점검 지시에 따라, 과거 작업자가 외형(UI)만 만들어두고 실제 핵심 백엔드 파이프라인과 트랜잭션 회계 처리를 방치/하드코딩으로 은폐했던 **4대 핵심 결함**을 발본색원하여 완벽한 블록체인 P2P 실거래 시스템으로 수복하기 위해 수립되었습니다:
+본 초정밀 작업공정계획서는 2026년 11월 29일 현장 점검으로 수립된 이후, 11월 30일~12월 1일 작업일지 및 **실제 소스코드 전수 대조 감사(2026-12-01)** 결과를 반영하여 전면 재정비되었습니다.
+
+- **기완료 공정(공정 1, 1-1~1-5, 공정 2) 실코드 감사에서 확인된 잔존 결함**:
+  1. `FeeDistributionEngine.distributeBlockCreationFee()`가 `status: 'COMPLETED'`로 저장하려 해 `Transaction` 스키마 enum(`['PENDING','SUCCESS','FAILED']`) 검증에 걸려 블록 주조 수수료 저장이 실패하는 버그 및 `UserController.calculateWalletAccounting()`의 `status: 'SUCCESS'` 단독 조회/50자리(`amountStr`,`feeStr`) 미사용 문제.
+  2. `settledAt` 기준(백엔드 정산) vs `kycVerifiedDate` 기준(프론트·익스플로러 카운트다운) 15일 타임락 기준일 불일치.
+  3. `FeeDistributionEngine.executeP2PTransfer()`에 DB 롤백 세션(`startSession`) 및 **KYC·Google OTP 검증이 아직 없는 상태에서** `TransferModal`이 이미 연결되어 열린 보안 공백.
+  4. **BW 블록 익스플로러(`ExplorerPage.tsx`, `stats.ts`) 결함 방치**: 거래 수수료 `0.0000 BW` 하드코딩, `network_stats` 레거시 테이블 단절로 인한 관리자 트레저리와의 기금 불일치, 블록 섹션 제목(`뱅킹 이체 내역 (Blocks)`) 혼선 및 `0.005 BW` 오기, 404 유령 `isTestnet` 토글 잔존.
 
 ```mermaid
 flowchart TD
-    subgraph DEFECTS["❌ 현재 시스템의 핵심 결함 실태"]
-        D1["결함 1: 15일 타임락이 풀려도 availableBalance에 코인이 0으로 고정되는 회계 단절"]
-        D2["결함 2: Google OTP가 로컬 샘플 이미지만 띄우고 alert로 끝나는 가짜(Mock) 화면"]
-        D3["결함 3: 송금하기 클릭 시 무조건 '아직 KYC 기간이 아닙니다' 팝업 하드코딩 및 이체 API 부재"]
-        D4["결함 4: 관리자 KYC 공고 날짜 관리 부재(2026.04.27 하드코딩) 및 승인/반려 외 상태(보류 등) 미지원"]
+    subgraph DONE["✅ 1차 완료 (실코드 결함 수복 필요)"]
+        R1["공정 1 (1-1~1-5): 가용잔액 정산·2대 금고·6:4 분배·트레저리·영수증"]
+        R2["공정 2: 관리자 트레저리 2대 원장 탭 분리·소계·익스플로러 이체 정제"]
     end
 
-    subgraph RECOVERY["✅ 초정밀 7대 수복 로드맵"]
-        R1["공정 1: 15일 타임락 해제 자산 -> availableBalance 실시간 회계 정산 및 6:4 트레저리 엔진 구축"]
-        R2["공정 2: 관리자 재단 트레저리 2대 수수료 원장(P2P vs 블록주조) 탭형 분리 및 원천별 소계 공시"]
-        R3["공정 3: 나의 지갑 메인넷 BW vs 테스트 BW 듀얼 네트워크 스위처 및 테스트넷 P2P 모의 실거래 체계"]
-        R4["공정 4: 실제 TOTP 암호화 기반 Google OTP 동적 발급 및 6자리 검증 파이프라인 완성"]
-        R5["공정 5: 온체인 P2P 코인 송금 엔진, 건당 고정 0.01 BW 처리 및 잔액 차감/가산 API 완성"]
-        R6["공정 6: 관리자 KYC 접수 기간 동적 설정 콘솔 및 다단계(신청/대기/보류/반려/승인) 심사 체계 구축"]
-        R7["공정 7: 종합 런타임 E2E 실동작 검증 (KYC승인 -> 타임락해제 -> OTP등록 -> P2P이체)"]
+    subgraph REMAIN["🛠️ 재정비 잔여 공정 (순차 착수 대기)"]
+        R2R["공정 2-R (선행 수복): 기완료 공정 버그 수복 + 익스플로러 상·하단 전면 단일화"]
+        R3["공정 3 (3-1~3-5): 지갑 메인넷/테스트넷 듀얼 스위처·Faucet·익스플로러 탭 분리"]
+        R4["공정 4: 실제 Google OTP(TOTP) 동적 발급·검증 & otpSecret API 노출 차단"]
+        R5["공정 5: 기존 P2P 송금 엔진에 KYC·OTP·주소 검증 보안 잠금 완결"]
+        R6["공정 6: 관리자 KYC 동적 공고/기간 + 5단계 심사 + 유저 철회/재신청 UX"]
+        R7["공정 7: 종합 런타임 E2E 실동작 검증 (고정 0.01 BW 기준, 테스트넷+메인넷 전구간)"]
     end
 
-    D1 --> R1
-    R1 --> R2
-    R2 --> R3
-    D2 --> R4
-    D3 --> R5
-    D4 --> R6
-    R3 & R4 & R5 & R6 --> R7
+    R1 --> R2 --> R2R --> R3 --> R4 --> R5 --> R6 --> R7
 ```
 
 ---
 
-## 2. 7대 초정밀 수복 공정 상세 명세
+## 2. 초정밀 수복 공정 상세 명세 (완료 이력 + 재정비 계획)
 
 =================================================================================================
 
@@ -735,16 +732,18 @@ sequenceDiagram
 =================================================================================================
 
 
-## 3. 공정 수행 계획표 및 안전 준수 원칙
+## 3. 공정 수행 계획표 (Rev 2.0 전면 재정비)
 
-| 공정 번호 | 세부 공정 내용 | 대상 핵심 파일 | 검증 기준 및 가시성 |
-| :---: | :---| :---| :---|
-| **공정 1** | 15일 타임락 해제 가용금액 회계 엔진 및 2대 수수료 금고 구축 (1-1~1-5) | `UserController.ts`, `SystemWallets.ts` | 50자리 정산 엔진, 2대 금고 개설, 6:4 분배 엔진 및 모니터링 콘솔 |
-| **공정 2** | 관리자 트레저리 2대 수수료 원장(P2P vs 블록주조) 탭형 분리 및 원천별 소계 공시 | `TreasuryManager.tsx`, `admin.ts` | P2P 원장 / 블록주조 원장 듀얼 버튼 전환 및 원천별 소계, 복사 기능 |
-| **공정 3** | 실제 TOTP 암호화 기반 Google OTP 동적 발급 및 6자리 검증 파이프라인 완성 | `User.ts`, `MyWalletModal.tsx` | 동적 QR코드 렌더링, 16자리 키 제공, 6자리 실시간 서버 검증 |
-| **공정 4** | 온체인 P2P 코인 송금 엔진, 건당 고정 0.01 BW 처리 및 잔액 차감/가산 API 완성 | `TransferModal.tsx`, `transaction.ts` | 건당 고정 0.01 BW 송신자 부담, 수신자 100% 입금, OTP 연동 |
-| **공정 5** | 관리자 KYC 접수 기간 동적 설정 콘솔 및 다단계(신청/대기/보류/반려/승인) 심사 체계 구축 | `SystemConfig.ts`, `KYCManager.tsx` | 기간 공고 동적 제어, 5단계 심사 탭 필터링 및 승인 시 즉시 연동 |
-| **공정 6** | 종합 런타임 E2E 실동작 검증 (KYC 승인 ➡️ 타임락 해제 ➡️ OTP 등록 ➡️ P2P 송수신) | 전체 시스템 | 전 프로세스 무결점 실동작 체결 및 블록체인 익스플로러 공시 검증 |
+| 공정 번호 | 상태 | 세부 공정 내용 | 대상 핵심 파일 | 검증 기준 및 가시성 |
+| :---: | :---: | :---| :---| :---|
+| **공정 1 (1-1~1-5)** | ⚠️ 1차 완료 | 15일 타임락 가용금액 정산·2대 수수료 금고·6:4 분배·트레저리 콘솔·ms 영수증 | `UserController.ts`, `FeeDistributionEngine.ts`, `TransferModal.tsx` | 50자리 정산, 2대 금고 부트스트랩, 영수증 모달 (※ `2-R` 결함 수복 필요) |
+| **공정 2** | ⚠️ 1차 완료 | 관리자 트레저리 2대 원장(P2P vs 블록주조) 탭 분리, 원천별 소계, 익스플로러 이체 정제 | `TreasuryManager.tsx`, `admin.ts`, `transaction.ts` | P2P/블록주조 원장 탭 전환, 복사 영수증 (※ 상단 총 잔액 정합 및 `2-R` 필요) |
+| **공정 2-R** | 🛠️ **선행 수복** | **기완료 공정 숨은 버그 수복 + BW 블록 익스플로러 상·하단 전면 단일화** | `FeeDistributionEngine.ts`, `UserController.ts`, `stats.ts`, `ExplorerPage.tsx` | `COMPLETED` enum 버그·50자리 단절·15일 기준일 통일, 익스플로러 `0.0000`/`0.005` 제거 및 2대 금고 직결 |
+| **공정 3 (3-1~3-5)** | ⏳ 대기(3-1 일부 선반영) | **나의 지갑 메인넷 BW vs 테스트 BW 듀얼 스위처, 100 Test-BW Faucet 및 익스플로러 분리** | `User.ts`, `Transaction.ts`, `MyWalletModal.tsx`, `TransferModal.tsx`, `ExplorerPage.tsx` | 메인넷 금고/원장 오염 0%(`network` 격리), 테스트넷 OTP 면제 P2P 실거래, 익스플로러 탭 분리 |
+| **공정 4** | ⏳ 대기 | **실제 TOTP 암호화 기반 Google OTP 동적 발급 및 6자리 실시간 검증** | `package.json`, `User.ts`, `otp.ts`, `UserController.ts`, `MyWalletModal.tsx` | `speakeasy` 동적 QR/16자리 키, `otpSecret` API 노출 0% 차단, 재설정 방어 |
+| **공정 5** | ⏳ 대기 | **기존 P2P 송금 엔진에 KYC·Google OTP·주소 검증 보안 잠금 완결 (고정 0.01 BW)** | `FeeDistributionEngine.ts`, `transaction.ts`, `TransferModal.tsx`, `SystemConfig.ts` | `BW+40Hex` 검증, 메인넷 KYC·OTP 강제 검증, 4개국어 안내, `0.01%` 잔재 완전 제거 |
+| **공정 6** | ⏳ 대기 | **관리자 KYC 접수 기간 동적 설정 콘솔 & 5단계 심사 + 유저 철회/재신청 UX** | `SystemConfig.ts`, `User.ts`, `admin.ts`, `kyc.ts`, `KYCManager.tsx`, `KYCFormModal.tsx` | 동적 공고·기간 차단, `PENDING`/`HOLD`/`APPROVED`/`REJECTED`/`WITHDRAWN` 및 유저 철회·재신청 |
+| **공정 7** | ⏳ 대기 | **종합 런타임 E2E 실동작 검증 (테스트넷 트랙 + 메인넷 전 구간 트랙)** | 전체 시스템 | 고정 0.01 BW(0.006:0.004) 정산, 익스플로러·트레저리 1:1 일치, 보안 차단 실측 |
 
 
 =================================================================================================
@@ -942,50 +941,178 @@ sequenceDiagram
 =================================================================================================
 
 
+### 🛠️ [공정 2-R] (선행 수복) 기완료 공정(공정 1~2) 실코드 결함 수복 및 BW 블록 익스플로러 상·하단 전면 단일화
+
+- **수립 배경 (2026-12-01 전수 코드 감사 및 11/30 작업일지 미해결 과제 반영)**:
+  - 공정 1~2 완료 보고서와 달리 실제 소스코드에는 ① 블록 주조 수수료 저장 실패 버그, ② 50자리 정밀도 단절, ③ 15일 타임락 기준일 불일치, ④ 익스플로러 상단 레거시 `network_stats` 단절 및 `0.0000 BW` / `0.005 BW` 하드코딩이 잔존해 있음. 공정 3 이상으로 진행하기 전에 기완료 계층과 익스플로러 스토리를 100% 일치시켜야 함.
+- **대상 파일**:
+  - `server/services/FeeDistributionEngine.ts`
+  - `server/models/Transaction.ts`
+  - `server/models/SystemConfig.ts`
+  - `server/controllers/UserController.ts`
+  - `server/services/SystemWalletService.ts`
+  - `server/routes/admin.ts`
+  - `server/routes/stats.ts`
+  - `server/routes/mining.ts`
+  - `src/components/MyWalletModal/MyWalletModal.tsx`
+  - `src/components/Explorer/ExplorerPage.tsx`
+  - `src/utils/LanguageManager/LanguageManager.ts`
+- **상세 수복 명세**:
+  1. **블록 주조 수수료(`0.001 BW`) 저장 실패 및 금고 잔액 불일치 수복**:
+     - `FeeDistributionEngine.distributeBlockCreationFee()`의 `status: 'COMPLETED'`를 스키마(`Transaction.ts`)와 일치하도록 **`status: 'SUCCESS'`**로 교정하고, `amount`/`fee` 타입 정합화 및 `isFeeSplit: true` 여부 명확화(단, `admin.ts` 블록 원장 조회 및 `transaction.ts` `/latest` 제외 필터와 충돌하지 않도록 일관성 유지).
+     - `SystemWalletService.getTreasuryStats()`와 `UserController.calculateWalletAccounting()`의 상태 필터(`SUCCESS`)를 통일하여 **금고 카드 상단 총 잔액(`balance`)과 하단 원천 소계(`p2pFeeTotal + blockFeeTotal`)가 100% 일치**하도록 수복.
+  2. **50자리 정밀도 회계 단절 및 DB 트랜잭션 안전성 보강**:
+     - `UserController.calculateWalletAccounting()`에서 `tx.amount`/`tx.fee`(8자리 JS `Number`) 대신 **`tx.amountStr || tx.amount`**, **`tx.feeStr || tx.fee`**를 우선 사용하도록 교정하여 50자리 정밀도를 실제 회계 합산까지 관통시킴.
+     - `FeeDistributionEngine.executeP2PTransfer()`는 다중 문서 저장 시 `mongoose.startSession()`(가능 환경) 또는 실패 시 보상 삭제(Rollback Compensation) 가드를 적용하고, `mainTx`를 두 번 `save()`하는 비효율 제거.
+     - `SystemConfig.ts` `DEFAULT_TREASURY_POLICY`의 구버전 `txFeeRate: 0.0001` 잔재를 건당 고정 `0.01 BW` 정책과 모순 없게 정비.
+  3. **15일 타임락 기준일 단일화**:
+     - `UserController.ts`, `SettlementWorker.ts`, `mining.ts`, `MyWalletModal.tsx` 간 혼재된 기준일(`settledAt` vs `kycVerifiedDate`)을 백서 및 운영 정책(예: `settledAt` vs `kycVerifiedDate + 15일`) 단일 기준으로 통일하여, 지갑 카운트다운과 실제 `availableBalance` 해제 시점이 단 1초도 어긋나지 않게 정합화.
+  4. **BW 블록 익스플로러 상·하단 전면 수복 (`stats.ts`, `ExplorerPage.tsx`)**:
+     - `stats.ts` `GET /api/stats/realtime`이 구형 레거시 `network_stats`만 읽던 구조를 폐기하고, **`SystemWalletService.getTreasuryStats()`와 직결**하여 공식 2대 금고(`ECOSYSTEM_FEE_60`, `DEV_FEE_40`)의 P2P 수수료(0.01 BW) + 블록 주조 수수료(0.001 BW) 실시간 누적액을 반환.
+     - `ExplorerPage.tsx` L348의 **거래 수수료 `0.0000 BW` 하드코딩** 제거 및 실시간 P2P 수수료 총액/게이지 바인딩.
+     - `ExplorerPage.tsx` L512의 혼선 제목 `뱅킹 이체 내역 (Transactions) (Blocks)`를 명확한 블록 생성 명칭(예: `최근 생성 물리 블록 (Blocks)`)으로 교정하고, L553 블록 상세 수수료 `0.005 BW` 오기를 **`0.001 BW`**로 정정.
+     - `admin.ts` `/treasury/status`에서 `sourceType` 쿼리 파라미터(`all` | `p2p` | `block`) 실제 분기 처리 반영.
+
+
+==========
+
+
+# 🛠️ [공정 2-R] 기완료 공정 실코드 결함 수복 및 BW 블록 익스플로러 상·하단 전면 단일화 완료 보고서
+
+## 1. 세부 코드 수복 내역 (파일별 수정 사항)
+
+### ① 블록 주조 수수료 저장 실패 버그 & DB 원자성/정책 수복
+* **[FeeDistributionEngine.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/FeeDistributionEngine.ts#L165-L343)**
+  * **블록 주조 수수료(`0.001 BW`) 저장 실패 해결**: `distributeBlockCreationFee()`가 [Transaction.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/Transaction.ts#L46) enum(`['PENDING','SUCCESS','FAILED']`)에 없는 `'COMPLETED'`를 넣고 있어 Mongoose 검증에 걸려 실패하던 버그를 **`status: 'SUCCESS'`, `type: 'BLOCK_MINT_FEE'`, `isFeeSplit: true`**, 숫자형 `amount`/`fee` + 50자리 `amountStr`/`feeStr`로 수복했습니다.
+  * **원자적 저장 및 중복 `save()` 제거**: `executeP2PTransfer()`에서 `executionTimeMs`를 저장 전에 산출해 `mainTx` 2회 저장을 제거했고, Replica Set 환경에서는 MongoDB 트랜잭션(`startSession`/`insertMany`), 로컬 Standalone MongoDB에서는 실패 시 기저장 문서를 즉시 삭제하는 보상 롤백(`deleteMany`) 가드를 적용했습니다.
+* **[SystemConfig.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/SystemConfig.ts#L45-L64)**
+  * `ITreasuryPolicyConfig` 및 `DEFAULT_TREASURY_POLICY`에 남아 있던 구버전 `txFeeRate: 0.0001 (0.01%)`를 **`fixedTxFee: '0.01'`**(건당 고정 0.01 BW)로 정합화했습니다.
+
+### ② 50자리 회계 정산 정합화 및 금고 잔액·원천 소계 1:1 일치
+* **[UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts#L65-L108)**
+  * `calculateWalletAccounting()`이 8자리 `Number`(`tx.amount`, `tx.fee`)만 읽던 문제를 **`tx.amountStr || tx.amount`**, **`tx.feeStr || tx.fee`** 우선 합산으로 수정해 50자리 정밀도가 회계 잔액까지 그대로 관통하도록 했습니다.
+  * 수신 트랜잭션 조회 조건을 `status: { $in: ['SUCCESS', 'COMPLETED'] }`로 맞춰 [SystemWalletService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/SystemWalletService.ts#L131-L164)의 원천 소계(`p2pFeeTotal + blockFeeTotal`)와 금고 상단 총 잔액(`balance`)이 100% 일치하도록 수복했습니다.
+* **[admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts#L109-L185)**
+  * `GET /api/admin/treasury/status`에서 `sourceType` 쿼리(`all` | `p2p` | `block`)에 따라 P2P 원장과 블록 주조 원장을 실제로 분기 조회하도록 수복했습니다.
+
+### ③ 15일 타임락 기준일 단일화 (`max(settledAt, kycVerifiedDate)`)
+* 기존에는 백엔드 정산(`settledAt` 기준)과 지갑·익스플로러 UI(`kycVerifiedDate` 기준)가 서로 달라 정산 전 KYC 승인자나 사후 승인자의 해제 시점이 어긋났습니다.
+* **[UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts#L35-L58)**, **[SettlementWorker.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/cron/SettlementWorker.ts#L239-L250)**, **[mining.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/mining.ts#L90-L118)**, **[MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx#L700-L707)**, **[ExplorerPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/Explorer/ExplorerPage.tsx#L425-L433)** 모두 **`max(settledAt, kycVerifiedDate) + 15일`** 단일 공식으로 통일했습니다.
+
+### ④ BW 블록 익스플로러 상·하단과 관리자 트레저리 실시간 직결
+* **[stats.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/stats.ts#L113-L157)**
+  * `GET /api/stats/realtime`이 구형 레거시 `network_stats`만 읽던 구조를 폐기하고, **`systemWalletService.getTreasuryStats()`**를 직접 호출해 공식 2대 금고(`ECOSYSTEM_FEE_60`, `DEV_FEE_40`)의 `p2pTransactionFees`, `blockCreationFee`, `totalAccumulatedFees`, `ecosystemFund`, `foundationFund`를 실시간 반환하도록 연결했습니다.
+* **[ExplorerPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/Explorer/ExplorerPage.tsx#L347-L390)**
+  * **거래 수수료 `0.0000 BW` 하드코딩 제거**: `fundStats.p2pTransactionFees` 및 P2P/블록 비율 게이지를 실시간 바인딩했습니다.
+  * **총 누적 기금 합계 교정**: 블록 수수료만 띄우던 부분을 `fundStats.totalAccumulatedFees`(P2P + 블록 총합)로 교정해 생태계(60%) + 재단(40%) 합계와 정확히 일치시켰습니다.
+  * **블록 섹션 제목 및 수수료 오기 정정**: [ExplorerPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/Explorer/ExplorerPage.tsx#L528-L570)의 `뱅킹 이체 내역 (Transactions) (Blocks)`를 `⛏️ {t('explorer.latestBlocks')} (Blocks)`(`최근 생성 블록`)로 교정하고, 상세 수수료 `0.005 BW` 오기를 **`0.001 BW`**로 정정했습니다.
+
+---
+
+## 2. 정적·빌드·런타임 실측 검증 결과
+
+1. **타입스크립트 정적 검증**:
+   * `npx tsc --project server/tsconfig.json --noEmit` 및 `npx tsc --noEmit` 모두 **에러 0건** 통과
+2. **프론트엔드 프로덕션 빌드**:
+   * `npm run build` → `webpack 5.102.1 compiled with 3 warnings in 8315 ms` (에러 0건, 기존 이미지 용량 경고만 존재)
+3. **블록 주조 스키마 & 트레저리 원장 런타임 정합성 검증**:
+   * `Transaction` 스키마 검증(`validate()`): `SCHEMA_VALIDATE_OK SUCCESS BLOCK_MINT_FEE true` 통과
+   * MongoDB `SystemWalletService.getTreasuryStats()` 실측:
+     * `ecosystem.balance`: `0.00660000000000000000000000000000000000000000000000` (`ECO_MATCH: true`)
+     * `development.balance`: `0.00440000000000000000000000000000000000000000000000` (`DEV_MATCH: true`)
+     * `totalP2pCollected`: `0.01000000...`, `totalBlockCollected`: `0.00100000...`, `totalFeeCollected`: `0.01100000...` (1:1 완전 일치 확인)
+
+---
+
+## 3. 가시성 · 효율 · 효과 및 시스템 환경 변화 분석
+
+* **가시성(Visibility) 개선**:
+  * 홈페이지 BW 블록 익스플로러 상단 `[네트워크 생태계 누적 기금 (Live)]`의 거래 수수료가 더 이상 `0.0000 BW`로 죽어 있지 않고 실제 P2P 수수료·블록 수수료·60:40 금고 잔액·총 누적 기금이 **관리자 센터 트레저리 숫자와 소수점 8자리까지 1:1 동일하게 표시**됩니다.
+  * 하단 블록 목록 제목의 `뱅킹 이체 내역` 오기와 `0.005 BW` 오기가 사라져, 유저·투자자가 P2P 이체와 블록 생성 내역을 혼동 없이 구분할 수 있습니다.
+* **운영·연산 효율성(Efficiency) 개선**:
+  * `executeP2PTransfer()`의 중복 DB `save()`를 제거해 쓰기 I/O를 줄이고, `admin.ts` `/treasury/status`의 `sourceType` 분기 처리로 불필요한 원장 조회 부하를 차단했습니다.
+  * 50자리 정밀 회계(`amountStr`/`feeStr`)가 저장 단이 아니라 실제 잔액 합산 엔진까지 연결되었습니다.
+* **시스템 환경 변화 및 안정성(Effect)**:
+  * 기존에 블록 생성 시마다 조용히 실패하던 `distributeBlockCreationFee` 저장 버그가 해결되어, 앞으로 새 블록이 채굴될 때마다 `0.001 BW`(생태계 `0.0006` / 개발팀 `0.0004`)가 실제 원장과 트레저리·익스플로러에 정상 누적됩니다.
+  * 지갑 모달·익스플로러·자정 순찰대·회계 API 간 15일 타임락 기준일이 `max(settledAt, kycVerifiedDate)`로 통일되어, 사전/사후 KYC 승인 모두에서 잠금 해제 시점 불일치가 해소되었습니다.
+
+*(참고: 백엔드 서버가 이미 켜져 있다면 최신 `stats.ts`·`admin.ts`·`UserController.ts` 반영을 위해 백엔드 프로세스를 한 번 재시작해 주시면 웹 화면에 즉시 반영됩니다.)*
+
+
+=================================================================================================
+
+
 ### 🛠️ [공정 3] 나의 지갑 "메인넷 BW vs 테스트 BW" 듀얼 네트워크 스위처 및 테스트넷 P2P 전송·100 Test-BW 모의 실거래 검증 체계 구축
 
 - **배경 및 목적 (Pi Network 표준 지갑 아키텍처 도입)**:
   - 신규 테스트 지갑을 생성하여 DB에 불필요한 쓰레기 계정을 양산하는 방식을 원천 차단하고, 사용자의 현재 '진짜 본인 지갑(단일 시드 문구, 단일 지갑 주소)' 안에서 메인넷 실자산과 테스트넷 자산을 완벽히 분리 관리함.
-  - Pi Network 지갑 공식 아키텍처와 동일하게 메인넷 실자산은 1 Wei도 손실 없이 안전하게 보존하면서, 동일한 본인 지갑 주소 기반으로 100 Test-BW를 활용해 메인넷과 100% 동일한 온체인 P2P 송금, 건당 0.01 BW 수수료 분할, ⚡ 초고속 전송 속도(ms 단위)를 마음껏 테스트할 수 있는 글로벌 표준 환경을 완성함.
+  - Pi Network 지갑 공식 아키텍처와 동일하게 메인넷 실자산은 1 Wei도 손실 없이 안전하게 보존하면서, 동일한 본인 지갑 주소 기반으로 100 Test-BW를 활용해 메인넷과 100% 동일한 온체인 P2P 송금, 건당 0.01 Test-BW 수수료 분할, ⚡ 초고속 전송 속도(ms 단위)를 마음껏 테스트할 수 있는 글로벌 표준 환경을 완성함.
 
----
 
-#### 🛠️ [공정 3-1] 백엔드 데이터 모델 및 거래 원장 격리 체계 구축 (`User` & `Transaction` 스키마 확장)
+==========
+
+
+
+
+
+=================================================================================================
+
+
+#### 🛠️ [공정 3-1] 백엔드 데이터 모델 및 거래·회계 원장 완전 격리 (`User`, `Transaction`, `UserController`, `SystemWalletService`)
+- **현재 상태**: `User.ts`(`testnetAvailableBalance`) 및 `Transaction.ts`(`network`) 스키마 필드는 워킹트리에 선반영(미커밋) 상태이나, 기존 유저 자동 주입 및 **메인넷 회계·금고 격리 필터는 미구현 상태**.
 - **목적**:
-  - 메인넷 자산과 테스트 자산이 데이터베이스 레벨에서 뒤섞이는 문제를 원천 차단하고, 단일 지갑 계정으로 2대 네트워크 자산을 안전하게 독립 격리함.
+  - 메인넷 실자산·재단 금고 잔액과 테스트넷 자산·테스트 수수료가 DB 및 회계 집계 레벨에서 섞이는 문제를 100% 원천 차단함.
 - **대상 파일**:
   - `server/models/User.ts`
   - `server/models/Transaction.ts`
+  - `server/controllers/UserController.ts`
+  - `server/services/SystemWalletService.ts`
+  - `server/routes/admin.ts`
 - **상세 수복 명세**:
-  1. **`User` 스키마에 테스트넷 전용 가용 잔액 필드 신설**:
-     - `testnetAvailableBalance: { type: String, default: '100.00000000000000000000000000000000000000000000000000' }` 탑재 ($10^{-50}$자리 초정밀).
-     - 기존 유저가 접속하거나 지갑을 열었을 때 해당 필드가 없으면 자동으로 100 Test-BW를 안전하게 주입(Auto-Seed)하는 마이그레이션 방어 로직 반영.
-  2. **`Transaction` 스키마에 네트워크 격리 인덱스 필드 신설**:
-     - `network: { type: String, enum: ['MAINNET', 'TESTNET'], default: 'MAINNET', index: true }` 추가.
-     - 공개 익스플로러와 관리자 트레저리는 `network: 'MAINNET'`(또는 미지정 레거시)만 조회하도록 강제하여, 테스트넷 거래 로그가 메인넷 장부에 단 1건도 혼입되지 않도록 100% 격리.
+  1. **`User` 스키마 테스트넷 전용 가용 잔액 필드 및 기존 유저 Auto-Seed**:
+     - `testnetAvailableBalance: { type: String, default: '100.00000000000000000000000000000000000000000000000000' }` ($10^{-50}$자리 초정밀).
+     - `getUserStatus` 및 테스트넷 송금/Faucet 호출 시 기존 유저 문서에 `testnetAvailableBalance`가 누락(`undefined`/`null`)되어 있으면 즉시 `'100.000000...'`으로 원자적 초기화(Auto-Seed)하여 반환.
+  2. **`Transaction` 스키마 네트워크 격리 인덱스 및 전 계층 `MAINNET` 격리 강제 (핵심 보완)**:
+     - `network: { type: String, enum: ['MAINNET', 'TESTNET'], default: 'MAINNET', index: true }`.
+     - **치명적 오염 차단**: `UserController.calculateWalletAccounting()`, `SystemWalletService.getTreasuryStats()`, `admin.ts` `/treasury/status`, `stats.ts` 등 모든 메인넷 회계·금고 집계 쿼리에 **`network: { $ne: 'TESTNET' }`** 조건을 반드시 강제하여, 테스트넷 송금 시 발생하는 `0.01 Test-BW` 수수료가 메인넷 재단 금고(`ECOSYSTEM_FEE_60`, `DEV_FEE_40`) 실잔액에 단 1 Wei도 합산되지 않도록 철통 격리.
 
----
 
-#### 🛠️ [공정 3-2] 테스트넷 P2P 초고속 송금 파이프라인 & Google OTP 조건부 면제 & 100 Test-BW 리필 Faucet API 구축
+==========
+
+
+
+
+
+=================================================================================================
+
+
+#### 🛠️ [공정 3-2] 테스트넷 P2P 초고속 송금 파이프라인 & 조건부 인증 면제 & 100 Test-BW 리필 Faucet API 구축
 - **목적**:
-  - 테스트넷 거래 시 Google OTP 설정이나 번거로운 인증 없이 즉시 1클릭 송금이 가능해야 하며, 메인넷과 100% 동일한 건당 0.01 BW 수수료 6:4 분배(0.006 / 0.004) 및 전송 속도 실측이 이루어지도록 함.
+  - 테스트넷 거래 시 KYC·Google OTP 설정 없이도 즉시 테스트 송금이 가능하며, 메인넷과 동일한 건당 고정 0.01 Test-BW 수수료 6:4 분배 영수증 및 전송 속도(ms) 실측이 이루어지도록 함.
 - **대상 파일**:
   - `server/routes/transaction.ts`
   - `server/services/FeeDistributionEngine.ts`
   - `server/routes/user.ts`
 - **상세 수복 명세**:
   1. **테스트넷 P2P 송금 분기 처리 (`POST /api/transactions/transfer`)**:
-     - 요청 바디에 `network: 'TESTNET'` 수용.
-     - **Google OTP 조건부 면제(Bypass)**: `network === 'TESTNET'`일 경우 OTP 입력 여부와 상관없이 즉각 송금 파이프라인 가동.
+     - 요청 바디에 `network: 'MAINNET' | 'TESTNET'` 수용 (기본값 `'MAINNET'`).
+     - **테스트넷 조건부 면제(Bypass)**: `network === 'TESTNET'`일 경우 **Google OTP 검증 및 KYC 검증을 조건부 면제**하고 즉시 테스트넷 파이프라인 가동.
      - **초정밀 잔액 차감/가산 ($10^{-50}$자리 `Decimal.js`)**:
-       - 송신자: `testnetAvailableBalance`에서 `송금액 + 0.01 Test-BW` 차감.
-       - 수신자: `testnetAvailableBalance`에 `송금액 Test-BW` 가산.
-     - **수수료 분배 엔진 100% 동일 가동**: 건당 0.01 Test-BW 수수료가 60%(0.006)와 40%(0.004)로 정확히 계산 및 분할 영수증 생성.
-     - **네트워크 플래그 지정**: 생성되는 모든 트랜잭션 레코드에 `network: 'TESTNET'` 영구 마킹.
+       - 송신자/수신자 `testnetAvailableBalance` 미초기화 시 `100`으로 선시딩 후 잔액 검증(`>= amount + 0.01`).
+       - 송신자 `testnetAvailableBalance`에서 `송금액 + 0.01 Test-BW` 차감, 수신자 `testnetAvailableBalance`에 `송금액 Test-BW` 가산.
+     - **수수료 분배 영수증 생성 및 격리**: 건당 `0.01 Test-BW`를 60%(0.006)와 40%(0.004)로 계산하여 메인 트랜잭션 `feeDistribution` 메타데이터 및 `network: 'TESTNET'` 마킹 영구 저장 (메인넷 트레저리에는 미혼입).
   2. **테스트 코인 무료 리필 API (`POST /api/user/testnet/faucet`) 신설**:
-     - 테스트 중 코인이 소진되었을 때, 본인 지갑 주소로 호출 시 즉시 `testnetAvailableBalance`를 100.00000000 Test-BW로 리셋/재충전하는 Faucet API 제공.
+     - 본인 지갑 주소로 호출 시 `testnetAvailableBalance`를 `100.00000000...` Test-BW로 리셋/재충전 (시스템 지갑은 호출 차단).
 
----
+
+==========
+
+
+
+
+
+=================================================================================================
+
 
 #### 🛠️ [공정 3-3] 프론트엔드 나의 지갑(MyWalletModal) 상단 듀얼 네트워크 스위처 및 모드별 가용 잔액 대시보드 구축
 - **목적**:
@@ -993,68 +1120,74 @@ sequenceDiagram
 - **대상 파일**:
   - `src/components/MyWalletModal/MyWalletModal.tsx`
   - `src/components/MyWalletModal/MyWalletModal.css`
+  - `src/utils/LanguageManager/LanguageManager.ts`
 - **상세 수복 명세**:
   1. **상단 네트워크 전환 알약(Pill) 토글 스위처 신설**:
-     - `MyWalletModal` 헤더 영역에 `[ 🌐 BitWish Mainnet (메인넷) ]` vs `[ 🧪 BitWish Testnet (테스트넷) ]` 듀얼 버튼 인터페이스 배치.
-     - `activeNetwork` 로컬 상태값(`'MAINNET' | 'TESTNET'`) 관리.
-  2. **모드별 대시보드 카드 동적 렌더링**:
-     - **[ 🌐 메인넷 모드 ]**:
-       - 실시간 채굴 보상 및 15일 타임락 통과 후 마이그레이션된 실제 메인넷 BW 자산 표출 (골드/그린 테마).
-     - **[ 🧪 테스트넷 모드 ]**:
-       - `🧪 Testnet Mode (P2P 실시간 전송 테스트 전용 네트워크)` 네온 퍼플 뱃지 표출.
-       - 가용 잔액 카드에 `100.00000000 Test-BW` 표출.
-       - 잔액 카드 우측에 `[🔄 100 Test-BW 무료 충전(Faucet)]` 버튼을 배치하여 원클릭 재충전 지원.
+     - `MyWalletModal` 헤더 영역에 `[ 🌐 BitWish Mainnet ]` vs `[ 🧪 BitWish Testnet ]` 듀얼 버튼 배치, `activeNetwork` 상태값(`'MAINNET' | 'TESTNET'`) 관리.
+  2. **모드별 대시보드 카드 동적 렌더링 (4개국어 대응)**:
+     - **[ 🌐 메인넷 모드 ]**: 실시간 채굴 보상 및 15일 타임락 해제된 실제 메인넷 BW 자산(`availableBalance`) 표출.
+     - **[ 🧪 테스트넷 모드 ]**: `🧪 Testnet Mode` 네온 퍼플 뱃지 표출, `testnetAvailableBalance`(`100.00000000 Test-BW`) 표출 및 우측 `[🔄 100 Test-BW 무료 충전(Faucet)]` 버튼 배치.
 
----
+
+==========
+
+
+
+
+
+=================================================================================================
+
 
 #### 🛠️ [공정 3-4] P2P 송금하기/받기 모달(TransferModal) 테스트넷 연동 및 ⚡ ms 초고속 영수증 실거래 검증
 - **목적**:
-  - 유저가 직접 본인 지갑에서 다른 지갑으로 송금 테스트 시 OTP 없이 원클릭으로 송금하고, 0.01 Test-BW 수수료가 빠져나가는 과정과 ms 단위 실시간 속도 영수증을 즉시 눈으로 확인할 수 있도록 완성함.
+  - 유저가 본인 지갑에서 다른 지갑으로 테스트넷 송금 시 OTP 없이 원클릭 송금하고, `0.01 Test-BW` 차감과 ms 단위 실시간 속도 영수증을 즉시 눈으로 확인하도록 완성함.
 - **대상 파일**:
   - `src/components/MyWalletModal/TransferModal.tsx`
+  - `src/components/MyWalletModal/MyWalletModal.tsx`
+  - `src/utils/LanguageManager/LanguageManager.ts`
 - **상세 수복 명세**:
-  1. **테스트넷 송금 모달 UX 고도화**:
-     - 모달 헤더에 `🧪 Testnet P2P 송금하기` 전용 타이틀 표출.
-     - `사용 가능 금액: 100.00000000 Test-BW` 실시간 바인딩.
-     - Google OTP 입력란에 `(테스트넷 모드: OTP 입력 생략 가능)` 플레이스홀더를 적용하고, 빈칸 상태에서도 [송금 확인] 클릭 허용.
+  1. **네트워크 컨텍스트(`network: 'MAINNET' | 'TESTNET'`) 전달 및 UX 분리**:
+     - `MyWalletModal`에서 `activeNetwork`와 해당 네트워크의 가용 잔액을 `TransferModal`에 전달.
+     - 테스트넷 모드 시 헤더 `🧪 Testnet P2P 송금하기`, 단위 `Test-BW` 표출, Google OTP 입력란 선택/생략 가능 처리(또는 비활성 안내).
   2. **실시간 트랜잭션 전송 및 ⚡ ms 영수증 팝업 실측**:
      - `POST /api/transactions/transfer` 호출 시 `network: 'TESTNET'` 전달.
-     - 송금 완료 즉시 **⚡ 0.01X초 (ms 단위) 초고속 완료 영수증 팝업** 출력:
-       - 왕복 지연시간(ms 단위 실측값)
-       - 전송 수량 및 차감 수수료(0.01 Test-BW)
-       - 생태계(60%, 0.006) : 개발팀(40%, 0.004) 분배 결과
-       - 송신자/수신자 갱신 잔액
-       - [📋 감사 영수증 복사] 버튼으로 전체 텍스트 클립보드 복사 지원.
+     - 영수증 모달 내 한국어 고정 문구 및 `alert()`를 `LanguageManager` 4개국어 기반으로 정비하고, 테스트넷 영수증임을 명확히 배지 표출.
 
----
 
-#### 🛠️ [공정 3-5] BW 블록 익스플로러 "실시간 메인넷 BW 이체 내역" vs "실시간 테스트넷 BW 이체 내역" 탭형 버튼 분리 및 실시간 온체인 공시 체계 구축
+==========
+
+
+
+
+
+=================================================================================================
+
+
+#### 🛠️ [공정 3-5] BW 블록 익스플로러 "실시간 메인넷 BW 이체 내역" vs "실시간 테스트넷 BW 이체 내역" 탭형 버튼 분리 및 유령 토글 정리
 - **목적**:
-  - 현재 블록 익스플로러의 '실시간 뱅킹 이체 내역'을 백서와 실거래 체계에 부합하도록 **'실시간 메인넷 BW 이체 내역'**으로 정식 명명함.
-  - 유저가 '나의 지갑'에서 테스트넷 송금을 진행했을 때 익스플로러 상에서 즉각 확인할 수 있도록 **'실시간 테스트넷 BW 이체 내역'** 버튼형 탭을 신설하여, 메인넷과 테스트넷의 거래 장부를 완전히 독립 분리 공시함.
+  - 기존 익스플로러의 `실시간 뱅킹 이체 내역`을 **'실시간 메인넷 BW 이체 내역'**으로 정식 명명하고, 테스트넷 송금 내역을 즉시 확인할 수 있는 **'실시간 테스트넷 BW 이체 내역'** 버튼형 탭을 신설하며, 기존에 404 에러를 내던 유령 `isTestnet`(`/api/testnet/*`) 토글을 깔끔하게 통합·정리함.
 - **대상 파일**:
   - `server/routes/transaction.ts`
   - `src/services/ApiService.ts`
   - `src/components/Explorer/ExplorerPage.tsx`
   - `src/components/Explorer/ExplorerPage.css`
+  - `src/utils/LanguageManager/LanguageManager.ts`
 - **상세 수복 명세**:
   1. **백엔드 이체 내역 조회 API (`GET /api/transactions/latest`) 쿼리 확장**:
-     - `network` 쿼리 파라미터(`MAINNET` | `TESTNET`, 기본값: `MAINNET`) 수용.
-     - `network === 'MAINNET'`: `network: { $ne: 'TESTNET' }`, `isFeeSplit: { $ne: true }`, `senderAddress: { $ne: 'BITWISH_BLOCK_MINT_GENESIS' }` 조건으로 순수 메인넷 P2P 거래만 반환.
-     - `network === 'TESTNET'`: `network: 'TESTNET'`, `isFeeSplit: { $ne: true }` 조건으로 테스트넷 P2P 거래만 독립 반환.
-  2. **프론트엔드 익스플로러 헤더 타이틀 및 탭 전환 버튼 인터페이스 신설**:
-     - 기존 단일 텍스트 `실시간 뱅킹 이체 내역`을 듀얼 버튼형 탭 체계로 전면 개편:
-       - `[ 🌐 실시간 메인넷 BW 이체 내역 ]` 탭
-       - `[ 🧪 실시간 테스트넷 BW 이체 내역 ]` 탭
-     - 탭 클릭 시 상태값(`activeExplorerTab: 'MAINNET' | 'TESTNET'`)에 따라 해당 네트워크의 최신 거래 50건을 실시간 비동기 로딩.
+     - `network` 쿼리 파라미터(`MAINNET` | `TESTNET`, 기본값 `MAINNET`) 수용.
+     - `MAINNET`: `network: { $ne: 'TESTNET' }`, `isFeeSplit: { $ne: true }`, `senderAddress: { $ne: 'BITWISH_BLOCK_MINT_GENESIS' }`, `type: { $ne: 'FEE_SPLIT' }`.
+     - `TESTNET`: `network: 'TESTNET'`, `isFeeSplit: { $ne: true }`.
+  2. **기존 유령 `isTestnet`(`/api/testnet/*`) 토글 정리 및 듀얼 탭 전환 신설**:
+     - 백엔드에 라우트조차 없어 404를 유발하던 `ExplorerPage.tsx` 상단 `isTestnet` 호출(`/api/testnet/blocks`, `/api/testnet/realtime`)을 정리하고,
+     - 이체 내역 섹션 헤더에 `[ 🌐 실시간 메인넷 BW 이체 내역 ]` vs `[ 🧪 실시간 테스트넷 BW 이체 내역 ]` 듀얼 탭 버튼(`activeExplorerTab`)을 신설.
   3. **테스트넷 전용 카드 비주얼 테마 및 온체인 영수증 상세 아코디언**:
-     - 테스트넷 탭 목록에서는 `[TESTNET 🧪]` 네온 퍼플 뱃지 및 전용 식별자를 표기하여 메인넷 거래와의 시각적 혼동을 원천 차단.
-     - 거래 상세 아코디언 확장 시 트랜잭션 해시, 송수신 주소, 전송 수량(Test-BW), 수수료(0.01 Test-BW), 검증 상태가 실시간으로 일목요연하게 표출.
+     - 테스트넷 탭 목록에 `[TESTNET 🧪]` 네온 퍼플 뱃지 및 `Test-BW` 단위 표기, 상세 아코디언에 트랜잭션 해시·송수신 주소·고정 수수료(`0.01 Test-BW`)·6:4 분배 내역·상태 표출.
 
-- **가시성(Visibility), 효율(Efficiency), 효과(Effect) 분석**:
-  - **가시성**: 유저가 지갑에서 테스트 송금한 즉시, 익스플로러의 '테스트넷 탭'에서 방금 보낸 거래가 블록체인에 안착된 것을 직접 눈으로 확인 가능.
-  - **효율성**: 메인넷 원장과 테스트넷 원장이 완벽히 분리되어, 메인넷 거래 목록에 테스트 데이터가 단 1줄도 섞이지 않아 대외 공시의 무결점 신뢰도 확보.
-  - **효과**: Pi Network 및 이더리움(Etherscan 메인넷 vs 세폴리아 테스트넷)과 동급의 블록체인 익스플로러 거버넌스 완성.
+
+==========
+
+
+
 
 
 =================================================================================================
@@ -1063,23 +1196,28 @@ sequenceDiagram
 ### 🛠️ [공정 4] 실제 TOTP 암호화 기반 Google OTP 동적 발급 및 6자리 검증 파이프라인 완성
 
 - **결함 원인**:
-  - 현재 OTP 설정 뷰는 과거 작업자의 로컬 임시 샘플 PNG 이미지 파일이 하드코딩되어 있고, 버튼 클릭 시 브라우저 `alert`만 띄우는 가짜(Mock) 화면임.
+  - `MyWalletModal.tsx` L929~971의 OTP 설정 뷰에 과거 작업자의 로컬 샘플 PNG 경로(`/brain/.../google_otp_qr_sample_1778309970513.png`)가 하드코딩되어 있고, 버튼 클릭 시 브라우저 `alert`만 띄우는 가짜(Mock) 화면임. `package.json`에도 TOTP 패키지(`speakeasy`)가 미설치 상태이며, `UserController.ts`/`MiningController.ts`가 `...user.toObject()`를 그대로 내려주므로 추후 `otpSecret` 추가 시 **API 응답을 통한 비밀키 노출 위험**이 존재함.
 - **대상 파일**:
+  - `package.json` (`speakeasy`, `@types/speakeasy` 설치)
   - `server/models/User.ts`
-  - `server/routes/user.ts` (또는 신설 `server/routes/otp.ts`)
+  - `server/controllers/UserController.ts` & `server/controllers/MiningController.ts` (비밀키 마스킹)
+  - `server/routes/otp.ts` (신설) & `server/index.ts` (라우트 마운트)
   - `src/components/MyWalletModal/MyWalletModal.tsx`
+  - `src/utils/LanguageManager/LanguageManager.ts`
 - **수복 설계**:
-  1. **User 스키마 보강**:
-     - `User.ts`에 `otpSecret: { type: String, default: null }` 및 `isOTPEnabled: { type: Boolean, default: false }` 명확화.
+  1. **User 스키마 보강 및 API 응답 `otpSecret` 완전 마스킹 (보안 필수)**:
+     - `User.ts`에 `otpSecret: { type: String, default: null }`, `otpTempSecret: { type: String, default: null }`, `isOTPEnabled: { type: Boolean, default: false }` 정의.
+     - **`UserController.getUserStatus()` 및 `MiningController.getUserStatus()`에서 `...user.toObject()` 반환 시 `otpSecret`, `otpTempSecret` 필드를 반드시 제거(delete)**하여 네트워크 응답으로 비밀키가 절대 유출되지 않도록 차단.
   2. **OTP 비밀키 생성 API (`POST /api/otp/generate`)**:
-     - `speakeasy.generateSecret({ length: 20, name: 'BitWish Network (' + addressShort + ')' })`를 호출하여 Base32 고유 비밀키 및 `otpauth://totp/...` URI 생성.
-     - 클라이언트에 Base32 비밀키와 URI를 반환하고, DB에는 승인 전 임시 저장.
-  3. **프론트엔드 동적 QR 렌더링**:
-     - 하드코딩된 이미지 태그를 제거하고, `qrcode.react` (`QRCodeSVG`)를 활용하여 발급된 URI를 100% 동적 QR코드로 실시간 렌더링.
-     - 유저가 구글 OTP 앱에서 직접 입력할 수 있는 16자리 영문 텍스트 키도 함께 화면에 제공.
+     - KYC 승인 여부(`isKycVerified === true`) 확인.
+     - 이미 `isOTPEnabled === true`인 계정은 무단 덮어쓰기 차단(재설정 시 기존 6자리 OTP 검증 또는 2차 비밀번호 검증 필수).
+     - `speakeasy.generateSecret({ length: 20, name: 'BitWish Network (' + addressShort + ')' })` 호출하여 Base32 비밀키와 `otpauth://totp/...` URI 생성 후 `otpTempSecret`에 임시 저장, 클라이언트에 URI 및 16~32자리 수동 입력 키 반환.
+  3. **프론트엔드 동적 QR 렌더링 및 `kycCongrats` 흐름 연결**:
+     - 더미 `<img>` 제거 후 `qrcode.react`의 `QRCodeSVG`로 `otpauth://...` URI 실시간 렌더링 + 수동 입력용 시크릿 텍스트·복사 버튼 제공.
+     - `MyWalletModal.tsx` L563~567에서 KYC 승인자가 OTP 버튼 클릭 시 `kycCongrats` 안내 확인 후 곧바로 `POST /api/otp/generate`를 호출하고 `viewMode = 'otpSetup'`으로 진입하도록 연결 (이미 `isOTPEnabled`면 등록 완료/재설정 상태 표출, 4개국어 완비).
   4. **OTP 등록 검증 API (`POST /api/otp/verify-and-enable`)**:
-     - 유저가 입력한 6자리 코드와 저장된 비밀키를 `speakeasy.totp.verify`로 실시간 검증 (오차 허용 범위 `window: 1`).
-     - 일치 시 `isOTPEnabled = true`, `otpSecret = secret`으로 DB에 안전하게 영구 저장.
+     - 입력한 6자리 코드와 `otpTempSecret`을 `speakeasy.totp.verify({ secret, encoding: 'base32', token, window: 1 })`로 검증.
+     - 일치 시 `otpSecret = otpTempSecret`, `otpTempSecret = null`, `isOTPEnabled = true`로 영구 저장.
 
 
 ==========
@@ -1091,27 +1229,27 @@ sequenceDiagram
 =================================================================================================
 
 
-### 🛠️ [공정 5] 온체인 P2P 코인 송금 엔진, 건당 고정 0.01 BW 처리 및 잔액 차감/가산 API 완성
+### 🛠️ [공정 5] 기존 P2P 송금 엔진 보안 잠금 완결 (KYC·Google OTP·주소 검증 및 고정 0.01 BW 정책 통일)
 
-- **결함 원인**:
-  - `TransferModal.tsx`의 `handleSend`가 `아직 KYC 신청 기간이 아닙니다.` 텍스트 팝업만 띄우며 실제 이체 로직이 완전 단절되어 있음.
+- **결함 원인 (현실 기준 재정의)**:
+  - 공정 1-2와 1-4에서 `POST /api/transactions/transfer`와 `TransferModal.handleSend`가 이미 연결되어 기존 차단 팝업은 사라졌으나, **정작 백엔드 `FeeDistributionEngine.executeP2PTransfer()`와 프론트엔드 `TransferModal`에 ① 지갑 주소 포맷 검증, ② 송·수신자 KYC 승인 검증, ③ Google OTP 6자리 TOTP 실시간 검증이 전혀 구현되지 않아 무방비로 송금이 통과되는 심각한 보안 공백 상태**임.
 - **대상 파일**:
+  - `server/services/FeeDistributionEngine.ts`
   - `server/routes/transaction.ts`
+  - `server/models/SystemConfig.ts`
   - `src/components/MyWalletModal/TransferModal.tsx`
-  - `src/services/BlockchainService/WalletService.ts`
+  - `src/components/MyWalletModal/MyWalletModal.tsx`
+  - `src/utils/LanguageManager/LanguageManager.ts`
 - **수복 설계**:
-  1. **실제 P2P 송금 백엔드 API (`POST /api/transactions/transfer`) 신설**:
-     - **보안 검증 단계**:
-       - ① 송신자 및 수신자 지갑 주소 유효성 검증 (`BW` + 40자리 Hex).
-       - ② 송신자 및 수신자의 **KYC 승인 여부(`isKycVerified === true`)** 동시 검증.
-       - ③ 송신자의 **Google OTP 6자리 코드 실시간 검증** (`speakeasy.totp.verify`).
-       - ④ 송신자의 **사용 가능 잔액(`availableBalance`) 대비 출금액 + 건당 고정 수수료(0.01 BW) 초과 여부** 50자리 초정밀 검증.
-     - **원자적 회계 처리**:
-       - 블록체인 메인넷 표준(Pi Network 등 동일)에 따라 **전송 수량과 무관한 건당 고정 네트워크 수수료 0.01 BW** 부과 (송신자만 부담).
-       - 트랜잭션 기록(`Transaction` 컬렉션)에 고유 트랜잭션 해시(`txHash`) 및 6:4 분배 메타데이터 생성.
-       - 수수료 0.01 BW는 즉시 60%(0.006 BW, 생태계)와 40%(0.004 BW, 개발팀)로 쪼개져 2대 금고 지갑으로 이체되고, 수신자에게는 순수 `amount`가 100% 온전하게 즉시 가산.
-  2. **프론트엔드 `handleSend` 연동**:
-     - 하드코딩 차단 팝업을 제거하고, 정상적인 유효성 검사 통과 시 실제 API를 호출하여 즉각 송금 실행 및 성공 영수증 모달 출력.
+  1. **메인넷 P2P 송금 보안 검증 5단계 완결 (`POST /api/transactions/transfer` & `FeeDistributionEngine`)**:
+     - ① **지갑 주소 유효성 검증**: 송신자·수신자 모두 `/^BW[0-9A-Fa-f]{40}$/` 규격 검증 (시스템 지갑 보호).
+     - ② **네트워크 분기 (`MAINNET` vs `TESTNET`)**: `network === 'MAINNET'`일 때 아래 ③~④ 보안 관문을 100% 강제 집행.
+     - ③ **KYC 승인 검증**: 송신자(`senderUser.isKycVerified === true`) 및 수신자(`recipientUser.isKycVerified === true`) 검증 (미승인 시 명확한 오류 코드/메시지 반환 및 차단).
+     - ④ **Google OTP 6자리 실시간 검증**: 송신자 `isOTPEnabled === true` 및 `otpSecret` 존재 확인 후, 전달받은 6자리 `otpCode`를 `speakeasy.totp.verify(..., window: 1)`로 실시간 검증 (미등록 또는 불일치 시 즉시 차단).
+     - ⑤ **50자리 잔액 검증 및 고정 `0.01 BW` 6:4 원자적 분배**: `availableBalance >= amount + 0.01 BW` 검증 후 송신자 차감, 수신자 100% 입금, `ECOSYSTEM_FEE_60`(+0.006 BW) / `DEV_FEE_40`(+0.004 BW) 이체.
+  2. **프론트엔드 `TransferModal` 보안 가드 및 다국어 완결**:
+     - 메인넷 송금 시 송신자 `isKycVerified`, `isOTPEnabled` 사전 상태 및 OTP 6자리 미입력 시 명확한 다국어 안내/차단 적용.
+     - `TransferModal.tsx` 내 잔존하는 `alert()` 및 한국어 고정 문자열을 `LanguageManager` 4개국어(한/영/일/중)와 인라인 모달로 전면 교체.
 
 
 ==========
@@ -1123,23 +1261,34 @@ sequenceDiagram
 =================================================================================================
 
 
-### 🛠️ [공정 6] 관리자 KYC 접수 기간 동적 설정 콘솔 및 다단계(신청/대기/보류/반려/승인) 심사 체계 구축
+### 🛠️ [공정 6] 관리자 KYC 접수 기간 동적 설정 콘솔 및 다단계(대기/보류/승인/반려/철회) 심사·유저 조회 체계 구축
 
 - **결함 원인**:
-  - KYC 접수 안내 문구가 `(접수 기간: 2026.04.27 ~ 상시)`로 언어 파일에 하드코딩되어 있고, 관리자가 공고 기간을 제어할 수 없으며 심사 상태도 단순 승인/반려만 존재함.
+  - `LanguageManager.ts` L135에 `(접수 기간: 2026.04.27 ~ 상시)`가 하드코딩되어 있어 관리자가 공고 기간을 설정·차단할 수 없음.
+  - `User.ts` `kycApplication.status` enum이 `['NONE', 'PENDING', 'APPROVED', 'REJECTED']`뿐이고, `admin.ts` L721~798 및 `KYCManager.tsx`가 `PENDING` 목록과 승인/반려 2가지만 처리함.
+  - 또한 `kyc.ts` L29 및 `admin.ts` L762의 `User` 조회가 대소문자를 구분(`walletAddress` exact match)하며, 유저가 `KYCFormModal`에서 본인 신청 상태·보류/반려 사유·철회(WITHDRAWN)·재신청을 확인할 UI가 부재함.
 - **대상 파일**:
   - `server/models/SystemConfig.ts`
+  - `server/models/User.ts`
+  - `server/routes/kyc.ts`
   - `server/routes/admin.ts`
-  - `src/components/AdminPage/KYCManager.tsx`
-  - `src/components/MyWalletModal/KYCFormModal.tsx`
+  - `src/services/ApiService.ts`
+  - `src/components/AdminPage/KYCManager.tsx` & `.css`
+  - `src/components/MyWalletModal/KYCFormModal.tsx` & `.css`
+  - `src/utils/LanguageManager/LanguageManager.ts`
 - **수복 설계**:
   1. **KYC 공고 및 접수 기간 거버넌스 설정 신설**:
-     - `SystemConfig`에 `kyc_notice_policy` 모델 신설 (`startDate`, `endDate`, `noticeTitle`, `noticeContent`).
-     - 관리자 센터에서 접수 시작일과 마감일을 지정하여 공고할 수 있는 컨트롤 패널 탑재.
-     - 유저용 `KYCFormModal.tsx`의 상단 공지 박스가 관리자가 설정한 공고 내용과 접수 기간을 실시간으로 가져와 동적 렌더링하도록 수복.
-  2. **다단계 심사 상태 관리 체계 구축**:
-     - 기존 `PENDING`, `APPROVED`, `REJECTED`에 더해 **`HOLD (보류)`** 및 **`WITHDRAWN (철회)`** 상태를 정식 수용.
-     - 관리자 KYC 심사 패널 상단에 `[전체]`, `[심사대기]`, `[보류]`, `[승인완료]`, `[반려]` 탭을 신설하여 신청 건들을 체계적으로 필터링 및 관리할 수 있도록 고도화.
+     - `SystemConfig`에 `kyc_notice_policy` (`startDate`, `endDate`, `isAlwaysOpen`, `noticeTitle`, `noticeContent`, `updatedAt`) 신설.
+     - `GET /api/kyc/config`가 기존 `isActive`와 함께 공고 정책 및 **현재 서버 시각 기준 기간 내 유효 여부(`isWithinPeriod`)**를 함께 반환하고, `POST /api/kyc/submit`에서도 `isActive && isWithinPeriod` 미충족 시 서버단 제출을 실제 차단.
+     - 관리자 `KYCManager.tsx`에 공고 제목·내용·시작일·마감일(`상시` 옵션 포함) 설정 콘솔 탑재.
+     - 유저 `KYCFormModal.tsx` 상단 공지 박스가 하드코딩 문구 대신 `GET /api/kyc/config` 데이터를 동적 렌더링(4개국어 폴백 포함).
+  2. **다단계 심사 상태(`PENDING`, `HOLD`, `APPROVED`, `REJECTED`, `WITHDRAWN`) 및 대소문자 무시 조회**:
+     - `User.ts` `kycApplication.status` enum을 `['NONE', 'PENDING', 'HOLD', 'APPROVED', 'REJECTED', 'WITHDRAWN']`으로 확장하고 `holdReason`, `reviewedAt`, `withdrawnAt` 필드 보강.
+     - `kyc.ts` 및 `admin.ts`의 모든 지갑 주소 조회를 `new RegExp('^' + walletAddress.trim() + '$', 'i')`로 통일.
+     - 관리자 `GET /api/admin/kyc/list?status=ALL|PENDING|HOLD|APPROVED|REJECTED|WITHDRAWN` 및 `POST /api/admin/kyc/status` 확장(상태별 탭 필터링, 보류 사유 입력, 승인 $\leftrightarrow$ 보류/반려 전환 시 `isKycVerified` 동기화).
+  3. **유저 측 KYC 신청 현황 조회·철회(`WITHDRAWN`)·재신청 UX**:
+     - `GET /api/kyc/status/:walletAddress` 및 `POST /api/kyc/withdraw` 신설.
+     - `KYCFormModal.tsx` 열람 시 이미 `PENDING`·`HOLD`·`APPROVED`·`REJECTED` 상태인 유저에게 현재 심사 배지, 보류/반려 사유, `[신청 철회]` 버튼(대기/보류 시) 및 `[보완 재신청]` 버튼(반려/철회 시)을 제공.
 
 
 ==========
@@ -1151,16 +1300,20 @@ sequenceDiagram
 =================================================================================================
 
 
-### 🛠️ [공정 7] 종합 런타임 E2E 실동작 검증 (KYC 승인 ➡️ 타임락 해제 ➡️ OTP 등록 ➡️ P2P 송수신)
+### 🛠️ [공정 7] 종합 런타임 E2E 실동작 검증 (테스트넷 트랙 + 메인넷 전 구간 트랙)
 
-- **검증 항목**:
-  1. **KYC 신청 및 관리자 승인**: 유저 서류 제출 $\to$ 관리자 센터 즉시 반영 $\to$ 승인 처리 $\to$ `isKycVerified: true` 전환 실측.
-  2. **타임락 해제 및 사용 가능 금액 반영**: 15일 만료된 정산분이 `availableBalance`에 50자리 규격으로 정상 적립되는지 확인.
-  3. **실시간 구글 OTP 등록**: 스마트폰 Google Authenticator 앱으로 QR코드 스캔 $\to$ 6자리 입력 $\to$ 백엔드 등록 성공 실측.
-  4. **P2P 실거래 송금/수신**:
-     - A 지갑에서 B 지갑으로 1.00000000 BW 송금 시도.
-     - OTP 6자리 입력 $\to$ 수수료 0.00010000 BW 차감 $\to$ B 지갑에 1.00000000 BW 입금 확인 $\to$ 양측 지갑 잔액 칼동기화 검증.
-  5. **익스플로러 트랜잭션 공시**: P2P 거래 내역이 익스플로러 최신 트랜잭션 목록에 온체인 해시와 함께 정상 등재되는지 최종 확인.
+- **검증 트랙 A — 테스트넷 & 격리 무결성 검증 (공정 2-R + 공정 3)**:
+  1. **기완료 결함 & 익스플로러 단일화 확인**: 블록 생성 수수료(`0.001 BW`) DB 저장 성공(`status: 'SUCCESS'`), `ExplorerPage` 상단 거래 수수료·생태계 기금이 관리자 트레저리와 1:1 일치하는지 확인.
+  2. **테스트넷 P2P 실거래**: 지갑 상단 `[🧪 Testnet]` 전환 $\to$ `100 Test-BW` 확인 $\to$ OTP 없이 상대 지갑으로 `10.00000000 Test-BW` 송금 $\to$ `10.01 Test-BW` 차감(고정 수수료 `0.01 Test-BW`) & ms 영수증 확인 $\to$ `[🔄 Faucet]` 리필 확인.
+  3. **완전 격리 확인**: 익스플로러 `[🧪 실시간 테스트넷 BW 이체 내역]` 탭에 거래가 뜨는 동시에, `[🌐 실시간 메인넷 BW 이체 내역]` 탭과 **관리자 트레저리 메인넷 금고(`ECOSYSTEM_FEE_60`, `DEV_FEE_40`) 잔액은 0.00000000 변화 없음**을 실측 검증.
+- **검증 트랙 B — 메인넷 보안·정산·P2P 전 구간 검증 (공정 4 + 5 + 6)**:
+  1. **KYC 동적 공고 & 다단계 심사**: 관리자 센터에서 접수 기간·공고 설정 $\to$ 유저 `KYCFormModal` 동적 반영 확인 $\to$ 제출 $\to$ 관리자 `HOLD(보류)` 후 유저 확인 $\to$ 최종 `APPROVED` 승인 시 `isKycVerified: true` 및 `WAITING_KYC` $\to$ `LOCKED` 승격 실측.
+  2. **보안 차단 실측**: OTP 미설정/미입력 또는 KYC 미승인 상태에서 메인넷 송금 시도 시 백엔드·프론트엔드 양측에서 정확히 차단됨을 검증.
+  3. **실시간 Google OTP 등록**: 스마트폰 Google Authenticator 앱으로 동적 `QRCodeSVG` 스캔 $\to$ 6자리 검증 통과 $\to$ `isOTPEnabled: true` 및 API 응답에 `otpSecret` 미노출 확인.
+  4. **메인넷 P2P 실거래(고정 수수료 0.01 BW)**:
+     - 15일 만료 자산(`availableBalance`) 보유 A 지갑에서 KYC 승인 B 지갑으로 **`1.00000000 BW`** 송금 시도.
+     - OTP 6자리 입력 $\to$ **고정 수수료 `0.01000000 BW`** 차감(A 지갑 총 `-1.01000000 BW`) $\to$ B 지갑 **`+1.00000000 BW`** 입금 확인.
+     - 관리자 트레저리 `ECOSYSTEM_FEE_60` **`+0.00600000 BW`** & `DEV_FEE_40` **`+0.00400000 BW`** 실시간 적립 및 익스플로러 `[🌐 실시간 메인넷 BW 이체 내역]`·상단 기금 전광판 칼동기화 최종 검증.
 
 
 ==========
@@ -1172,11 +1325,11 @@ sequenceDiagram
 =================================================================================================
 
 
-## 3. 작업 안전 수칙 및 환경 보존 서약
+## 4. 작업 안전 수칙 및 환경 보존 서약
 
 1. **사용자 명시적 승인 전 코드 수정 금지 (대기 모드)**:
-   - 본 계획서에 대한 대표님의 검토와 공정별 착수 승인이 떨어지기 전까지는 소스코드를 절대 임의로 수정하지 않습니다.
+   - 본 계획서(Rev 2.0 재정비본)에 대한 대표님의 검토와 공정별 착수 승인이 떨어지기 전까지는 구동 소스코드를 절대 임의로 수정하지 않습니다.
 2. **50자리 초정밀 연산 준수 (`Decimal.js`)**:
-   - P2P 송금, 수수료, 마이그레이션 잔액 산출 등 모든 금융 계산에 `Decimal.js`를 강제하여 단 1 Wei 단위의 반올림 오차도 허용하지 않습니다.
-3. **TypeScript 무결점 및 빌드 검증**:
-   - 각 공정 완료 시마다 `npx tsc --noEmit`을 수행하여 0 에러를 달성하고 정밀 작업 완료 보고서를 작성합니다.
+   - P2P 송금, 고정 수수료(`0.01 BW`), 블록 수수료(`0.001 BW`), 마이그레이션 잔액 산출 등 모든 금융 계산에 `Decimal.js` 50자리(`amountStr`/`feeStr`)를 강제하여 단 1 Wei 단위의 반올림 오차도 허용하지 않습니다.
+3. **TypeScript 무결점, 빌드 검증 및 거짓 없는 보고**:
+   - 각 공정 완료 시마다 `npx tsc --project server/tsconfig.json --noEmit`, `npx tsc --noEmit`, `npm run build` 및 실런타임 검증을 수행하고, 확인된 사실만을 정직하게 보고합니다.

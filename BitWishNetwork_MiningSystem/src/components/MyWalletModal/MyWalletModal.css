@@ -656,3 +656,122 @@
         min-height: 44px;
     }
 }
+
+/* [공정 3-3] 듀얼 네트워크 스위처 (Mainnet vs Testnet) 및 Faucet 스타일 */
+.wallet-header.testnet-header {
+    background: linear-gradient(90deg, #4C1D95 0%, #7C3AED 55%, #9333EA 100%);
+}
+
+.network-switcher-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 4px;
+    background: rgba(15, 23, 42, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    position: relative;
+    z-index: 1;
+}
+
+.network-pill-btn {
+    flex: 1;
+    border: none;
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.8);
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.network-pill-btn:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.network-pill-btn.active-mainnet {
+    background: linear-gradient(135deg, #F59E0B, #D97706);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.45);
+}
+
+.network-pill-btn.active-testnet {
+    background: linear-gradient(135deg, #A855F7, #6D28D9);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(168, 85, 247, 0.55);
+}
+
+.testnet-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(147, 51, 234, 0.12);
+    color: #7E22CE;
+    border: 1px solid rgba(147, 51, 234, 0.35);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    margin-bottom: 14px;
+}
+
+.testnet-balance-card {
+    border: 1.5px solid rgba(147, 51, 234, 0.35);
+    background: linear-gradient(180deg, #FAF5FF 0%, #FFFFFF 100%);
+}
+
+.balance-value.purple-testnet {
+    color: #7C3AED;
+}
+
+.faucet-action-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+}
+
+.testnet-faucet-btn {
+    width: 100%;
+    background: linear-gradient(135deg, #9333EA 0%, #6D28D9 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(124, 58, 237, 0.28);
+    transition: transform 0.15s ease, opacity 0.2s ease;
+}
+
+.testnet-faucet-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+}
+
+.testnet-faucet-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.faucet-feedback-msg {
+    margin-top: 8px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #6D28D9;
+    background: #F3E8FF;
+    border: 1px solid #DDD6FE;
+    border-radius: 8px;
+    padding: 7px 10px;
+    text-align: center;
+}

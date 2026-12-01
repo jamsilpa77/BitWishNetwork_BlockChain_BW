@@ -5,6 +5,7 @@ import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
 import MonthlySettlement from '../models/MonthlySettlement';
 import Decimal from 'decimal.js';
+import { systemWalletService } from '../services/SystemWalletService';
 
 const router = express.Router();
 
@@ -108,8 +109,11 @@ router.get('/realtime', async (req, res) => {
         const issuanceRate = currentSupply.div(totalSupply).times(100).toNumber();
 
         // [1공정 수복] bitwish_network.blocks DB에 실재하는 PoW 물리 블록 문서 개수를 그대로 리턴 (mongoose 커넥션 재사용)
+        // [공정 2-R] 구형 network_stats 단독 조회를 폐기하고 공식 2대 수수료 금고(SystemWalletService) 원장에 실시간 직결
         let totalBlocks = 0;
+        let p2pTransactionFees = '0';
         let blockCreationFee = '0';
+        let totalAccumulatedFees = '0';
         let ecosystemFund = '0';
         let foundationFund = '0';
         try {
@@ -117,15 +121,14 @@ router.get('/realtime', async (req, res) => {
             const dbCount = await networkDb.collection('blocks').countDocuments({}) || 0;
             totalBlocks = dbCount;
 
-            // network_stats 에서 기금 정보 가져오기
-            const fundStats = await networkDb.collection('network_stats').findOne({ id: 'global_fund_stats' });
-            if (fundStats) {
-                blockCreationFee = fundStats.totalAccumulatedFees || '0';
-                ecosystemFund = fundStats.ecosystemFund || '0';
-                foundationFund = fundStats.foundationFund || '0';
-            }
+            const treasuryStats = await systemWalletService.getTreasuryStats();
+            p2pTransactionFees = new Decimal(treasuryStats.totalP2pCollected || '0').toFixed(8);
+            blockCreationFee = new Decimal(treasuryStats.totalBlockCollected || '0').toFixed(8);
+            totalAccumulatedFees = new Decimal(treasuryStats.totalFeeCollected || '0').toFixed(8);
+            ecosystemFund = new Decimal(treasuryStats.ecosystem?.balance || '0').toFixed(8);
+            foundationFund = new Decimal(treasuryStats.development?.balance || '0').toFixed(8);
         } catch (blockError) {
-            console.warn('Block count check failed:', blockError);
+            console.warn('Block count / treasury stats check failed:', blockError);
         }
 
         // 네트워크 상태
@@ -144,7 +147,9 @@ router.get('/realtime', async (req, res) => {
                 totalLockedAmount: totalLockedAmount.toFixed(8), // [Phase 4: 분리된 잠금 자산]
                 totalReleasedAmount: totalReleasedAmount.toFixed(8), // [Phase 4: KYC 승인 후 해제 자산]
                 networkStatus,
+                p2pTransactionFees,
                 blockCreationFee,
+                totalAccumulatedFees,
                 ecosystemFund,
                 foundationFund
             }
