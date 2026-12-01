@@ -18,6 +18,7 @@ import kycRoutes from './routes/kyc';
 import rankingRoutes from './routes/ranking';
 import transactionRoutes from './routes/transaction';
 import partnerRoutes from './routes/partner';
+import otpRoutes from './routes/otp';
 import { SettlementWorker } from './cron/SettlementWorker';
 import bcrypt from 'bcryptjs';
 import { BWCommunityUser } from './models/bwCommunityModels';
@@ -430,6 +431,7 @@ app.use('/api/kyc', kycRoutes);
 app.use('/api/ranking', rankingRoutes);
 app.use('/api/transactions', transactionRoutes);
 app.use('/api/partner', partnerRoutes);
+app.use('/api/otp', otpRoutes);
 
 // [BW Community Plugin] 마이닝 로직과 100% 완벽하게 독립된 커뮤니티 전용 라우터 안전 마운트
 import bwCommunityRoutes from './routes/bw_community_api';

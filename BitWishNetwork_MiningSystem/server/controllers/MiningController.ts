@@ -513,12 +513,18 @@ export class MiningController {
             const initialBonus = hasParent ? new Decimal(0.02) : new Decimal(0);
             const initialTotalRate = effectiveBaseRate.mul(new Decimal(1).plus(initialBonus)).toFixed(8);
 
+            const safeUser = user ? user.toObject() : null;
+            if (safeUser) {
+                delete (safeUser as any).otpSecret;
+                delete (safeUser as any).otpTempSecret;
+            }
+
             res.status(200).json({
                 success: true,
                 serverTimestamp: Date.now(),
                 effectiveBaseRate: currentBaseRateStr,
-                user: user ? {
-                    ...user.toObject(),
+                user: safeUser ? {
+                    ...safeUser,
                     availableBalance: availableBalanceStr,
                     testnetAvailableBalance: accounting.testnetAvailableBalance,
                     totalSettledAmount: accounting.totalSettledAmount,

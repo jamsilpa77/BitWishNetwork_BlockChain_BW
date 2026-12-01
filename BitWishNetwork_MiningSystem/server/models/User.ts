@@ -23,6 +23,8 @@ export interface IUser extends Document {
     isKycVerified: boolean;      // KYC 인증 여부
     kycVerifiedDate?: Date;      // KYC 인증 날짜
     isOTPEnabled: boolean;       // OTP 설정 여부 (송금 보안용)
+    otpSecret?: string | null;   // [공정 4] Google OTP 영구 비밀키 (Base32, API 외부 노출 엄금)
+    otpTempSecret?: string | null; // [공정 4] Google OTP 등록 검증 전 임시 비밀키 (Base32)
     isSystemWallet?: boolean;    // 재단 시스템 공식 지갑 여부
     systemWalletIdentifier?: string; // 시스템 지갑 식별자 (ECOSYSTEM_FEE_60, DEV_FEE_40 등)
     testnetAvailableBalance?: string; // [공정 3-1] 테스트넷 전용 가용 잔액 (50자리 정밀도, 기본 100 Test-BW)
@@ -77,6 +79,8 @@ const UserSchema: Schema = new Schema({
     isKycVerified: { type: Boolean, default: false },
     kycVerifiedDate: { type: Date },
     isOTPEnabled: { type: Boolean, default: false }, // OTP 보안 기본값 false
+    otpSecret: { type: String, default: null }, // [공정 4] Google OTP 영구 비밀키 (Base32)
+    otpTempSecret: { type: String, default: null }, // [공정 4] Google OTP 검증 대기 임시 비밀키 (Base32)
     isSystemWallet: { type: Boolean, default: false }, // 재단 시스템 공식 지갑 여부
     systemWalletIdentifier: { type: String, default: null }, // 시스템 지갑 식별자
     testnetAvailableBalance: {

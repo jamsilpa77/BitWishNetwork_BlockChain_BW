@@ -1225,7 +1225,60 @@ Pi Network(파이코인) 지갑과 똑같이, 가짜 테스트 계정을 새로 
 ==========
 
 
+### 📋 [공정 4] 초정밀 작업 완료 보고서
 
+#### 1. 기존에 무엇이 문제였나요?
+* 이전에는 지갑 안의 **OTP 설정** 화면이 실제 암호화 보안 키를 만드는 구조가 아니라, 고정된 샘플 그림 파일만 띄워 놓고 확인 버튼을 누르면 알림창만 뜨는 **모형 화면**이었습니다.
+* 또한 실제 OTP 비밀키를 DB에 추가할 경우, 지갑 정보를 불러오는 서버 응답에 사용자의 OTP 비밀키까지 그대로 섞여 나갈 수 있는 **보안 위험**이 있었습니다.
+
+---
+
+#### 2. 이번에 구현한 핵심 내용 (어떻게 바꿨나요?)
+
+1. **회원별 고유 OTP 비밀키 생성 및 안전 보관 구조 마련**
+   * 국제 표준 Google Authenticator 방식(`speakeasy` TOTP 암호화)을 서버에 적용했습니다.
+   * 회원 정보([User.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/User.ts))에 임시 비밀키(`otpTempSecret`)와 확정 비밀키(`otpSecret`)를 분리 저장하도록 보강해, QR만 띄우고 끝까지 인증하지 않은 미완성 상태가 잘못 등록되지 않도록 설계했습니다.
+2. **OTP 비밀키 외부 유출 원천 차단 (보안 마스킹)**
+   * 지갑 정보·채굴 상태를 조회하거나 로그인할 때([UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts), [MiningController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/MiningController.ts)), 서버가 클라이언트(브라우저)로 내려주는 응답에서 `otpSecret`과 `otpTempSecret`을 반드시 삭제하도록 차단했습니다.
+   * 브라우저 개발자 도구나 네트워크 패킷을 들여다보더라도 타인이나 외부 프로그램이 OTP 비밀키를 절대 훔쳐볼 수 없습니다.
+3. **실제 발급·검증 전용 API 개설** ([otp.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/otp.ts), [index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts))
+   * `POST /api/otp/generate`: **KYC 인증이 완료된 정상 회원**에게만 회원 지갑 주소가 표시된 전용 `otpauth://totp/...` QR 주소와 수동 입력용 영문·숫자 키(Base32)를 새로 생성해 줍니다. 이미 OTP가 켜진 계정은 기존 6자리 코드(또는 2차 비밀번호) 검증 없이는 아무나 덮어쓸 수 없도록 막았습니다.
+   * `POST /api/otp/verify-and-enable`: 스마트폰 Google Authenticator 앱에 뜬 **6자리 숫자**를 입력하면 서버가 시간 기반 암호화 계산으로 정확히 맞는지 검증한 뒤 `isOTPEnabled`를 영구 활성화(`true`)합니다.
+4. **지갑 화면 실시간 QR 렌더링 및 4개국어 안내 완성** ([MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx))
+   * 가짜 그림과 브라우저 경고창(`alert`)을 완전히 제거하고, `QRCodeSVG`로 **회원마다 다른 실시간 QR 코드**를 화면에 그려줍니다.
+   * 카메라 인식이 어려운 환경에서도 쓸 수 있게 **수동 입력 키 표시 및 원클릭 복사 버튼**을 넣었습니다.
+   * KYC 승인자가 OTP 버튼을 누르면 축하 안내 확인 후 곧바로 실시간 QR 발급 화면으로 연결되며, 이미 등록을 마친 회원은 **‘Google OTP 보안 보호 활성화됨(등록완료)’** 상태와 안전한 **기기 변경/재설정(기존 6자리 코드 인증 필수)** 화면을 보게 됩니다.
+   * 모든 안내·오류·버튼 문구가 한국어·영어·일본어·중국어 4개국어로 연동됩니다.
+
+---
+
+#### 3. 가시성 · 효율 · 효과 · 환경적 변화
+
+* **👀 가시성 (눈으로 바로 확인되는 변화)**
+  * 지갑 대시보드 **OTP 설정** 버튼에 이미 등록된 회원은 `(등록완료)` 표시가 붙어 현재 보안 상태를 즉시 알 수 있습니다.
+  * 가짜 샘플 이미지 대신 매번 새로 생성되는 **고유 SVG QR 코드**, **수동 입력 비밀키 + 복사 완료 표시**, **6자리 숫자 입력창**, 그리고 **오류/성공 인라인 배너**가 화면 안에서 깔끔하게 표시됩니다.
+* **⚡ 효율 (사용 및 운영 편의성 향상)**
+  * 스마트폰 앱으로 QR 스캔이 안 되더라도 옆의 **복사 버튼** 한 번으로 비밀키를 옮겨 바로 등록할 수 있습니다.
+  * 이미 OTP를 등록한 사용자가 실수로 다시 눌렀을 때 처음부터 KYC 축하 안내가 반복되지 않고 곧바로 현재 등록 상태 및 기기 재설정 메뉴로 안내됩니다.
+* **🛡️ 효과 (보안 및 신뢰성 확보)**
+  * 실제 스마트폰 Google Authenticator 앱과 수학적으로 연동되는 **진짜 2단계 인증 등록 체계**가 완성되었습니다.
+  * KYC 미인증자의 OTP 무단 발급 차단, 이미 등록된 OTP 무단 초기화 차단, 조회 API의 비밀키 누출 차단이 동시에 작동합니다.
+* **🌐 환경적 변화 (작업 전 vs 작업 후)**
+  * **작업 전**: 고정된 샘플 이미지 + 가짜 성공 알림(`alert`)만 뜨는 비기능 상태, 향후 비밀키 필드 추가 시 API 응답으로 노출될 위험 존재.
+  * **작업 후**: 회원별 실시간 암호화 TOTP QR 발급 → 스마트폰 6자리 인증 검증 → DB 영구 활성화 → 상태 API 비밀키 완전 마스킹 → 기존 OTP 인증 기반 안전 재설정까지 실서비스 표준 보안 환경으로 전환.
+
+---
+
+#### 4. 검증 결과 (직접 실행 확인)
+* **타입스크립트 검사**: 백엔드(`server/tsconfig.json`) 및 프론트엔드(`tsc --noEmit`) 모두 오류 0건 통과 (`SERVER_TSC=0 FRONT_TSC=0`)
+* **프로덕션 빌드**: `npm run build` 정상 완료 (exit code 0)
+* **실측 통합 검증 (MongoDB + 실제 API 엔드포인트 호출, 테스트 데이터는 검증 직후 자동 삭제 완료)**:
+  * KYC 미승인 회원 발급 요청 차단 확인 (`403`)
+  * KYC 승인 회원 실시간 `otpauth://totp/...` QR URI 및 비밀키 동적 발급 확인 (`200`)
+  * 잘못된 6자리 코드 입력 시 활성화 거부 확인 (`400`)
+  * 실제 TOTP 알고리즘으로 계산한 6자리 코드 검증 및 영구 활성화 확인 (`200`, `isOTPEnabled: true`)
+  * [UserController](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts) 및 [MiningController](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/MiningController.ts) 응답에 `otpSecret`, `otpTempSecret`이 전혀 포함되지 않음 확인
+  * 이미 활성화된 계정에 인증 없이 재발급 시도 시 차단(`403`), 기존 6자리 코드 인증 후 재설정 시 새 비밀키 정상 재발급 확인 (`200`)
 
 
 =================================================================================================

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { walletService } from '../../services/BlockchainService/WalletService';
 import { apiService } from '../../services/ApiService';
 import { LanguageManager } from '@/utils/LanguageManager/LanguageManager';
@@ -85,6 +86,17 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     const [isKYCModalOpen, setIsKYCModalOpen] = useState(false);
     const [transferModal, setTransferModal] = useState({ isOpen: false, type: 'send' as 'send' | 'receive' });
     const [currentTime, setCurrentTime] = useState(new Date());
+
+    // [공정 4] Google OTP 동적 QR 발급 및 TOTP 검증 전용 상태
+    const [otpAuthUrl, setOtpAuthUrl] = useState('');
+    const [otpSecretKey, setOtpSecretKey] = useState('');
+    const [otpToken, setOtpToken] = useState('');
+    const [otpCurrentCode, setOtpCurrentCode] = useState('');
+    const [otpLoading, setOtpLoading] = useState(false);
+    const [otpError, setOtpError] = useState('');
+    const [otpSuccessMsg, setOtpSuccessMsg] = useState('');
+    const [otpCopied, setOtpCopied] = useState(false);
+    const [otpResetFormOpen, setOtpResetFormOpen] = useState(false);
 
     // ═══════════════════════════════════════════════════════════════
     // [블록 트랜잭션 전용 독립 상태] - 외부 전역 간섭 완전 차단
@@ -333,6 +345,159 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
         faucetFail: { ko: '충전에 실패했습니다. 다시 시도해 주세요.', en: 'Refill failed. Please try again.', ja: '補充に失敗しました。再試行してください。', zh: '充值失败，请重试。' }
     };
     const nt = (key: string) => netDict[key]?.[currentLanguage] || netDict[key]?.['en'] || key;
+
+    // [공정 4] Google OTP 4개국어 다국어 딕셔너리
+    const otpDict: Record<string, Record<string, string>> = {
+        loadingQR: {
+            ko: '암호화된 OTP 보안 키와 QR 코드를 생성하고 있습니다...',
+            en: 'Generating encrypted OTP secret key and QR code...',
+            ja: '暗号化されたOTP秘密鍵とQRコードを生成しています...',
+            zh: '正在生成加密OTP密钥和二维码...'
+        },
+        manualKeyLabel: {
+            ko: 'QR 스캔이 어려울 경우 수동 입력 키 (Base32)',
+            en: 'Manual Setup Key (Base32) if QR scan fails',
+            ja: 'QRスキャンが難しい場合の手動入力キー (Base32)',
+            zh: '无法扫描二维码时的手动输入密钥 (Base32)'
+        },
+        copyKey: { ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' },
+        copiedKey: { ko: '복사됨 ✓', en: 'Copied ✓', ja: 'コピー済 ✓', zh: '已复制 ✓' },
+        genFail: {
+            ko: 'OTP 비밀키 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+            en: 'Failed to generate OTP secret key. Please try again.',
+            ja: 'OTP秘密鍵の生成に失敗しました。しばらくして再試行してください。',
+            zh: '生成OTP密钥失败，请稍后重试。'
+        },
+        invalidDigits: {
+            ko: '6자리 숫자 인증 코드를 정확히 입력해 주세요.',
+            en: 'Please enter a valid 6-digit numeric code.',
+            ja: '6桁の数字認証コードを正確に入力してください。',
+            zh: '请输入正确的6位数字验证码。'
+        },
+        verifying: { ko: '검증 중...', en: 'Verifying...', ja: '検証中...', zh: '验证中...' },
+        enabledBadge: {
+            ko: '✅ Google OTP 보안 보호 활성화됨',
+            en: '✅ Google OTP Protection Enabled',
+            ja: '✅ Google OTP セキュリティ保護 有効',
+            zh: '✅ Google OTP 安全保护已启用'
+        },
+        enabledDesc: {
+            ko: '회원님의 지갑에 실제 TOTP 기반 2단계 보안 인증이 안전하게 등록되어 있습니다.',
+            en: 'Your wallet is protected with real TOTP two-factor authentication.',
+            ja: 'お客様のウォレットにはTOTPベースの2段階認証が安全に登録されています。',
+            zh: '您的钱包已安全启用基于真实TOTP的双重身份验证。'
+        },
+        resetTrigger: {
+            ko: '🔄 OTP 기기 변경 / 재설정',
+            en: '🔄 Reset / Change OTP Device',
+            ja: '🔄 OTP端末変更 / 再設定',
+            zh: '🔄 重置 / 更换OTP设备'
+        },
+        currentOtpLabel: {
+            ko: '보안 확인: 현재 등록된 Google OTP 6자리 코드 입력',
+            en: 'Security Check: Enter current 6-digit Google OTP code',
+            ja: 'セキュリティ確認：現在登録済みの6桁OTPコードを入力',
+            zh: '安全验证：请输入当前已绑定的6位Google OTP验证码'
+        },
+        issueNewQr: {
+            ko: '새 QR 발급하기',
+            en: 'Issue New QR',
+            ja: '新しいQRを発行',
+            zh: '生成新二维码'
+        },
+        retryGen: {
+            ko: 'QR 다시 발급받기',
+            en: 'Retry QR Generation',
+            ja: 'QRを再発行',
+            zh: '重新生成二维码'
+        },
+        backDashboard: {
+            ko: '지갑 대시보드로 돌아가기',
+            en: 'Back to Wallet Dashboard',
+            ja: 'ウォレット画面に戻る',
+            zh: '返回钱包主页'
+        },
+        activeTag: { ko: '등록완료', en: 'Active', ja: '登録済', zh: '已启用' }
+    };
+    const ot = (key: string) => otpDict[key]?.[currentLanguage] || otpDict[key]?.['en'] || key;
+
+    const resetOtpTempState = () => {
+        setOtpAuthUrl('');
+        setOtpSecretKey('');
+        setOtpToken('');
+        setOtpCurrentCode('');
+        setOtpError('');
+        setOtpCopied(false);
+        setOtpResetFormOpen(false);
+    };
+
+    const handleStartOtpGenerate = async (currentOtpCode?: string) => {
+        if (!walletAddress) return;
+        setOtpLoading(true);
+        setOtpError('');
+        setOtpSuccessMsg('');
+        setOtpCopied(false);
+
+        try {
+            const res = await fetch('/api/otp/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    walletAddress,
+                    currentOtpCode: currentOtpCode ? currentOtpCode.trim() : undefined
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setOtpError(data.message || ot('genFail'));
+                return;
+            }
+            setOtpAuthUrl(data.otpauthUrl || '');
+            setOtpSecretKey(data.secretKey || '');
+            setOtpToken('');
+            setOtpCurrentCode('');
+            setOtpResetFormOpen(false);
+        } catch (err) {
+            setOtpError(ot('genFail'));
+        } finally {
+            setOtpLoading(false);
+        }
+    };
+
+    const handleVerifyAndEnableOtp = async () => {
+        const cleanToken = otpToken.trim();
+        if (!/^\d{6}$/.test(cleanToken)) {
+            setOtpError(ot('invalidDigits'));
+            return;
+        }
+        setOtpLoading(true);
+        setOtpError('');
+
+        try {
+            const res = await fetch('/api/otp/verify-and-enable', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ walletAddress, token: cleanToken })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setOtpError(data.message || getTranslation('wallet.dashboard.messages.otpFailed'));
+                return;
+            }
+            setWalletData(prev => ({ ...prev, isOTPEnabled: true }));
+            setOtpAuthUrl('');
+            setOtpSecretKey('');
+            setOtpToken('');
+            setOtpCurrentCode('');
+            setOtpResetFormOpen(false);
+            setOtpSuccessMsg(getTranslation('wallet.dashboard.messages.otpSuccess'));
+            await fetchWalletData();
+        } catch (err) {
+            setOtpError(getTranslation('wallet.dashboard.messages.otpFailed'));
+        } finally {
+            setOtpLoading(false);
+        }
+    };
 
     const handleFaucetRefill = async () => {
         if (!walletAddress || isFaucetLoading) return;
@@ -668,12 +833,17 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     onClick={() => {
                                         if (!walletData.isKycVerified) {
                                             setMessageModal({ isOpen: true, type: 'kycNotPeriod' });
+                                        } else if (walletData.isOTPEnabled) {
+                                            resetOtpTempState();
+                                            setOtpSuccessMsg('');
+                                            setViewMode('otpSetup');
                                         } else {
                                             setMessageModal({ isOpen: true, type: 'kycCongrats' });
                                         }
                                     }}
                                 >
                                     🔑 {getTranslation('wallet.dashboard.actions.otpSetup.title')}
+                                    {walletData.isOTPEnabled ? ` (${ot('activeTag')})` : ''}
                                 </button>
                                 <button
                                     className="action-btn kyc-btn orange-btn"
@@ -1029,55 +1199,223 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                         </div>
                     )}
 
-                    {/* [Phase 1] OTP 설정 뷰 인터페이스 (Internal View) */}
+                    {/* [공정 4] 실제 TOTP 암호화 기반 Google OTP 동적 QR 발급 및 6자리 검증 뷰 */}
                     {viewMode === 'otpSetup' && (
-                        <div className="otp-setup-container" style={{ padding: '20px', color: 'white', backgroundColor: '#111827', borderRadius: '15px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px' }}>
-                            <h3 style={{ fontSize: '20px', fontWeight: 'bold' }}>{getTranslation('wallet.dashboard.actions.otpSetup.title')}</h3>
-                            <p style={{ fontSize: '14px', color: '#9CA3AF', textAlign: 'center' }}>{getTranslation('wallet.dashboard.actions.otpSetup.scanDesc')}</p>
+                        <div className="otp-setup-container" style={{ padding: '20px', color: 'white', backgroundColor: '#111827', borderRadius: '15px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
+                            <h3 style={{ fontSize: '20px', fontWeight: 'bold', margin: 0 }}>{getTranslation('wallet.dashboard.actions.otpSetup.title')}</h3>
 
-                            <div className="qr-code-wrapper" style={{ padding: '15px', backgroundColor: 'white', borderRadius: '12px' }}>
-                                <img src="/brain/0edac81a-cde6-4317-8111-6f0001cf744d/google_otp_qr_sample_1778309970513.png" alt="OTP QR" style={{ width: '180px', height: '180px' }} />
-                            </div>
+                            {otpSuccessMsg && (
+                                <div style={{ width: '100%', padding: '12px', backgroundColor: 'rgba(16, 185, 129, 0.15)', border: '1px solid #10B981', borderRadius: '8px', color: '#34D399', fontSize: '13px', fontWeight: '600', textAlign: 'center' }}>
+                                    ✅ {otpSuccessMsg}
+                                </div>
+                            )}
 
-                            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                <label style={{ fontSize: '12px', color: '#9CA3AF' }}>{getTranslation('wallet.dashboard.actions.otpSetup.inputLabel')}</label>
-                                <input
-                                    type="text"
-                                    maxLength={6}
-                                    placeholder="000000"
-                                    style={{
-                                        width: '100%',
-                                        padding: '12px',
-                                        backgroundColor: '#1F2937',
-                                        border: '1px solid #374151',
-                                        borderRadius: '8px',
-                                        color: 'white',
-                                        fontSize: '18px',
-                                        textAlign: 'center',
-                                        letterSpacing: '5px'
-                                    }}
-                                />
-                            </div>
+                            {walletData.isOTPEnabled && !otpAuthUrl && !otpLoading ? (
+                                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px' }}>
+                                    <div style={{ width: '100%', padding: '14px', backgroundColor: '#1F2937', border: '1px solid #10B981', borderRadius: '10px', textAlign: 'center' }}>
+                                        <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#34D399', marginBottom: '6px' }}>{ot('enabledBadge')}</div>
+                                        <p style={{ fontSize: '13px', color: '#D1D5DB', margin: 0, lineHeight: 1.5 }}>{ot('enabledDesc')}</p>
+                                    </div>
 
-                            <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
-                                <button
-                                    className="otp-confirm-btn"
-                                    style={{ flex: 1, padding: '12px', backgroundColor: '#7C3AED', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
-                                    onClick={() => {
-                                        alert(getTranslation('wallet.dashboard.messages.otpSuccess'));
-                                        setViewMode('dashboard');
-                                    }}
-                                >
-                                    {getTranslation('wallet.dashboard.actions.otpSetup.confirm')}
-                                </button>
-                                <button
-                                    className="otp-cancel-btn"
-                                    style={{ flex: 1, padding: '12px', backgroundColor: '#374151', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
-                                    onClick={() => setViewMode('dashboard')}
-                                >
-                                    {getTranslation('wallet.dashboard.actions.otpSetup.cancel')}
-                                </button>
-                            </div>
+                                    {otpError && (
+                                        <div style={{ width: '100%', padding: '10px 12px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid #EF4444', borderRadius: '8px', color: '#FCA5A5', fontSize: '13px', textAlign: 'center' }}>
+                                            ⚠️ {otpError}
+                                        </div>
+                                    )}
+
+                                    {!otpResetFormOpen ? (
+                                        <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+                                            <button
+                                                type="button"
+                                                style={{ flex: 1, padding: '12px', backgroundColor: '#7C3AED', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '13px' }}
+                                                onClick={() => {
+                                                    setOtpError('');
+                                                    setOtpCurrentCode('');
+                                                    setOtpResetFormOpen(true);
+                                                }}
+                                            >
+                                                {ot('resetTrigger')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="otp-cancel-btn"
+                                                style={{ flex: 1, padding: '12px', backgroundColor: '#374151', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '13px' }}
+                                                onClick={() => {
+                                                    resetOtpTempState();
+                                                    setOtpSuccessMsg('');
+                                                    setViewMode('dashboard');
+                                                }}
+                                            >
+                                                {ot('backDashboard')}
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                            <label style={{ fontSize: '12px', color: '#9CA3AF' }}>{ot('currentOtpLabel')}</label>
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                placeholder="000000"
+                                                value={otpCurrentCode}
+                                                onChange={(e) => setOtpCurrentCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '12px',
+                                                    backgroundColor: '#1F2937',
+                                                    border: '1px solid #4B5563',
+                                                    borderRadius: '8px',
+                                                    color: 'white',
+                                                    fontSize: '18px',
+                                                    textAlign: 'center',
+                                                    letterSpacing: '5px'
+                                                }}
+                                            />
+                                            <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+                                                <button
+                                                    type="button"
+                                                    disabled={otpCurrentCode.length !== 6 || otpLoading}
+                                                    style={{
+                                                        flex: 1,
+                                                        padding: '12px',
+                                                        backgroundColor: otpCurrentCode.length === 6 ? '#7C3AED' : '#4B5563',
+                                                        color: 'white',
+                                                        border: 'none',
+                                                        borderRadius: '8px',
+                                                        fontWeight: 'bold',
+                                                        cursor: otpCurrentCode.length === 6 ? 'pointer' : 'not-allowed'
+                                                    }}
+                                                    onClick={() => handleStartOtpGenerate(otpCurrentCode)}
+                                                >
+                                                    {ot('issueNewQr')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    style={{ flex: 1, padding: '12px', backgroundColor: '#374151', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+                                                    onClick={() => {
+                                                        setOtpResetFormOpen(false);
+                                                        setOtpCurrentCode('');
+                                                        setOtpError('');
+                                                    }}
+                                                >
+                                                    {getTranslation('wallet.dashboard.actions.otpSetup.cancel')}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <>
+                                    <p style={{ fontSize: '14px', color: '#9CA3AF', textAlign: 'center', margin: 0 }}>{getTranslation('wallet.dashboard.actions.otpSetup.scanDesc')}</p>
+
+                                    {otpLoading && !otpAuthUrl ? (
+                                        <div style={{ padding: '40px 20px', color: '#A78BFA', fontSize: '14px', textAlign: 'center' }}>
+                                            🔐 {ot('loadingQR')}
+                                        </div>
+                                    ) : otpAuthUrl ? (
+                                        <>
+                                            <div className="qr-code-wrapper" style={{ padding: '15px', backgroundColor: 'white', borderRadius: '12px' }}>
+                                                <QRCodeSVG value={otpAuthUrl} size={180} level="M" includeMargin={false} />
+                                            </div>
+
+                                            <div style={{ width: '100%', padding: '10px 12px', backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                                <span style={{ fontSize: '11px', color: '#9CA3AF' }}>{ot('manualKeyLabel')}</span>
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                                    <code style={{ fontSize: '12px', color: '#FBBF24', wordBreak: 'break-all', fontFamily: 'monospace', letterSpacing: '1px' }}>{otpSecretKey}</code>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (!otpSecretKey) return;
+                                                            navigator.clipboard.writeText(otpSecretKey);
+                                                            setOtpCopied(true);
+                                                            setTimeout(() => setOtpCopied(false), 2000);
+                                                        }}
+                                                        style={{ padding: '6px 10px', backgroundColor: otpCopied ? '#059669' : '#374151', color: 'white', border: 'none', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', flexShrink: 0 }}
+                                                    >
+                                                        {otpCopied ? ot('copiedKey') : ot('copyKey')}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleStartOtpGenerate()}
+                                            style={{ padding: '12px 18px', backgroundColor: '#7C3AED', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+                                        >
+                                            {ot('retryGen')}
+                                        </button>
+                                    )}
+
+                                    {otpError && (
+                                        <div style={{ width: '100%', padding: '10px 12px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid #EF4444', borderRadius: '8px', color: '#FCA5A5', fontSize: '13px', textAlign: 'center' }}>
+                                            ⚠️ {otpError}
+                                        </div>
+                                    )}
+
+                                    {otpAuthUrl && (
+                                        <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                            <label style={{ fontSize: '12px', color: '#9CA3AF' }}>{getTranslation('wallet.dashboard.actions.otpSetup.inputLabel')}</label>
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                placeholder="000000"
+                                                value={otpToken}
+                                                onChange={(e) => {
+                                                    setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 6));
+                                                    if (otpError) setOtpError('');
+                                                }}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '12px',
+                                                    backgroundColor: '#1F2937',
+                                                    border: '1px solid #374151',
+                                                    borderRadius: '8px',
+                                                    color: 'white',
+                                                    fontSize: '18px',
+                                                    textAlign: 'center',
+                                                    letterSpacing: '5px'
+                                                }}
+                                            />
+                                        </div>
+                                    )}
+
+                                    <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+                                        {otpAuthUrl && (
+                                            <button
+                                                type="button"
+                                                className="otp-confirm-btn"
+                                                disabled={otpLoading || otpToken.length !== 6}
+                                                style={{
+                                                    flex: 1,
+                                                    padding: '12px',
+                                                    backgroundColor: !otpLoading && otpToken.length === 6 ? '#7C3AED' : '#4B5563',
+                                                    color: 'white',
+                                                    border: 'none',
+                                                    borderRadius: '8px',
+                                                    fontWeight: 'bold',
+                                                    cursor: !otpLoading && otpToken.length === 6 ? 'pointer' : 'not-allowed'
+                                                }}
+                                                onClick={handleVerifyAndEnableOtp}
+                                            >
+                                                {otpLoading ? ot('verifying') : getTranslation('wallet.dashboard.actions.otpSetup.confirm')}
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            className="otp-cancel-btn"
+                                            style={{ flex: 1, padding: '12px', backgroundColor: '#374151', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+                                            onClick={() => {
+                                                resetOtpTempState();
+                                                setViewMode('dashboard');
+                                            }}
+                                        >
+                                            {getTranslation('wallet.dashboard.actions.otpSetup.cancel')}
+                                        </button>
+                                    </div>
+                                </>
+                            )}
                         </div>
                     )}
                 </div>
@@ -1106,10 +1444,14 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                             <button
                                 style={{ width: '100%', padding: '12px', backgroundColor: '#111827', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
                                 onClick={() => {
-                                    if (messageModal.type === 'kycCongrats') {
-                                        setViewMode('otpSetup');
-                                    }
+                                    const wasKycCongrats = messageModal.type === 'kycCongrats';
                                     setMessageModal({ isOpen: false, type: '' });
+                                    if (wasKycCongrats) {
+                                        resetOtpTempState();
+                                        setOtpSuccessMsg('');
+                                        setViewMode('otpSetup');
+                                        handleStartOtpGenerate();
+                                    }
                                 }}
                             >
                                 {getTranslation('wallet.dashboard.actions.otpSetup.confirm')}

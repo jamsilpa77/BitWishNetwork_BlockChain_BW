@@ -151,10 +151,14 @@ export class UserController {
                 walletAddress: new RegExp('^' + walletAddress.trim() + '$', 'i')
             });
 
+            const safeUser = user.toObject();
+            delete (safeUser as any).otpSecret;
+            delete (safeUser as any).otpTempSecret;
+
             res.status(200).json({
                 success: true,
                 user: {
-                    ...user.toObject(),
+                    ...safeUser,
                     availableBalance: accounting.availableBalance,
                     testnetAvailableBalance: accounting.testnetAvailableBalance,
                     totalSettledAmount: accounting.totalSettledAmount,
@@ -307,7 +311,11 @@ export class UserController {
             user.lastLoginAt = new Date();
             await user.save();
 
-            res.status(200).json({ success: true, data: user });
+            const safeUser = user.toObject();
+            delete (safeUser as any).otpSecret;
+            delete (safeUser as any).otpTempSecret;
+
+            res.status(200).json({ success: true, data: safeUser });
         } catch (error) {
             console.error('Login error:', error);
             res.status(500).json({ success: false, message: 'Internal server error' });
