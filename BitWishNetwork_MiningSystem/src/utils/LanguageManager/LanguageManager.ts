@@ -132,7 +132,7 @@ export class LanguageManager {
         process_success: '심사 처리가 완료되었습니다.',
         input_rejection_reason: '반려 사유를 입력해 주세요.',
         notice_title: '🛡️ KYC 공식 공지 및 접수 안내',
-        notice_content: '빗위시 네트워크 메인넷 통합 구축을 위한 KYC 서류 접수가 공식적으로 시작되었습니다. 아래 양식에 맞춰 실명과 신분증 정보를 정확히 입력해 주시기 바랍니다. (접수 기간: 2026.04.27 ~ 상시)',
+        notice_content: '빗위시 네트워크 메인넷 통합 구축을 위한 KYC 서류 접수가 진행 중입니다. 아래 양식에 맞춰 실명과 신분증 정보를 정확히 입력해 주시기 바랍니다.',
         birth_date_label: '생년월일',
         birth_date_placeholder: 'YYYY-MM-DD (예: 1990-01-01)',
         migration_master_title: 'BW 마이그레이션 글로벌 개시',
@@ -705,7 +705,7 @@ export class LanguageManager {
         process_success: 'Review processing has been completed.',
         input_rejection_reason: 'Please enter the reason for rejection.',
         notice_title: '🛡️ Official KYC Notice & Submission Guide',
-        notice_content: 'KYC document submission for BitWish Network Mainnet integration has officially started. Please enter your real name and ID information accurately in the form below. (Submission Period: 2026.04.27 ~ Ongoing)',
+        notice_content: 'KYC document submission for BitWish Network Mainnet integration is underway. Please enter your real name and ID information accurately in the form below.',
         birth_date_label: 'Date of Birth',
         birth_date_placeholder: 'YYYY-MM-DD (e.g., 1990-01-01)',
         migration_master_title: 'Global BW Migration Launch',
@@ -1315,7 +1315,7 @@ export class LanguageManager {
         process_success: '審査処理が完了しました。',
         input_rejection_reason: '却下理由を入力してください。',
         notice_title: '🛡️ KYC公式告知および申請案内',
-        notice_content: 'BitWish Networkメインネット統合構築のためのKYC書類受付が公式に開始されました。以下のフォームに従って実名と身分証明書情報を正確に入力してください。（受付期間：2026.04.27〜常時）'
+        notice_content: 'BitWish Networkメインネット統合構築のためのKYC書類受付を実施しています。以下のフォームに従って実名と身分証明書情報を正確に入力してください。'
       },
       // エクスプローラー関連
       explorer: {
@@ -1916,7 +1916,7 @@ export class LanguageManager {
         process_success: '审查处理已完成。',
         input_rejection_reason: '请输入驳回原因。',
         notice_title: '🛡️ KYC官方公告及提交指南',
-        notice_content: 'BitWish Network主网整合建设的KYC文件提交已正式开始。请按照以下表格准确输入您的真实姓名和身份证信息。（提交期：2026.04.27〜常态）',
+        notice_content: 'BitWish Network主网整合建设的KYC文件提交正在进行中。请按照以下表格准确输入您的真实姓名和身份证信息。',
         birth_date_label: '出生日期',
         birth_date_placeholder: 'YYYY-MM-DD (例如: 1990-01-01)'
       },

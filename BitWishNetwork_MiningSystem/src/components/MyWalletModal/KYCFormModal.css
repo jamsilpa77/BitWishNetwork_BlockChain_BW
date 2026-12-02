@@ -341,3 +341,145 @@
         transform: translateY(0);
     }
 }
+
+/* [공정 6] 동적 접수기간 태그, 신청 현황·사유 카드, 철회/재신청 UI */
+.kyc-notice-period-tag {
+    margin-top: 10px;
+    display: inline-block;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(255, 165, 0, 0.16);
+    border: 1px solid rgba(255, 165, 0, 0.4);
+    color: #fbbf24;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.kyc-inline-feedback {
+    padding: 10px 14px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.kyc-inline-feedback.success {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #34d399;
+}
+
+.kyc-inline-feedback.error {
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+}
+
+.kyc-status-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.kyc-user-status-card {
+    background: var(--color-background-soft);
+    border: 1px solid var(--color-border);
+    border-radius: 16px;
+    padding: 18px;
+}
+
+.kyc-user-status-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.kyc-user-status-head h4 {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--color-text-primary);
+}
+
+.kyc-user-badge {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 800;
+}
+
+.kyc-user-badge.pending { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
+.kyc-user-badge.hold { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+.kyc-user-badge.approved { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+.kyc-user-badge.rejected { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+.kyc-user-badge.withdrawn { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+
+.kyc-user-status-desc {
+    margin: 0 0 12px 0;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--color-text-secondary);
+}
+
+.kyc-user-reason {
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    margin-bottom: 12px;
+}
+
+.kyc-user-reason.hold {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fcd34d;
+}
+
+.kyc-user-reason.rejected {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    color: #fca5a5;
+}
+
+.kyc-user-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--color-text-secondary);
+    border-top: 1px solid var(--color-border);
+    padding-top: 10px;
+}
+
+.kyc-user-summary strong {
+    color: var(--color-text-primary);
+}
+
+.kyc-actions.status-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.kyc-btn-withdraw {
+    flex: 1;
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    background: rgba(245, 158, 11, 0.15);
+    color: #fbbf24;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.kyc-btn-back-status {
+    background: none;
+    border: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+}

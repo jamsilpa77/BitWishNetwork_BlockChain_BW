@@ -195,7 +195,7 @@ class ApiService {
     }
 
     /**
-     * KYC 거버넌스 설정 조회
+     * KYC 거버넌스 + 공고·접수 기간 설정 조회
      */
     public async getKYCConfig(): Promise<any> {
         try {
@@ -203,17 +203,52 @@ class ApiService {
             return response.data;
         } catch (error) {
             console.error('Failed to get KYC config:', error);
-            return { success: true, isActive: true }; // 실패 시 기본값 활성
+            return { success: true, isActive: true, isWithinPeriod: true }; // 실패 시 기본값 활성
         }
     }
 
     /**
-     * KYC 거버넌스 설정 업데이트 (Admin 전용)
-     * @param isActive 활성화 여부
+     * [공정 6] 유저 본인 KYC 신청 현황 조회
      */
-    public async updateKYCConfig(isActive: boolean): Promise<any> {
+    public async getKYCUserStatus(walletAddress: string): Promise<any> {
         try {
-            const response = await this.client.post('/admin/kyc/config', { isActive });
+            const response = await this.client.get(`/kyc/status/${encodeURIComponent(walletAddress)}`);
+            return response.data;
+        } catch (error) {
+            console.error('Failed to get user KYC status:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * [공정 6] 유저 본인 KYC 신청 철회
+     */
+    public async withdrawKYC(walletAddress: string): Promise<any> {
+        try {
+            const response = await this.client.post('/kyc/withdraw', { walletAddress });
+            return response.data;
+        } catch (error) {
+            console.error('Failed to withdraw KYC:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * KYC 거버넌스 + 공고 기간 설정 업데이트 (Admin 전용)
+     */
+    public async updateKYCConfig(
+        payload: boolean | {
+            isActive?: boolean;
+            startDate?: string;
+            endDate?: string;
+            isAlwaysOpen?: boolean;
+            noticeTitle?: string;
+            noticeContent?: string;
+        }
+    ): Promise<any> {
+        try {
+            const body = typeof payload === 'boolean' ? { isActive: payload } : payload;
+            const response = await this.client.post('/admin/kyc/config', body);
             return response.data;
         } catch (error) {
             console.error('Failed to update KYC config:', error);
@@ -222,7 +257,20 @@ class ApiService {
     }
 
     /**
-     * KYC 대기 리스트 조회 (Admin 전용 - [공정 3])
+     * [공정 6] KYC 다단계 신청자 목록 조회 (Admin 전용)
+     */
+    public async getKYCList(status: string = 'ALL'): Promise<any> {
+        try {
+            const response = await this.client.get(`/admin/kyc/list?status=${encodeURIComponent(status)}`);
+            return response.data;
+        } catch (error) {
+            console.error('Failed to get KYC list:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * KYC 대기 리스트 조회 (Admin 전용 - 레거시 호환)
      */
     public async getKYCPendingList(): Promise<any> {
         try {
@@ -235,17 +283,15 @@ class ApiService {
     }
 
     /**
-     * KYC 심사 결과 반영 (Admin 전용 - [공정 3])
-     * @param walletAddress 대상 지갑 주소
-     * @param status 변경될 상태 (APPROVED, REJECTED)
-     * @param rejectionReason 반려 사유 (REJECTED 시 필수)
+     * KYC 다단계 심사 결과 반영 (Admin 전용 - [공정 3 & 공정 6])
      */
-    public async updateKYCStatus(walletAddress: string, status: string, rejectionReason?: string): Promise<any> {
+    public async updateKYCStatus(walletAddress: string, status: string, reason?: string): Promise<any> {
         try {
             const response = await this.client.post('/admin/kyc/status', {
                 walletAddress,
                 status,
-                rejectionReason
+                rejectionReason: status === 'REJECTED' ? reason : undefined,
+                holdReason: status === 'HOLD' ? reason : undefined
             });
             return response.data;
         } catch (error) {

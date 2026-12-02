@@ -9,7 +9,14 @@ import SystemConfig from '../models/SystemConfig';
 import MonthlySettlement from '../models/MonthlySettlement'; // [추가] 마이그레이션 상태 승격을 위한 모델 추가
 import Transaction from '../models/Transaction';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
-import { saveHalvingConfig, getExtensionPolicy, saveExtensionPolicy } from '../models/SystemConfig';
+import {
+    saveHalvingConfig,
+    getExtensionPolicy,
+    saveExtensionPolicy,
+    getKycNoticePolicy,
+    saveKycNoticePolicy,
+    evaluateKycPeriod
+} from '../models/SystemConfig';
 import { settlementWorker } from '../cron/SettlementWorker';
 import { systemWalletService } from '../services/SystemWalletService';
 import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
@@ -695,28 +702,50 @@ router.get('/rewards/detail/:walletAddress', async (req, res) => {
 });
 
 /**
- * [공정 2-3] KYC 거버넌스 설정 업데이트 (Admin)
+ * [공정 2-3 & 공정 6] KYC 거버넌스 + 공고·접수 기간 설정 업데이트 (Admin)
  * POST /api/admin/kyc/config
  */
 router.post('/kyc/config', async (req, res) => {
     try {
-        const { isActive } = req.body;
+        const { isActive, startDate, endDate, isAlwaysOpen, noticeTitle, noticeContent, noticePolicy } = req.body;
 
-        if (typeof isActive !== 'boolean') {
-            return res.status(400).json({ success: false, message: 'Invalid status value' });
+        let currentActive = true;
+        if (typeof isActive === 'boolean') {
+            const config = await SystemConfig.findOneAndUpdate(
+                { key: 'kyc_active_status' },
+                { value: isActive },
+                { upsert: true, new: true }
+            );
+            currentActive = Boolean(config.value);
+            console.log(`[Governance] KYC Status updated to: ${currentActive}`);
+        } else {
+            const existingActive = await SystemConfig.findOne({ key: 'kyc_active_status' });
+            currentActive = existingActive ? Boolean(existingActive.value) : true;
         }
 
-        const config = await SystemConfig.findOneAndUpdate(
-            { key: 'kyc_active_status' },
-            { value: isActive },
-            { upsert: true, new: true }
-        );
+        const policyPayload = noticePolicy && typeof noticePolicy === 'object'
+            ? noticePolicy
+            : { startDate, endDate, isAlwaysOpen, noticeTitle, noticeContent };
 
-        console.log(`[Governance] KYC Status updated to: ${isActive}`);
+        const hasPolicyField =
+            policyPayload.startDate !== undefined ||
+            policyPayload.endDate !== undefined ||
+            policyPayload.isAlwaysOpen !== undefined ||
+            policyPayload.noticeTitle !== undefined ||
+            policyPayload.noticeContent !== undefined;
+
+        const savedPolicy = hasPolicyField
+            ? await saveKycNoticePolicy(policyPayload)
+            : await getKycNoticePolicy();
+
+        const { isWithinPeriod, periodReason } = evaluateKycPeriod(savedPolicy, new Date());
 
         return res.json({
             success: true,
-            isActive: config.value
+            isActive: currentActive,
+            isWithinPeriod,
+            periodReason,
+            noticePolicy: savedPolicy
         });
     } catch (error) {
         console.error('Failed to update KYC config:', error);
@@ -725,13 +754,63 @@ router.post('/kyc/config', async (req, res) => {
 });
 
 /**
- * [공정 3-2] KYC 심사 대기 리스트 조회
+ * [공정 6] KYC 다단계 신청자 목록 조회 (상태별 필터링 + 상태별 건수 집계)
+ * GET /api/admin/kyc/list?status=ALL|PENDING|HOLD|APPROVED|REJECTED|WITHDRAWN
+ */
+router.get('/kyc/list', async (req, res) => {
+    try {
+        const rawStatus = String(req.query.status || 'ALL').toUpperCase();
+        const validStatuses = ['PENDING', 'HOLD', 'APPROVED', 'REJECTED', 'WITHDRAWN'];
+
+        const filter = rawStatus === 'ALL' || !validStatuses.includes(rawStatus)
+            ? { 'kycApplication.status': { $in: validStatuses } }
+            : { 'kycApplication.status': rawStatus };
+
+        const [users, groupedCounts] = await Promise.all([
+            User.find(filter)
+                .select('walletAddress isKycVerified kycVerifiedDate kycApplication createdAt')
+                .sort({ 'kycApplication.submittedAt': -1, createdAt: -1 }),
+            User.aggregate([
+                { $match: { 'kycApplication.status': { $in: validStatuses } } },
+                { $group: { _id: '$kycApplication.status', count: { $sum: 1 } } }
+            ])
+        ]);
+
+        const counts: Record<string, number> = {
+            ALL: 0,
+            PENDING: 0,
+            HOLD: 0,
+            APPROVED: 0,
+            REJECTED: 0,
+            WITHDRAWN: 0
+        };
+        for (const row of groupedCounts) {
+            if (row?._id && counts[row._id] !== undefined) {
+                counts[row._id] = row.count;
+                counts.ALL += row.count;
+            }
+        }
+
+        return res.json({
+            success: true,
+            statusFilter: rawStatus,
+            counts,
+            data: users
+        });
+    } catch (error) {
+        console.error('Failed to get KYC list:', error);
+        return res.status(500).json({ success: false, message: 'KYC 목록 조회 실패' });
+    }
+});
+
+/**
+ * [공정 3-2] KYC 심사 대기 리스트 조회 (레거시 호환 유지)
  * GET /api/admin/kyc/pending
  */
 router.get('/kyc/pending', async (req, res) => {
     try {
         const pendingUsers = await User.find({ 'kycApplication.status': 'PENDING' })
-            .select('walletAddress kycApplication createdAt')
+            .select('walletAddress isKycVerified kycVerifiedDate kycApplication createdAt')
             .sort({ 'kycApplication.submittedAt': 1 });
 
         return res.json({
@@ -745,31 +824,43 @@ router.get('/kyc/pending', async (req, res) => {
 });
 
 /**
- * [공정 3-3] KYC 심사 결과 반영 (승인/반려)
+ * [공정 3-3 & 공정 6] KYC 다단계 심사 결과 반영 (대기/보류/승인/반려/철회 + 대소문자 무시 조회 + isKycVerified 동기화)
  * POST /api/admin/kyc/status
  */
 router.post('/kyc/status', async (req, res) => {
     try {
-        const { walletAddress, status, rejectionReason } = req.body;
+        const { walletAddress, status, rejectionReason, holdReason } = req.body;
 
-        if (!['APPROVED', 'REJECTED'].includes(status)) {
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: 'Wallet address is required' });
+        }
+
+        if (!['PENDING', 'HOLD', 'APPROVED', 'REJECTED', 'WITHDRAWN'].includes(status)) {
             return res.status(400).json({ success: false, message: 'Invalid status' });
         }
 
+        const now = new Date();
+        const escapedAddr = walletAddress.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const walletRegex = new RegExp('^' + escapedAddr + '$', 'i');
+
         const updateData: any = {
             'kycApplication.status': status,
-            'kycApplication.rejectionReason': status === 'REJECTED' ? (rejectionReason || 'No reason provided') : ''
+            'kycApplication.reviewedAt': now,
+            'kycApplication.rejectionReason': status === 'REJECTED' ? (String(rejectionReason || '').trim() || 'No reason provided') : '',
+            'kycApplication.holdReason': status === 'HOLD' ? (String(holdReason || rejectionReason || '').trim() || 'Additional review required') : ''
         };
 
         if (status === 'APPROVED') {
             updateData.isKycVerified = true;
-            updateData.kycVerifiedDate = new Date();
+            updateData.kycVerifiedDate = now;
         } else {
+            // 승인 <-> 보류/반려/철회/대기 전환 시 isKycVerified 즉시 동기화 해제
             updateData.isKycVerified = false;
+            updateData.kycVerifiedDate = null;
         }
 
         const user = await User.findOneAndUpdate(
-            { walletAddress },
+            { walletAddress: walletRegex },
             { $set: updateData },
             { new: true }
         );
@@ -782,23 +873,26 @@ router.post('/kyc/status', async (req, res) => {
         if (status === 'APPROVED') {
             const promotionResult = await MonthlySettlement.updateMany(
                 {
-                    walletAddress: { $regex: new RegExp("^" + walletAddress + "$", "i") },
+                    walletAddress: walletRegex,
                     migrationStatus: 'WAITING_KYC'
                 },
                 { $set: { migrationStatus: 'LOCKED' } }
             );
-            console.log(`[Promotion] ${promotionResult.modifiedCount} records promoted to LOCKED for ${walletAddress}`);
+            console.log(`[Promotion] ${promotionResult.modifiedCount} records promoted to LOCKED for ${user.walletAddress}`);
         }
 
-        console.log(`[Admin] KYC Status for ${walletAddress} updated to ${status}`);
+        console.log(`[Admin] KYC Status for ${user.walletAddress} updated to ${status} (isKycVerified=${user.isKycVerified})`);
 
         return res.json({
             success: true,
             message: `KYC status updated to ${status}`,
             data: {
-                walletAddress,
+                walletAddress: user.walletAddress,
                 status,
-                isKycVerified: user.isKycVerified
+                isKycVerified: user.isKycVerified,
+                rejectionReason: user.kycApplication?.rejectionReason || '',
+                holdReason: user.kycApplication?.holdReason || '',
+                reviewedAt: now
             }
         });
     } catch (error) {

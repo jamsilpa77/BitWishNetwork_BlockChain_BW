@@ -40,9 +40,12 @@ export interface IUser extends Document {
             detailAddress: string;
         };
         idImageBase64: string;   // 신분증 이미지 (Base64)
-        status: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+        status: 'NONE' | 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
         rejectionReason?: string;
+        holdReason?: string;
         submittedAt?: Date;
+        reviewedAt?: Date | null;
+        withdrawnAt?: Date | null;
     };
 
     ipAddress: string;           // 생성 시 IP 주소 (중복 방지용)
@@ -101,11 +104,14 @@ const UserSchema: Schema = new Schema({
         idImageBase64: { type: String, default: '' },
         status: {
             type: String,
-            enum: ['NONE', 'PENDING', 'APPROVED', 'REJECTED'],
+            enum: ['NONE', 'PENDING', 'HOLD', 'APPROVED', 'REJECTED', 'WITHDRAWN'],
             default: 'NONE'
         },
         rejectionReason: { type: String, default: '' },
-        submittedAt: { type: Date }
+        holdReason: { type: String, default: '' },
+        submittedAt: { type: Date },
+        reviewedAt: { type: Date, default: null },
+        withdrawnAt: { type: Date, default: null }
     },
 
     ipAddress: { type: String, required: true },

@@ -1010,123 +1010,123 @@ const TransferModal: React.FC<TransferModalProps> = ({
                     const r = receiptModal.data;
                     const rUnit = r.network === 'TESTNET' ? 'Test-BW' : 'BW';
                     return (
-                    <div style={styles.receiptOverlay}>
-                        <div style={styles.receiptBox}>
-                            <div style={styles.receiptHeader}>
-                                <div style={styles.receiptSpeedBadge}>
-                                    <span style={styles.livePulseDot}></span>
-                                    ⚡ {r.latencySeconds}s ({r.latencyMs}ms) {tLocal({ ko: '초고속 전송 완료', en: 'Ultra-Fast Completed', ja: '超高速送金完了', zh: '超高速转账完成' })}
-                                </div>
-                                <h3 style={styles.receiptTitle}>
-                                    {r.network === 'TESTNET'
-                                        ? tLocal({ ko: '🧪 테스트넷 P2P 송금 완료 영수증', en: '🧪 Testnet P2P Transfer Receipt', ja: '🧪 Testnet P2P送金完了レシート', zh: '🧪 测试网 P2P转账收据' })
-                                        : tLocal({ ko: '초고속 P2P 송금 완료 영수증', en: 'P2P Transfer Receipt', ja: 'P2P送金完了レシート', zh: 'P2P转账收据' })}
-                                </h3>
-                                <p style={styles.receiptSubText}>
-                                    {r.network === 'TESTNET'
-                                        ? tLocal({ ko: '테스트넷 원장에 등재 완료 (메인넷 실자산·금고와 100% 분리)', en: 'Recorded on Testnet ledger (100% isolated from Mainnet).', ja: 'テストネット台帳に記録完了（メインネット資産と完全分離）', zh: '已记录至测试网账本（与主网资产100%隔离）' })
-                                        : tLocal({ ko: '블록체인 메인넷 원장에 즉시 등재 및 6:4 분배 완료되었습니다.', en: 'Recorded on Mainnet ledger and 6:4 fee split completed.', ja: 'メインネット台帳に記録および6:4分配が完了しました。', zh: '已记录至主网账本并完成6:4手续费分配。' })}
-                                </p>
-                            </div>
-
-                            <div style={styles.receiptAmountCard}>
-                                <span style={styles.receiptAmountLabel}>
-                                    {tLocal({ ko: '전송 수량', en: 'Transferred Amount', ja: '送金数量', zh: '转账金额' })}
-                                </span>
-                                <div style={styles.receiptAmountValue}>
-                                    {r.amount} <span style={{ fontSize: '15px', color: '#fbbf24' }}>{rUnit}</span>
-                                </div>
-                            </div>
-
-                            <div style={styles.receiptDetailsList}>
-                                <div style={styles.receiptDetailRow}>
-                                    <span style={styles.receiptDetailKey}>
-                                        {tLocal({ ko: '네트워크 수수료', en: 'Network Fee', ja: 'ネットワーク手数料', zh: '网络手续费' })}
-                                    </span>
-                                    <span style={{ ...styles.receiptDetailVal, color: '#fbbf24', fontWeight: 700 }}>
-                                        {r.fee} {rUnit} ({tLocal({ ko: '건당 고정 / 송신자 부담', en: 'Fixed / Sender pays', ja: '固定 / 送金者負担', zh: '固定 / 发送方承担' })})
-                                    </span>
+                        <div style={styles.receiptOverlay}>
+                            <div style={styles.receiptBox}>
+                                <div style={styles.receiptHeader}>
+                                    <div style={styles.receiptSpeedBadge}>
+                                        <span style={styles.livePulseDot}></span>
+                                        ⚡ {r.latencySeconds}s ({r.latencyMs}ms) {tLocal({ ko: '초고속 전송 완료', en: 'Ultra-Fast Completed', ja: '超高速送金完了', zh: '超高速转账完成' })}
+                                    </div>
+                                    <h3 style={styles.receiptTitle}>
+                                        {r.network === 'TESTNET'
+                                            ? tLocal({ ko: '🧪 테스트넷 P2P 송금 완료 영수증', en: '🧪 Testnet P2P Transfer Receipt', ja: '🧪 Testnet P2P送金完了レシート', zh: '🧪 测试网 P2P转账收据' })
+                                            : tLocal({ ko: '초고속 P2P 송금 완료 영수증', en: 'P2P Transfer Receipt', ja: 'P2P送金完了レシート', zh: 'P2P转账收据' })}
+                                    </h3>
+                                    <p style={styles.receiptSubText}>
+                                        {r.network === 'TESTNET'
+                                            ? tLocal({ ko: '테스트넷 원장에 등재 완료 (메인넷 실자산·금고와 100% 분리)', en: 'Recorded on Testnet ledger (100% isolated from Mainnet).', ja: 'テストネット台帳に記録完了（メインネット資産と完全分離）', zh: '已记录至测试网账本（与主网资产100%隔离）' })
+                                            : tLocal({ ko: '블록체인 메인넷 원장에 즉시 등재 및 6:4 분배 완료되었습니다.', en: 'Recorded on Mainnet ledger and 6:4 fee split completed.', ja: 'メインネット台帳に記録および6:4分配が完了しました。', zh: '已记录至主网账本并完成6:4手续费分配。' })}
+                                    </p>
                                 </div>
 
-                                <div style={styles.receiptDetailRow}>
-                                    <span style={styles.receiptDetailKey}>
-                                        {tLocal({ ko: '백서 6:4 분배 기준', en: '6:4 Fee Split', ja: '6:4 分配基準', zh: '6:4 手续费分配' })}
+                                <div style={styles.receiptAmountCard}>
+                                    <span style={styles.receiptAmountLabel}>
+                                        {tLocal({ ko: '전송 수량', en: 'Transferred Amount', ja: '送金数量', zh: '转账金额' })}
                                     </span>
-                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                                        <span style={{ fontSize: '11px', color: '#60a5fa' }}>
-                                            🌱 {tLocal({ ko: '생태계 조성(60%)', en: 'Ecosystem(60%)', ja: 'エコシステム(60%)', zh: '生态基金(60%)' })}: +{r.ecosystemFee} {rUnit}
+                                    <div style={styles.receiptAmountValue}>
+                                        {r.amount} <span style={{ fontSize: '15px', color: '#fbbf24' }}>{rUnit}</span>
+                                    </div>
+                                </div>
+
+                                <div style={styles.receiptDetailsList}>
+                                    <div style={styles.receiptDetailRow}>
+                                        <span style={styles.receiptDetailKey}>
+                                            {tLocal({ ko: '네트워크 수수료', en: 'Network Fee', ja: 'ネットワーク手数料', zh: '网络手续费' })}
                                         </span>
-                                        <span style={{ fontSize: '11px', color: '#c084fc' }}>
-                                            💻 {tLocal({ ko: '개발팀 운영(40%)', en: 'Development(40%)', ja: '開発運営(40%)', zh: '开发运营(40%)' })}: +{r.devFee} {rUnit}
+                                        <span style={{ ...styles.receiptDetailVal, color: '#fbbf24', fontWeight: 700 }}>
+                                            {r.fee} {rUnit} ({tLocal({ ko: '건당 고정 / 송신자 부담', en: 'Fixed / Sender pays', ja: '固定 / 送金者負担', zh: '固定 / 发送方承担' })})
+                                        </span>
+                                    </div>
+
+                                    <div style={styles.receiptDetailRow}>
+                                        <span style={styles.receiptDetailKey}>
+                                            {tLocal({ ko: '백서 6:4 분배 기준', en: '6:4 Fee Split', ja: '6:4 分配基準', zh: '6:4 手续费分配' })}
+                                        </span>
+                                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                                            <span style={{ fontSize: '11px', color: '#60a5fa' }}>
+                                                🌱 {tLocal({ ko: '생태계 조성(60%)', en: 'Ecosystem(60%)', ja: 'エコシステム(60%)', zh: '生态基金(60%)' })}: +{r.ecosystemFee} {rUnit}
+                                            </span>
+                                            <span style={{ fontSize: '11px', color: '#c084fc' }}>
+                                                💻 {tLocal({ ko: '개발팀 운영(40%)', en: 'Development(40%)', ja: '開発運営(40%)', zh: '开发运营(40%)' })}: +{r.devFee} {rUnit}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <div style={styles.receiptDetailRow}>
+                                        <span style={styles.receiptDetailKey}>
+                                            {tLocal({ ko: '수신자 지갑 주소', en: 'Recipient Address', ja: '受取人アドレス', zh: '接收方地址' })}
+                                        </span>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#38bdf8' }}>
+                                                {truncateMiddle(r.recipientAddress)}
+                                            </span>
+                                            <button
+                                                style={styles.receiptMiniCopyBtn}
+                                                onClick={() => handleCopyText(r.recipientAddress, 'RECIPIENT')}
+                                            >
+                                                {copiedField === 'RECIPIENT' ? '✓' : tLocal({ ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' })}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div style={styles.receiptDetailRow}>
+                                        <span style={styles.receiptDetailKey}>
+                                            {tLocal({ ko: '트랜잭션 해시', en: 'Transaction Hash', ja: 'トランザクションハッシュ', zh: '交易哈希' })}
+                                        </span>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#a78bfa' }}>
+                                                {truncateMiddle(r.txHash)}
+                                            </span>
+                                            <button
+                                                style={styles.receiptMiniCopyBtn}
+                                                onClick={() => handleCopyText(r.txHash, 'TXHASH')}
+                                            >
+                                                {copiedField === 'TXHASH' ? '✓' : tLocal({ ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' })}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div style={styles.receiptDetailRow}>
+                                        <span style={styles.receiptDetailKey}>
+                                            {tLocal({ ko: '처리 속도 실측', en: 'Measured Speed', ja: '処理速度実測', zh: '处理速度实测' })}
+                                        </span>
+                                        <span style={{ ...styles.receiptDetailVal, color: '#34d399', fontWeight: 700 }}>
+                                            {r.latencyMs}ms ({tLocal({ ko: '서버', en: 'Server', ja: 'サーバー', zh: '服务器' })} {r.serverTimeMs}ms)
                                         </span>
                                     </div>
                                 </div>
 
-                                <div style={styles.receiptDetailRow}>
-                                    <span style={styles.receiptDetailKey}>
-                                        {tLocal({ ko: '수신자 지갑 주소', en: 'Recipient Address', ja: '受取人アドレス', zh: '接收方地址' })}
-                                    </span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#38bdf8' }}>
-                                            {truncateMiddle(r.recipientAddress)}
-                                        </span>
-                                        <button
-                                            style={styles.receiptMiniCopyBtn}
-                                            onClick={() => handleCopyText(r.recipientAddress, 'RECIPIENT')}
-                                        >
-                                            {copiedField === 'RECIPIENT' ? '✓' : tLocal({ ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' })}
-                                        </button>
-                                    </div>
+                                <div style={styles.receiptActionGroup}>
+                                    <button
+                                        style={styles.receiptCopyAllBtn}
+                                        onClick={() => copyFullReceipt(r)}
+                                    >
+                                        {copiedField === 'FULL_RECEIPT'
+                                            ? tLocal({ ko: '✓ 영수증 복사 완료!', en: '✓ Receipt Copied!', ja: '✓ レシートコピー完了！', zh: '✓ 收据已复制！' })
+                                            : tLocal({ ko: '📋 영수증 전체 복사', en: '📋 Copy Full Receipt', ja: '📋 レシート全体コピー', zh: '📋 复制完整收据' })}
+                                    </button>
+                                    <button
+                                        style={styles.receiptCloseBtn}
+                                        onClick={() => {
+                                            setReceiptModal({ isOpen: false, data: null });
+                                            onClose();
+                                        }}
+                                    >
+                                        {tLocal({ ko: '확인 및 닫기', en: 'Confirm & Close', ja: '確認して閉じる', zh: '确认并关闭' })}
+                                    </button>
                                 </div>
-
-                                <div style={styles.receiptDetailRow}>
-                                    <span style={styles.receiptDetailKey}>
-                                        {tLocal({ ko: '트랜잭션 해시', en: 'Transaction Hash', ja: 'トランザクションハッシュ', zh: '交易哈希' })}
-                                    </span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <span style={{ ...styles.receiptDetailVal, fontFamily: 'monospace', color: '#a78bfa' }}>
-                                            {truncateMiddle(r.txHash)}
-                                        </span>
-                                        <button
-                                            style={styles.receiptMiniCopyBtn}
-                                            onClick={() => handleCopyText(r.txHash, 'TXHASH')}
-                                        >
-                                            {copiedField === 'TXHASH' ? '✓' : tLocal({ ko: '복사', en: 'Copy', ja: 'コピー', zh: '复制' })}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div style={styles.receiptDetailRow}>
-                                    <span style={styles.receiptDetailKey}>
-                                        {tLocal({ ko: '처리 속도 실측', en: 'Measured Speed', ja: '処理速度実測', zh: '处理速度实测' })}
-                                    </span>
-                                    <span style={{ ...styles.receiptDetailVal, color: '#34d399', fontWeight: 700 }}>
-                                        {r.latencyMs}ms ({tLocal({ ko: '서버', en: 'Server', ja: 'サーバー', zh: '服务器' })} {r.serverTimeMs}ms)
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div style={styles.receiptActionGroup}>
-                                <button
-                                    style={styles.receiptCopyAllBtn}
-                                    onClick={() => copyFullReceipt(r)}
-                                >
-                                    {copiedField === 'FULL_RECEIPT'
-                                        ? tLocal({ ko: '✓ 영수증 복사 완료!', en: '✓ Receipt Copied!', ja: '✓ レシートコピー完了！', zh: '✓ 收据已复制！' })
-                                        : tLocal({ ko: '📋 영수증 전체 복사', en: '📋 Copy Full Receipt', ja: '📋 レシート全体コピー', zh: '📋 复制完整收据' })}
-                                </button>
-                                <button
-                                    style={styles.receiptCloseBtn}
-                                    onClick={() => {
-                                        setReceiptModal({ isOpen: false, data: null });
-                                        onClose();
-                                    }}
-                                >
-                                    {tLocal({ ko: '확인 및 닫기', en: 'Confirm & Close', ja: '確認して閉じる', zh: '确认并关闭' })}
-                                </button>
                             </div>
                         </div>
-                    </div>
                     );
                 })()}
             </div>

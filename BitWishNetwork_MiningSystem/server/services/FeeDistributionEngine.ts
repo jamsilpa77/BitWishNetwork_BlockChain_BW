@@ -303,8 +303,8 @@ export class FeeDistributionEngine {
                 await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: newRecipientTestnetStr } });
                 await testnetMainTx.save();
             } catch (err) {
-                await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: prevSenderStr } }).catch(() => {});
-                await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: prevRecipientStr } }).catch(() => {});
+                await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: prevSenderStr } }).catch(() => { });
+                await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: prevRecipientStr } }).catch(() => { });
                 throw err;
             }
 
@@ -404,7 +404,7 @@ export class FeeDistributionEngine {
             usedSessionTx = true;
         } catch (sessionErr: any) {
             if (session) {
-                try { await session.abortTransaction(); } catch {}
+                try { await session.abortTransaction(); } catch { }
             }
             const errMsg = String(sessionErr?.message || '');
             const isStandaloneUnsupported =
@@ -431,7 +431,7 @@ export class FeeDistributionEngine {
                 }
             } catch (saveErr) {
                 if (savedIds.length > 0) {
-                    await Transaction.deleteMany({ _id: { $in: savedIds } }).catch(() => {});
+                    await Transaction.deleteMany({ _id: { $in: savedIds } }).catch(() => { });
                 }
                 throw saveErr;
             }

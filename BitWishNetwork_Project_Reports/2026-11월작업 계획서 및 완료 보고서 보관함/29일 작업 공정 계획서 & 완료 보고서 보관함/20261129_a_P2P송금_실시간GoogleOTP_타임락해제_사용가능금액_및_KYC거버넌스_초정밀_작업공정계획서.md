@@ -1397,7 +1397,69 @@ Pi Network(파이코인) 지갑과 똑같이, 가짜 테스트 계정을 새로 
 ==========
 
 
+**[공정 6] 관리자 KYC 접수 기간 동적 설정 콘솔 및 다단계(대기/보류/승인/반려/철회) 심사·유저 조회 체계 구축** 작업이 모두 완료되었습니다.  
+지시하신 대로 공정 6 범위만 정밀 구현했고, 기존 계획서·작업일지 파일은 일절 수정하지 않았습니다.
 
+---
+
+### 📋 [공정 6] 초정밀 작업 완료 보고서
+
+#### 1. 기존에 무엇이 불편했고 어떤 허점이 있었나요?
+* 다국어 파일([LanguageManager.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/utils/LanguageManager/LanguageManager.ts)) 안에 `(접수 기간: 2026.04.27 ~ 상시)`라는 고정 글자가 박혀 있어, 관리자가 실제로 접수 시작일·마감일이나 공지 문구를 바꾸거나 기간 외 제출을 서버에서 자동으로 막을 수 없었습니다.
+* 심사 단계도 **대기(`PENDING`)**, **승인(`APPROVED`)**, **반려(`REJECTED`)**뿐이어서 서류 보완이 필요한 회원을 **보류(`HOLD`)** 처리하거나, 회원이 직접 신청을 **철회(`WITHDRAWN`)**하고 사유를 확인해 재신청하는 흐름이 없었습니다.
+* 지갑 주소 영문 대소문자 차이 때문에 조회·심사 시 회원을 못 찾을 수 있었고, 회원이 KYC 창을 열면 내 신청 상태와 보류·반려 사유를 볼 수 없이 매번 빈 신청서만 나타났습니다.
+
+---
+
+#### 2. 이번에 구현한 핵심 기능 (어떻게 바뀌었나요?)
+
+1. **KYC 공고문 및 접수 기간 거버넌스 엔진 신설** ([SystemConfig.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/SystemConfig.ts), [kyc.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/kyc.ts), [admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts))
+   * DB 정책(`kyc_notice_policy`)에 **접수 시작일(`startDate`), 마감일(`endDate`), 상시 접수 여부(`isAlwaysOpen`), 공고 제목(`noticeTitle`), 공고 본문(`noticeContent`)**을 저장하도록 신설했습니다.
+   * `GET /api/kyc/config`가 기존 스위치(`isActive`)뿐 아니라 **현재 서버 시각 기준 기간 내 접수 가능 여부(`isWithinPeriod`)**와 공고 정책을 함께 내려줍니다.
+   * `POST /api/kyc/submit`에서는 `isActive && isWithinPeriod`가 충족되지 않으면 **서버 단계에서도 제출을 즉시 차단(`403 KYC_PERIOD_CLOSED`)**하도록 잠갔습니다.
+   * 관리자 화면([KYCManager.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/AdminPage/KYCManager.tsx))에 **공고 제목·본문·시작일·마감일·상시 체크 콘솔**을 추가해 바로 저장·반영할 수 있습니다.
+   * 유저 신청 창([KYCFormModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/KYCFormModal.tsx)) 상단 공지 박스는 고정 날짜 문구를 제거하고 `GET /api/kyc/config` 값을 실시간 표시하며, 미설정·다국어 환경에서는 4개국어(한/영/일/중) 기본 공지로 안전하게 폴백합니다.
+
+2. **다단계 심사(대기/보류/승인/반려/철회) 및 대소문자 무시 조회** ([User.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/User.ts), [admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts), [KYCManager.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/AdminPage/KYCManager.tsx))
+   * 회원 KYC 상태를 **`NONE`, `PENDING`(대기), `HOLD`(보류), `APPROVED`(승인), `REJECTED`(반려), `WITHDRAWN`(철회)** 6단계로 확장하고, **보류 사유(`holdReason`)·심사 시각(`reviewedAt`)·철회 시각(`withdrawnAt`)** 기록을 추가했습니다.
+   * `kyc.ts`와 `admin.ts`의 모든 지갑 주소 검색에 **대소문자 구분 없는 정규식 조회**를 적용해 주소 대소문자가 달라도 오류 없이 처리됩니다.
+   * 관리자 API `GET /api/admin/kyc/list?status=ALL|PENDING|HOLD|APPROVED|REJECTED|WITHDRAWN`과 상태별 건수 집계를 신설해, 관리자 화면 상단 **상태 탭(전체/심사대기/보류/승인/반려/철회)**에서 건수 배지와 함께 바로 필터링하고 **승인·보류(사유 필수)·반려(사유 필수)**를 처리할 수 있습니다.
+   * 승인 상태에서 보류·반려로 전환하더라도 `isKycVerified`가 즉시 `false`로 동기화되어 권한 불일치가 발생하지 않습니다.
+
+3. **유저 신청 현황 확인 · 신청 철회 · 보완 재신청 화면** ([kyc.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/kyc.ts), [ApiService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/ApiService.ts), [KYCFormModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/KYCFormModal.tsx))
+   * `GET /api/kyc/status/:walletAddress`(본인 상태·사유 조회) 및 `POST /api/kyc/withdraw`(대기/보류 상태 신청 철회) API를 신설했습니다.
+   * 회원이 KYC 창을 열면 현재 상태 배지(`PENDING`, `HOLD`, `APPROVED`, `REJECTED`, `WITHDRAWN`), 관리자 **보류/반려 사유**, 접수/심사 일시가 즉시 보이며:
+     * **대기/보류 상태**에서는 `[신청 철회]` 버튼으로 직접 철회할 수 있고,
+     * **보류/반려/철회 상태**에서는 `[보완 재신청하기]` 버튼을 눌러 기존에 적었던 이름·생년월일·연락처·주소가 자동으로 채워진 상태에서 서류만 고쳐 다시 제출할 수 있습니다.
+
+---
+
+#### 3. 가시성 · 효율 · 효과 · 환경적 변화
+
+* **👀 가시성 (한눈에 확인되는 변화)**
+  * **관리자**: `KYC 접수 기간 및 공고 설정` 패널에 현재 서버 시각 기준 **접수 가능 / 기간 외 차단 배지**가 실시간 표시되고, 심사 센터 상단 **6개 상태 탭별 건수**로 전체 처리 현황을 한눈에 파악할 수 있습니다.
+  * **유저**: KYC 모달 최상단에 관리자가 설정한 실제 접수 기간(`YYYY.MM.DD ~ 마감일/상시`)과 공고가 보이고, 신청자는 빈 양식 대신 **내 신청 현황 카드와 보류·반려 사유**를 바로 확인합니다.
+* **⚡ 효율 (운영 및 재접수 편의성 향상)**
+  * 코드 수정이나 재배포 없이 관리자 화면에서 10초 만에 공지 문구와 접수 기간을 변경·차단할 수 있습니다.
+  * 반려되거나 철회한 회원이 재신청할 때 기존 입력 정보(성명, 생년월일, 국가, 연락처, 주소)가 자동 복원되어 불편이 대폭 줄어듭니다.
+* **🛡️ 효과 (운영 통제력 및 데이터 정합성 강화)**
+  * 화면뿐만 아니라 서버 제출 API까지 접수 기간을 엄격히 검증해 기간 외 우회 제출을 원천 차단합니다.
+  * `승인 ↔ 보류/반려` 상태 전환 시 `isKycVerified`가 즉시 동기화되므로 [공정 4] OTP 발급과 [공정 5] 메인넷 P2P 송금 보안 정책과도 한 치 오차 없이 연동됩니다.
+* **🌐 환경적 변화 (작업 전 vs 작업 후)**
+  * **작업 전**: 고정 문구(`2026.04.27 ~ 상시`) 하드코딩, 승인/반려 2단계만 가능, 유저 본인 상태·사유 조회 및 철회 불가, 대소문자 구분 조회.
+  * **작업 후**: 관리자 실시간 기간·공고 제어 + 서버 자동 기간 차단 + 5단계 심사(`대기/보류/승인/반려/철회`) + 대소문자 무시 통합 조회 + 유저 상태·사유 확인·철회·재신청 완결.
+
+---
+
+#### 4. 검증 결과 (직접 실행 확인)
+* **타입스크립트 검사**: 백엔드(`server/tsconfig.json`) 및 프론트엔드(`tsc --noEmit`) 오류 0건 통과 (`SERVER_TSC=0 FRONT_TSC=0`)
+* **프로덕션 빌드**: `npm run build` 정상 완료 (`exit code 0`)
+* **실측 통합 테스트 (MongoDB + 실제 `/api/kyc/*`, `/api/admin/kyc/*` 호출, 테스트 후 원래 설정 및 임시 데이터 자동 복구/삭제 완료)**:
+  * 마감된 공고 기간 설정 시 `isWithinPeriod: false` 반환 및 `POST /api/kyc/submit` 차단 확인 (`403 KYC_PERIOD_CLOSED`)
+  * 소문자 지갑 주소로 신청·조회·철회·심사 시 대소문자 무시 정상 매칭 확인
+  * `PENDING -> WITHDRAWN` 유저 철회 및 재제출 정상 확인
+  * 관리자 `PENDING -> HOLD(보류 사유 기록, isKycVerified=false)` · `?status=HOLD` 필터 조회 확인
+  * `HOLD -> APPROVED(isKycVerified=true, 정산 데이터 LOCKED 승격)` 및 사후 `APPROVED -> REJECTED(isKycVerified=false 즉시 동기화)` 확인
 
 
 =================================================================================================
@@ -1422,7 +1484,46 @@ Pi Network(파이코인) 지갑과 똑같이, 가짜 테스트 계정을 새로 
 ==========
 
 
+### 📋 [공정 7] 종합 실측 검증 완료 보고서
 
+#### ✅ 1. 검증 트랙 A — 테스트넷 & 익스플로러·금고 격리 무결성 (공정 2-R + 공정 3)
+
+| 검증 항목 | 실제 실행 내용 | 실측 결과 |
+| :--- | :--- | :--- |
+| **기완료 결함 & 익스플로러 단일화** | 기준 시점 `GET /api/stats/realtime`(익스플로러 상단 전광판 원천)과 `GET /api/admin/treasury/status`(관리자 트레저리) 동시 비교 | 거래 수수료·블록 생성 수수료·누적 수수료·생태계(60%)·개발팀(40%) **5개 지표가 소수점 8자리까지 1:1 완전 일치** |
+| **금고 상·하단 소계 일치** | `ECOSYSTEM_FEE_60`, `DEV_FEE_40` 각각 `balance`와 `p2pFeeTotal + blockFeeTotal` 대조 | 50자리 정밀도 기준으로 **1 Wei 오차 없이 일치** |
+| **블록 주조 수수료(`0.001 BW`) 저장** | `feeDistributionEngine.distributeBlockCreationFee()` 실행 후 DB 및 API 변화 측정 | 2건 모두 `status: 'SUCCESS'` 저장 확인, `blockCreationFee` `+0.00100000 BW`, 생태계 `+0.00060000 BW`, 개발팀 `+0.00040000 BW` 즉시 동기화 |
+| **테스트넷 P2P 실거래 & Faucet** | 신규 테스트 지갑 A(`100 Test-BW`) $\to$ B로 OTP·KYC 없이 `10 Test-BW` 송금 후 `POST /api/user/testnet/faucet` 실행 | 수수료 `0.01 Test-BW` 차감(A 잔액 `89.99000000`, B 잔액 `110.00000000`, 처리 3ms) 및 Faucet 후 `100.00000000 Test-BW` 리셋 확인 |
+| **테스트넷 ↔ 메인넷·금고 100% 격리** | 테스트넷 송금 직후 메인넷 이체 피드(`/api/transactions/latest?network=MAINNET`), 익스플로러 상단 전광판, 관리자 메인넷 금고 재조회 | 테스트넷 거래는 `?network=TESTNET` 탭에만 표시, 메인넷 탭 및 2대 금고 잔액은 **0.00000000 변화 없음** 확인 |
+
+---
+
+#### ✅ 2. 검증 트랙 B — KYC·OTP·보안 차단·메인넷 P2P 전 구간 (공정 4 + 5 + 6)
+
+| 검증 항목 | 실제 실행 내용 | 실측 결과 |
+| :--- | :--- | :--- |
+| **KYC 동적 공고 & 다단계 심사** | 관리자 `POST /api/admin/kyc/config` 공고 설정 $\to$ A 유저 `POST /api/kyc/submit` $\to$ `HOLD(보류)` $\to$ 유저 조회 $\to$ `APPROVED` 승인 | `GET /api/kyc/config` 동적 공지 반영, `HOLD` 시 `holdReason` 조회 확인, `APPROVED` 시 `isKycVerified: true` 및 기존 `WAITING_KYC` 정산 데이터 **`LOCKED` 자동 승격** 확인 |
+| **15일 타임락 해제 정합성** | A 지갑의 16일 경과 `LOCKED` 정산 자산(`5.0 BW`) 상태에서 `GET /api/user/status` 호출 | `availableBalance`로 **`5.00000000 BW` 자동 해제** 확인 |
+| **보안 차단 3종 실측** | ① KYC 보류/미승인 상태, ② OTP 미등록 상태, ③ 틀린 OTP(`000000`) 상태로 각각 메인넷 송금 요청 | 서버에서 각각 `403 KYC_REQUIRED_SENDER`, `403 OTP_NOT_ENABLED`, `403 OTP_INVALID`로 정확히 차단 |
+| **Google OTP 등록 & 비밀키 마스킹** | `POST /api/otp/generate`로 `otpauth://totp/...` 동적 발급 $\to$ `speakeasy` 실시간 6자리 TOTP 검증(`verify-and-enable`) $\to$ 유저/채굴 상태 API 확인 | `isOTPEnabled: true` 활성화, [UserController](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts) 및 [MiningController](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/MiningController.ts) 응답에 `otpSecret`·`otpTempSecret` **완전 미노출** 확인 |
+| **메인넷 P2P `1.00000000 BW` 실거래** | A 지갑(`5.0 BW`) $\to$ KYC 승인된 B 지갑으로 실시간 6자리 OTP와 함께 `1.00000000 BW` 메인넷 송금 실행 | 고정 수수료 `0.01000000 BW` 적용(A `3.99000000 BW`, B `1.00000000 BW`, 처리 4ms), `ECOSYSTEM_FEE_60` **`+0.00600000 BW`**, `DEV_FEE_40` **`+0.00400000 BW`** 적립 및 익스플로러 메인넷 이체 내역·상단 전광판 1:1 칼동기화 확인 |
+
+---
+
+#### ✅ 3. 프론트엔드 빌드·타입 및 UI 코드 정합성 점검
+* **전체 타입 검사 (`SERVER_TSC=0 FRONT_TSC=0`)**: 백엔드·프론트엔드 전 파일 오류 0건 통과.
+* **프로덕션 빌드 (`npm run build`)**: [공정 6] 최종 편집 이후 추가 소스 변경 없이 웹팩 프로덕션 번들 정상 생성 완료 (`exit code 0`).
+* **화면 코드 및 하드코딩 잔재 점검**:
+  * [ExplorerPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/Explorer/ExplorerPage.tsx)와 [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx) 내 과거 결함 문자열(`0.005`, `0.0000 BW`, `google_otp_qr_sample`)이 **0건**으로 완전히 제거되었음을 확인했습니다.
+  * [TransferModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/TransferModal.tsx)의 KYC·OTP 사전 잠금 안내 및 오류 코드 매핑, [KYCManager.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/AdminPage/KYCManager.tsx)·[KYCFormModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/KYCFormModal.tsx)의 동적 공고·다단계 심사·철회/재신청 UI가 위 검증된 백엔드 API 스펙과 일치함을 확인했습니다.
+* **검증 범위 안내**: 위 항목 중 **실제 스마트폰 Google Authenticator 카메라로 `QRCodeSVG`를 스캔하는 화면 조작**은 커맨드라인 환경 특성상 자동화 스크립트에서 수학적 TOTP 검증으로 대체 확인했으므로, 실서비스 화면에서 한 번만 스캔해 보시면 완벽합니다.
+
+---
+
+### 🌐 전체 공정(2-R ~ 7) 완료 후 달라진 서비스 환경 요약
+* **자금 무결성**: P2P 송금(건당 고정 `0.01 BW`)과 블록 생성(`0.001 BW`) 수수료가 50자리 정밀도로 6:4 분배되며, 관리자 트레저리와 익스플로러 상·하단이 항상 1:1로 일치합니다.
+* **안전한 이중 네트워크**: 회원 본인의 지갑 그대로 `Testnet(100 Test-BW + Faucet)`에서 실자산·금고 오염 없이 자유롭게 테스트하고, `Mainnet`에서는 KYC + 실시간 Google OTP + 15일 타임락 해제가 결합된 안전한 실거래가 이루어집니다.
+* **완전한 거버넌스 통제**: 관리자가 KYC 접수 기간·공고문과 5단계 심사(`대기/보류/승인/반려/철회`)를 직접 통제하고, 유저도 자신의 심사 현황·사유·철회·재신청을 한눈에 관리할 수 있는 상태가 완성되었습니다.
 
 
 =================================================================================================

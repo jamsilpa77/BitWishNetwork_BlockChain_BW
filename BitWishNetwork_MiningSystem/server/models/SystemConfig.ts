@@ -38,6 +38,28 @@ export const DEFAULT_HALVING_CONFIG: IHalvingPolicyConfig = {
 export const HALVING_CONFIG_KEY = 'halving_policy';
 export const EXTENSION_POLICY_KEY = 'extension_policy';
 export const TREASURY_POLICY_KEY = 'treasury_policy';
+export const KYC_NOTICE_POLICY_KEY = 'kyc_notice_policy';
+
+/**
+ * [공정 6] KYC 공고 및 접수 기간 거버넌스 정책 규격
+ */
+export interface IKycNoticePolicyConfig {
+    startDate: string;          // 접수 시작일 (YYYY-MM-DD)
+    endDate: string;            // 접수 마감일 (YYYY-MM-DD, 상시일 경우 빈 문자열)
+    isAlwaysOpen: boolean;      // true: 상시 접수 / false: startDate ~ endDate 기간 한정
+    noticeTitle: string;        // 공고 제목
+    noticeContent: string;      // 공고 본문
+    updatedAt?: Date;
+    updatedBy?: string;
+}
+
+export const DEFAULT_KYC_NOTICE_POLICY: IKycNoticePolicyConfig = {
+    startDate: '2026-04-27',
+    endDate: '',
+    isAlwaysOpen: true,
+    noticeTitle: '🛡️ KYC 공식 공지 및 접수 안내',
+    noticeContent: '빗위시 네트워크 메인넷 통합 구축을 위한 KYC 서류 접수가 진행 중입니다. 아래 양식에 맞춰 실명과 신분증 정보를 정확히 입력해 주시기 바랍니다.',
+};
 
 /**
  * [공정 1-1] 백서 v1.0 제1.2절 & 제1.5절 2대 수수료 금고 거버넌스 정책 규격
@@ -91,7 +113,7 @@ const SystemConfigSchema = new mongoose.Schema({
 });
 
 // 업데이트 시 자동으로 updatedAt 갱신
-SystemConfigSchema.pre('save', function(next) {
+SystemConfigSchema.pre('save', function (next) {
     this.updatedAt = new Date();
     next();
 });
@@ -248,6 +270,86 @@ export async function saveTreasuryPolicy(
         ...updatedValue,
         updatedAt: doc.updatedAt
     };
+}
+
+/**
+ * [공정 6] KYC 공고 및 접수 기간 정책 조회·기간 평가·저장 헬퍼
+ */
+export async function getKycNoticePolicy(): Promise<IKycNoticePolicyConfig> {
+    try {
+        const configDoc = await SystemConfig.findOne({ key: KYC_NOTICE_POLICY_KEY });
+        if (!configDoc || !configDoc.value) {
+            return { ...DEFAULT_KYC_NOTICE_POLICY };
+        }
+        return {
+            ...DEFAULT_KYC_NOTICE_POLICY,
+            ...configDoc.value,
+            updatedAt: configDoc.updatedAt
+        };
+    } catch (err) {
+        console.error('[SystemConfig] KYC 공고 정책 조회 실패 (기본값 사용):', err);
+        return { ...DEFAULT_KYC_NOTICE_POLICY };
+    }
+}
+
+export async function saveKycNoticePolicy(
+    config: Partial<IKycNoticePolicyConfig>,
+    adminEmail: string = 'salmani1@naver.com'
+): Promise<IKycNoticePolicyConfig> {
+    const current = await getKycNoticePolicy();
+    const isAlwaysOpen = config.isAlwaysOpen !== undefined ? Boolean(config.isAlwaysOpen) : current.isAlwaysOpen;
+    const updatedValue: IKycNoticePolicyConfig = {
+        ...current,
+        ...config,
+        isAlwaysOpen,
+        endDate: isAlwaysOpen ? '' : (config.endDate !== undefined ? String(config.endDate).trim() : current.endDate),
+        startDate: config.startDate !== undefined ? String(config.startDate).trim() : current.startDate,
+        noticeTitle: config.noticeTitle !== undefined ? String(config.noticeTitle) : current.noticeTitle,
+        noticeContent: config.noticeContent !== undefined ? String(config.noticeContent) : current.noticeContent,
+        updatedBy: adminEmail
+    };
+
+    const doc = await SystemConfig.findOneAndUpdate(
+        { key: KYC_NOTICE_POLICY_KEY },
+        {
+            key: KYC_NOTICE_POLICY_KEY,
+            value: updatedValue,
+            updatedAt: new Date()
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return {
+        ...updatedValue,
+        updatedAt: doc.updatedAt
+    };
+}
+
+export function evaluateKycPeriod(
+    policy: IKycNoticePolicyConfig,
+    now: Date = new Date()
+): { isWithinPeriod: boolean; periodReason: 'OPEN' | 'BEFORE_START' | 'AFTER_END' | 'INVALID_RANGE' } {
+    const nowMs = now.getTime();
+
+    if (policy.startDate && policy.startDate.trim() !== '') {
+        const rawStart = policy.startDate.trim();
+        const startIso = /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? `${rawStart}T00:00:00+09:00` : rawStart;
+        const startMs = new Date(startIso).getTime();
+        if (!isNaN(startMs) && nowMs < startMs) {
+            return { isWithinPeriod: false, periodReason: 'BEFORE_START' };
+        }
+    }
+
+    if (!policy.isAlwaysOpen && policy.endDate && policy.endDate.trim() !== '') {
+        const rawEnd = policy.endDate.trim();
+        const endIso = /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) ? `${rawEnd}T23:59:59.999+09:00` : rawEnd;
+        const endMs = new Date(endIso).getTime();
+        if (!isNaN(endMs) && nowMs > endMs) {
+            return { isWithinPeriod: false, periodReason: 'AFTER_END' };
+        }
+    }
+
+    return { isWithinPeriod: true, periodReason: 'OPEN' };
 }
 
 export default SystemConfig;
