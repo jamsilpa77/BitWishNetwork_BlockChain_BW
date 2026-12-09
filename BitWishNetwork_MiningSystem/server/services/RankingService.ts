@@ -20,6 +20,7 @@ export class RankingService {
     static async getTopRankings(limit: number = 50) {
         const now = new Date();
         return await User.aggregate([
+            { $match: { isSystemWallet: { $ne: true } } },
             {
                 $lookup: {
                     from: 'miningstates',
@@ -116,7 +117,7 @@ export class RankingService {
 
         // 1. 타겟 유저의 정밀 데이터(실시간 보정치 포함) 산출
         const targetResults = await User.aggregate([
-            { $match: { walletAddress } },
+            { $match: { walletAddress, isSystemWallet: { $ne: true } } },
             {
                 $lookup: {
                     from: 'miningstates',
@@ -191,8 +192,9 @@ export class RankingService {
         const targetAmount = targetResults[0].totalAmount;
         const targetJoinedDate = targetResults[0].joinedDate;
 
-        // 2. [Phase 9-3] 결정론적 우위 그룹 카운팅 (전 유저 실시간 대조)
+        // 2. [Phase 9-3] 결정론적 우위 그룹 카운팅 (전 유저 실시간 대조 - 시스템 지갑 격리)
         const superiorCountResult = await User.aggregate([
+            { $match: { isSystemWallet: { $ne: true } } },
             {
                 $lookup: {
                     from: 'miningstates',

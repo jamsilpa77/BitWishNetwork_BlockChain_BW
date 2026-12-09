@@ -15,8 +15,8 @@ const router = express.Router();
  */
 router.get('/realtime', async (req, res) => {
     try {
-        // 1. 지갑 생성 수 (User Count)
-        const totalWallets = await User.countDocuments({});
+        // 1. 지갑 생성 수 (User Count - 5대 시스템 지갑 완전 격리)
+        const totalWallets = await User.countDocuments({ isSystemWallet: { $ne: true } });
 
         // 2. 실시간 BW 발행량 계산
         // 2-1. DB에 저장된 기초 채굴 합계 조회

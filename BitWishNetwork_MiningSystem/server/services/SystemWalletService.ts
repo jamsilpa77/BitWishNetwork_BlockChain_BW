@@ -3,10 +3,11 @@
  * [BitWish Network 1차 백서 (Whitepaper v1.0)] 제1.2절 및 제1.5절 공인 시스템 지갑 부트스트랩 및 원장 관리
  */
 
+import mongoose from 'mongoose';
 import User from '../models/User';
 import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
-import { SYSTEM_TREASURY_WALLETS, ISystemWalletDefinition } from '../constants/SystemWallets';
+import { SYSTEM_TREASURY_WALLETS, SYSTEM_TOKEN_POOLS, ALL_SYSTEM_WALLETS, ISystemWalletDefinition } from '../constants/SystemWallets';
 import { userController } from '../controllers/UserController';
 import Decimal from 'decimal.js';
 
@@ -21,54 +22,90 @@ export class SystemWalletService {
     }
 
     /**
-     * [공정 1-1] 서버 부팅 시 2대 수수료 금고 지갑 자동 초기화 및 원장 안착
+     * [공정 4] 서버 부팅 시 백서 v1.0 공인 5대 시스템 지갑(수수료 금고 2개 + 토큰 분배 풀 3개) 자동 초기화 및 원장 안착
      */
-    public async initializeSystemTreasuryWallets(): Promise<void> {
+    public async initializeAllSystemWallets(): Promise<void> {
         try {
-            console.log('🏛️ [SystemWalletService] 백서 v1.0 공인 2대 수수료 금고 지갑 부트스트랩 개시...');
+            console.log('🏛️ [SystemWalletService] 백서 v1.0 공인 5대 시스템 지갑 부트스트랩 개시...');
 
-            const wallets = [
-                SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60,
-                SYSTEM_TREASURY_WALLETS.DEV_FEE_40
-            ];
-
-            for (const w of wallets) {
+            for (const w of ALL_SYSTEM_WALLETS) {
                 await this.ensureSystemWalletExists(w);
             }
 
-            console.log('✅ [SystemWalletService] 2대 수수료 금고 지갑 원장 안착 완료!');
-            console.log(`   - 생태계 조성 자금(60%): ${SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress}`);
-            console.log(`   - 개발팀 운영 자금(40%): ${SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress}`);
+            // bitwish_network.accounts 의 3대 토큰 풀 문서에도 공식 BW 주소 메타데이터 동기화
+            try {
+                const networkDb = mongoose.connection.useDb('bitwish_network');
+                const accountsCol = networkDb.collection('accounts');
+                for (const pool of [SYSTEM_TOKEN_POOLS.MINER_POOL, SYSTEM_TOKEN_POOLS.PARTNER_POOL, SYSTEM_TOKEN_POOLS.FOUNDATION_POOL]) {
+                    await accountsCol.updateOne(
+                        { address: pool.identifier },
+                        {
+                            $set: {
+                                walletAddress: pool.walletAddress,
+                                systemWalletIdentifier: pool.identifier,
+                                isSystemWallet: true
+                            },
+                            $setOnInsert: {
+                                address: pool.identifier,
+                                balance: pool.totalAllocation || '0',
+                                nonce: 0,
+                                codeHash: '',
+                                storageRoot: '',
+                                isContract: false
+                            }
+                        },
+                        { upsert: true }
+                    );
+                }
+            } catch (poolSyncErr) {
+                console.warn('⚠️ [SystemWalletService] 3대 풀 온체인 계정 메타데이터 동기화 대기:', poolSyncErr);
+            }
+
+            console.log('✅ [SystemWalletService] 백서 v1.0 공인 5대 시스템 지갑 원장 안착 완료!');
+            console.log(`   - [금고 1] 생태계 조성 자금(60%): ${SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress}`);
+            console.log(`   - [금고 2] 개발팀 운영 자금(40%): ${SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress}`);
+            console.log(`   - [풀 1]   마이너/커뮤니티(65%): ${SYSTEM_TOKEN_POOLS.MINER_POOL.walletAddress} (${SYSTEM_TOKEN_POOLS.MINER_POOL.totalAllocation} BW)`);
+            console.log(`   - [풀 2]   파트너/사업자(15%):   ${SYSTEM_TOKEN_POOLS.PARTNER_POOL.walletAddress} (${SYSTEM_TOKEN_POOLS.PARTNER_POOL.totalAllocation} BW)`);
+            console.log(`   - [풀 3]   재단/개발운영(20%):   ${SYSTEM_TOKEN_POOLS.FOUNDATION_POOL.walletAddress} (${SYSTEM_TOKEN_POOLS.FOUNDATION_POOL.totalAllocation} BW)`);
         } catch (error) {
-            console.error('❌ [SystemWalletService] 수수료 금고 지갑 부트스트랩 실패:', error);
+            console.error('❌ [SystemWalletService] 5대 시스템 지갑 부트스트랩 실패:', error);
         }
     }
 
     /**
-     * 개별 시스템 지갑 존재 보장 및 원자적 등록 (findAndModify upsert)
+     * [하위 호환 래퍼] 기존 2대 수수료 금고 부트스트랩 호출 시 5대 시스템 지갑 전체 부트스트랩 실행
+     */
+    public async initializeSystemTreasuryWallets(): Promise<void> {
+        await this.initializeAllSystemWallets();
+    }
+
+    /**
+     * 개별 시스템 지갑 존재 보장 및 원자적 등록 (findOneAndUpdate upsert)
+     * - [공정 4] isKycVerified: false 및 isSystemWallet: true 강제 설정으로 대기자·랭킹 오염 원천 차단
      */
     private async ensureSystemWalletExists(def: ISystemWalletDefinition): Promise<void> {
         const address = def.walletAddress.trim();
         const addressRegex = new RegExp('^' + address + '$', 'i');
 
-        // 1. User 컬렉션에 시스템 공식 계정 등록
-        const referralCode = def.identifier.replace(/_/g, '').substring(0, 12).toUpperCase();
+        // 1. User 컬렉션에 시스템 공식 계정 등록 (기존 금고 계정도 isSystemWallet: true & isKycVerified: false 보정)
+        const referralCode = def.identifier.replace(/[^a-zA-Z0-9]/g, '').substring(0, 12).toUpperCase();
 
         await User.findOneAndUpdate(
             { walletAddress: addressRegex },
             {
+                $set: {
+                    isSystemWallet: true,
+                    systemWalletIdentifier: def.identifier,
+                    isKycVerified: false
+                },
                 $setOnInsert: {
                     walletAddress: address,
                     publicKey: address,
-                    encryptedMnemonic: 'SYSTEM_RESERVED_TREASURY_VAULT',
+                    encryptedMnemonic: def.isFeeTreasury ? 'SYSTEM_RESERVED_TREASURY_VAULT' : 'SYSTEM_RESERVED_TOKEN_POOL',
                     secondPasswordHash: 'SYSTEM_SECURED_MASTER_KEY',
                     myReferralCode: referralCode,
                     referrerCode: null,
-                    isKycVerified: true,
-                    kycVerifiedDate: new Date('2026-01-01T00:00:00.000Z'),
                     isOTPEnabled: true,
-                    isSystemWallet: true,
-                    systemWalletIdentifier: def.identifier,
                     ipAddress: '127.0.0.1'
                 }
             },

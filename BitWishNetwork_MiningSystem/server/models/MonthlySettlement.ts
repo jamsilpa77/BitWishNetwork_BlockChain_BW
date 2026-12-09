@@ -25,6 +25,7 @@ export interface IMonthlySettlement extends Document {
 
     migrationStatus: 'LOCKED' | 'UNLOCKED' | 'MIGRATED' | 'WAITING_KYC'; // 마이그레이션 상태
     migrationDate: Date | null;   // 마이그레이션(전환) 완료일
+    migrationTxHash?: string;     // [공정 4-1] 65% 커뮤니티 풀 1:1 에어드롭 트랜잭션 해시
     createdAt?: Date;             // 생성 일시
     updatedAt?: Date;             // 수정 일시
 }
@@ -50,7 +51,8 @@ const MonthlySettlementSchema: Schema = new Schema({
         enum: ['LOCKED', 'UNLOCKED', 'MIGRATED', 'WAITING_KYC'],
         default: 'WAITING_KYC'
     },
-    migrationDate: { type: Date, default: null }
+    migrationDate: { type: Date, default: null },
+    migrationTxHash: { type: String, default: '' }
 }, {
     timestamps: true
 });

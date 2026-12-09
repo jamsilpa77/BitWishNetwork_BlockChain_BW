@@ -8,7 +8,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import speakeasy from 'speakeasy';
 import { Transaction, ITransaction, IFeeDistribution } from '../models/Transaction';
-import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
+import { SYSTEM_TREASURY_WALLETS, isSystemWalletAddress } from '../constants/SystemWallets';
 import { userController } from '../controllers/UserController';
 import User from '../models/User';
 import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy } from '../models/SystemConfig';
@@ -150,14 +150,11 @@ export class FeeDistributionEngine {
             );
         }
 
-        const ecoDefaultAddr = SYSTEM_TREASURY_WALLETS.ECOSYSTEM_FEE_60.walletAddress.toUpperCase();
-        const devDefaultAddr = SYSTEM_TREASURY_WALLETS.DEV_FEE_40.walletAddress.toUpperCase();
-        if (cleanSender === ecoDefaultAddr || cleanSender === devDefaultAddr ||
-            cleanRecipient === ecoDefaultAddr || cleanRecipient === devDefaultAddr) {
+        if (isSystemWalletAddress(cleanSender) || isSystemWalletAddress(cleanRecipient)) {
             throw new TransferSecurityError(
                 'SYSTEM_WALLET_PROTECTED',
                 403,
-                '시스템 금고 지갑은 P2P 송금 대상으로 사용할 수 없습니다.'
+                '시스템 금고 및 토큰 풀 지갑은 P2P 송금 대상으로 사용할 수 없습니다.'
             );
         }
 

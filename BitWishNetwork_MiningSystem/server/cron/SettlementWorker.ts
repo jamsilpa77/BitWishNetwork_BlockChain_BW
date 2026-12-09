@@ -14,10 +14,11 @@ import User from '../models/User';
 import MiningState from '../models/MiningState';
 import MonthlySettlement from '../models/MonthlySettlement';
 import BonusRecord from '../models/BonusRecord';
-import { getExtensionPolicy, saveExtensionPolicy } from '../models/SystemConfig';
+import SystemConfig, { getExtensionPolicy, saveExtensionPolicy } from '../models/SystemConfig';
 
 import { BlockMiningService } from '../services/BlockMiningService';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
+import { migrationAirdropService } from '../services/MigrationAirdropService';
 
 Decimal.set({ precision: 50 });
 
@@ -222,12 +223,17 @@ export class SettlementWorker {
 
     /**
      * 15일 타임락 해제 순찰대 실행 로직
+     * - [공정 4-1] global_migration_status === true일 때 만료 시 MINER_POOL -> 유저 지갑 1:1 에어드롭(MIGRATED) 집행
      */
     public async executeTimelockRelease(): Promise<void> {
         try {
+            const migrationConfig = await SystemConfig.findOne({ key: 'global_migration_status' });
+            const isGlobalActive = migrationConfig ? Boolean(migrationConfig.value) : false;
+
             const lockedRecords = await MonthlySettlement.find({ migrationStatus: 'LOCKED' });
             const now = new Date();
             let unlockedCount = 0;
+            let migratedCount = 0;
 
             for (const record of lockedRecords) {
                 const user = await User.findOne({ walletAddress: new RegExp('^' + record.walletAddress.trim() + '$', 'i') });
@@ -250,15 +256,36 @@ export class SettlementWorker {
                 const diffDays = diffTime / (1000 * 60 * 60 * 24);
 
                 if (diffDays >= 15) {
-                    record.migrationStatus = 'UNLOCKED';
-                    record.migrationDate = now;
-                    await record.save();
-                    unlockedCount++;
-                    console.log(`[SettlementWorker] 🔓 타임락 해제 완료: ${record.walletAddress} (${record.year}-${record.month}) -> UNLOCKED`);
+                    if (isGlobalActive) {
+                        const airdropRes = await migrationAirdropService.executeAirdropForSettlement(record);
+                        if (airdropRes.executed) migratedCount++;
+                    } else {
+                        record.migrationStatus = 'UNLOCKED';
+                        record.migrationDate = now;
+                        await record.save();
+                        unlockedCount++;
+                        console.log(`[SettlementWorker] 🔓 타임락 해제 완료(게이트 대기): ${record.walletAddress} (${record.year}-${record.month}) -> UNLOCKED`);
+                    }
                 }
             }
 
-            console.log(`[SettlementWorker] 🌙 자정 순찰대 검증 종료: 총 ${unlockedCount}개 레코드 UNLOCKED 전환 완료.`);
+            // 게이트 ON 상태일 때 기존 UNLOCKED 대기 건도 즉시 소급 1:1 에어드롭 집행
+            if (isGlobalActive) {
+                const pendingAirdrops = await MonthlySettlement.find({
+                    migrationStatus: 'UNLOCKED',
+                    $or: [
+                        { migrationTxHash: { $exists: false } },
+                        { migrationTxHash: null },
+                        { migrationTxHash: '' }
+                    ]
+                });
+                for (const pending of pendingAirdrops) {
+                    const airdropRes = await migrationAirdropService.executeAirdropForSettlement(pending);
+                    if (airdropRes.executed) migratedCount++;
+                }
+            }
+
+            console.log(`[SettlementWorker] 🌙 자정 순찰대 검증 종료: UNLOCKED ${unlockedCount}건, 1:1 마그 에어드롭(MIGRATED) ${migratedCount}건 완료.`);
         } catch (error) {
             console.error(`[SettlementWorker] ❌ 타임락 해제 처리 중 예외 발생:`, error);
         }
@@ -284,7 +311,7 @@ export class SettlementWorker {
                 ]
             });
 
-            const users = await User.find({});
+            const users = await User.find({ isSystemWallet: { $ne: true } });
             console.log(`[SettlementWorker] ${targetYear}-${targetMonth} 월간 정산 스냅샷 대상 회원: 총 ${users.length}명`);
 
             let settledCount = 0;

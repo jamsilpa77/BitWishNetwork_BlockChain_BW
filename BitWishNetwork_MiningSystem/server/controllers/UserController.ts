@@ -14,8 +14,10 @@ import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
 import MonthlySettlement from '../models/MonthlySettlement';
 import { Transaction } from '../models/Transaction';
+import SystemConfig from '../models/SystemConfig';
 import Decimal from 'decimal.js';
 import { BlockMiningService } from '../services/BlockMiningService';
+import { migrationAirdropService } from '../services/MigrationAirdropService';
 
 export class UserController {
 
@@ -41,11 +43,15 @@ export class UserController {
         }
 
         // 2. 15일 만료 타임락 즉시 점검 (KYC 승인자 한정, 기준일: max(settledAt, kycVerifiedDate))
+        // [공정 4-1] global_migration_status === true 시 65% 커뮤니티 풀 1:1 마그 에어드롭(MIGRATED) 자동 집행
         const now = new Date();
         const timelockDuration = 15 * 24 * 60 * 60 * 1000;
         const isKycApproved = Boolean(user?.isKycVerified || user?.kycApplication?.status === 'APPROVED');
 
         if (isKycApproved) {
+            const migrationConfig = await SystemConfig.findOne({ key: 'global_migration_status' });
+            const isGlobalActive = migrationConfig ? Boolean(migrationConfig.value) : false;
+
             const kycTime = user?.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
             const lockedList = await MonthlySettlement.find({
                 walletAddress: addressRegex,
@@ -58,7 +64,11 @@ export class UserController {
                     : (item.createdAt ? new Date(item.createdAt).getTime() : 0);
                 const baseTime = Math.max(settledTime, kycTime);
                 if (baseTime > 0 && (now.getTime() - baseTime) >= timelockDuration) {
-                    unlockIds.push(item._id);
+                    if (isGlobalActive) {
+                        await migrationAirdropService.executeAirdropForSettlement(item);
+                    } else {
+                        unlockIds.push(item._id);
+                    }
                 }
             }
             if (unlockIds.length > 0) {
@@ -66,6 +76,22 @@ export class UserController {
                     { _id: { $in: unlockIds } },
                     { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
                 );
+            }
+
+            // 게이트 ON 시 기존 UNLOCKED 대기 건도 소급 1:1 에어드롭 집행
+            if (isGlobalActive) {
+                const unmigratedUnlocked = await MonthlySettlement.find({
+                    walletAddress: addressRegex,
+                    migrationStatus: 'UNLOCKED',
+                    $or: [
+                        { migrationTxHash: { $exists: false } },
+                        { migrationTxHash: null },
+                        { migrationTxHash: '' }
+                    ]
+                });
+                for (const pending of unmigratedUnlocked) {
+                    await migrationAirdropService.executeAirdropForSettlement(pending);
+                }
             }
         }
 
@@ -98,9 +124,11 @@ export class UserController {
             totalSent = totalSent.plus(amt).plus(fee);
         }
 
+        // [공정 4-1] MIGRATION_AIRDROP은 위 unlockedSettled에 이미 포함되므로 수신 합산에서 제외해 이중 합산 원천 차단
         const receivedTxs = await Transaction.find({
             recipientAddress: addressRegex,
             network: { $ne: 'TESTNET' },
+            type: { $ne: 'MIGRATION_AIRDROP' },
             status: { $in: ['SUCCESS', 'COMPLETED'] }
         });
 

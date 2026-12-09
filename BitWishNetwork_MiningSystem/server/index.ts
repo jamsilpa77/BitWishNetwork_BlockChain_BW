@@ -519,8 +519,8 @@ mongoose.connect(MONGODB_URI)
         // 관리자 기본 계정 시드는 백그라운드로 안전하게 실행
         seedAdminUser().catch((err) => console.error('[SEED] 어드민 계정 생성 실패:', err));
 
-        // [공정 1-1] 백서 v1.0 공인 2대 수수료 금고(Treasury) 지갑 자동 원장 안착
-        systemWalletService.initializeSystemTreasuryWallets().catch((err) => console.error('❌ [SystemWallet] 수수료 금고 지갑 생성 실패:', err));
+        // [공정 4] 백서 v1.0 공인 5대 시스템 지갑(2대 수수료 금고 + 3대 토큰 풀) 자동 원장 안착
+        systemWalletService.initializeAllSystemWallets().catch((err) => console.error('❌ [SystemWallet] 5대 시스템 지갑 생성 실패:', err));
     })
     .catch((err) => {
         console.error('❌ MongoDB Connection Error:', err);

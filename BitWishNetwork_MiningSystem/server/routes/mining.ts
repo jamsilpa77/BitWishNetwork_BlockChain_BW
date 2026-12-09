@@ -75,9 +75,10 @@ router.get('/global-stats', async (req, res) => {
         const timelockDuration = 15 * 24 * 60 * 60 * 1000;
         const User = require('../models/User').default;
 
-        // 1. [공정 2 수복] 단일 기준일 max(settledAt, kycVerifiedDate) + 15일 기반 자동 잠금 해제 (i*30일 릴레이 제거)
+        // 1. [공정 2 & 공정 4-1] 단일 기준일 max(settledAt, kycVerifiedDate) + 15일 기반 자동 잠금 해제 및 1:1 마그 에어드롭
         if (isGlobalActive) {
-            const verifiedUsers = await User.find({ isKycVerified: true, kycVerifiedDate: { $exists: true } });
+            const { migrationAirdropService } = require('../services/MigrationAirdropService');
+            const verifiedUsers = await User.find({ isKycVerified: true, kycVerifiedDate: { $exists: true }, isSystemWallet: { $ne: true } });
 
             for (const user of verifiedUsers) {
                 const kycTime = user.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
@@ -94,12 +95,22 @@ router.get('/global-stats', async (req, res) => {
                     const unlockTime = new Date(baseTime + timelockDuration);
 
                     if (baseTime > 0 && now >= unlockTime) {
-                        await MonthlySettlement.updateOne(
-                            { _id: settlement._id },
-                            { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
-                        );
+                        await migrationAirdropService.executeAirdropForSettlement(settlement);
                     }
                 }
+            }
+
+            // 기존 UNLOCKED 대기 건도 소급 1:1 에어드롭 집행
+            const unmigratedUnlocked = await MonthlySettlement.find({
+                migrationStatus: 'UNLOCKED',
+                $or: [
+                    { migrationTxHash: { $exists: false } },
+                    { migrationTxHash: null },
+                    { migrationTxHash: '' }
+                ]
+            });
+            for (const pending of unmigratedUnlocked) {
+                await migrationAirdropService.executeAirdropForSettlement(pending);
             }
         }
 
@@ -115,9 +126,9 @@ router.get('/global-stats', async (req, res) => {
         const totalAllocation = new Decimal('13650000000');
         const remainingPool = totalAllocation.minus(totalPaid);
 
-        // 3. [Phase 3 & 공정 2 수복] MongoDB Aggregation Pipeline (대소문자 무시 $lookup)
+        // 3. [Phase 3 & 공정 2 수복] MongoDB Aggregation Pipeline (대소문자 무시 $lookup + 시스템 지갑 격리)
         const pipeline: any[] = [
-            { $match: { isKycVerified: true } }, // KYC 승인자 전원 대상
+            { $match: { isKycVerified: true, isSystemWallet: { $ne: true } } }, // KYC 승인 일반 회원만 대상
             {
                 $lookup: {
                     from: 'monthlysettlements',
