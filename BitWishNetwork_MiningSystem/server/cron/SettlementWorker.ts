@@ -333,6 +333,9 @@ export class SettlementWorker {
                 const currentBonus = new Decimal(bonusRecord?.referralBonusStorage || '0');
                 const totalSettled = currentMined.plus(currentBonus);
 
+                // [공정 3] 월말 스냅샷 정산 직전 미기록 1 BW 돌파분 개인 채굴 증명 기록 소급 저장
+                await BlockMiningService.recordPersonalBlockProofs(normalizedAddress, miningState, bonusRecord);
+
                 if (totalSettled.isZero()) continue;
 
                 const minedAmountStr = currentMined.toFixed(50);

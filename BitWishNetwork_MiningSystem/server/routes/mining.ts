@@ -228,7 +228,8 @@ router.get('/global-stats', async (req, res) => {
 router.get('/block-transactions/:walletAddress', async (req, res) => {
     try {
         const { walletAddress } = req.params;
-        const cursor = req.query.cursor ? parseInt(req.query.cursor as string) : null;
+        const cursor = req.query.cursor !== undefined && req.query.cursor !== '' ? parseInt(req.query.cursor as string) : null;
+        const cursorId = (req.query.cursorId as string) || '';
         const direction = (req.query.direction as string) || 'next';
         const limit = 10;
         const mongoose = require('mongoose');
@@ -250,25 +251,39 @@ router.get('/block-transactions/:walletAddress', async (req, res) => {
             BlockTxModel = db.model('BlockTransaction', BlockTxSchema);
         }
 
-        // 커서 기반 쿼리 조건 빌드
-        const query: any = { walletAddress: { $regex: new RegExp("^" + walletAddress + "$", "i") } };
+        // [공정 3 수복] 동일 blockHeight 내 복수 레코드 누락 방지를 위한 (blockHeight, _id) 복합 커서 쿼리
+        const escapedAddr = walletAddress.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const walletFilter = { walletAddress: { $regex: new RegExp("^" + escapedAddr + "$", "i") } };
+        const query: any = { ...walletFilter };
+        const hasValidCursorId = Boolean(cursorId && mongoose.Types.ObjectId.isValid(cursorId));
 
-        if (cursor !== null) {
-            if (direction === 'prev') {
-                query.blockHeight = { $gt: cursor };
+        if (cursor !== null && !isNaN(cursor)) {
+            if (hasValidCursorId) {
+                const oid = new mongoose.Types.ObjectId(cursorId);
+                if (direction === 'prev') {
+                    query.$or = [
+                        { blockHeight: { $gt: cursor } },
+                        { blockHeight: cursor, _id: { $gt: oid } }
+                    ];
+                } else {
+                    query.$or = [
+                        { blockHeight: { $lt: cursor } },
+                        { blockHeight: cursor, _id: { $lt: oid } }
+                    ];
+                }
             } else {
-                query.blockHeight = { $lt: cursor };
+                query.blockHeight = direction === 'prev' ? { $gt: cursor } : { $lt: cursor };
             }
         }
 
         // 정렬 방향: prev일 경우 오름차순으로 가져온 뒤 역순 정렬
         const sortOrder = direction === 'prev' ? 1 : -1;
         const rows = await BlockTxModel.find(query)
-            .sort({ blockHeight: sortOrder })
+            .sort({ blockHeight: sortOrder, _id: sortOrder })
             .limit(limit + 1) // 1개 더 가져와서 hasNext/hasPrev 판별
             .lean();
 
-        let hasMore = rows.length > limit;
+        const hasMore = rows.length > limit;
         if (hasMore) rows.pop(); // 초과분 제거
 
         // prev 방향이면 역순으로 다시 정렬 (최신순 유지)
@@ -279,23 +294,27 @@ router.get('/block-transactions/:walletAddress', async (req, res) => {
         let hasPrev = false;
 
         if (rows.length > 0) {
-            const oldestHeight = rows[rows.length - 1].blockHeight;
-            const newestHeight = rows[0].blockHeight;
+            const oldestRow = rows[rows.length - 1];
+            const newestRow = rows[0];
 
             if (direction === 'prev') {
                 hasPrev = hasMore;
-                // next 존재 여부: 현재 최하단 블록보다 낮은 블록이 있는지
                 const nextCheck = await BlockTxModel.countDocuments({
-                    walletAddress: query.walletAddress,
-                    blockHeight: { $lt: oldestHeight }
+                    ...walletFilter,
+                    $or: [
+                        { blockHeight: { $lt: oldestRow.blockHeight } },
+                        { blockHeight: oldestRow.blockHeight, _id: { $lt: oldestRow._id } }
+                    ]
                 });
                 hasNext = nextCheck > 0;
             } else {
                 hasNext = hasMore;
-                // prev 존재 여부: 현재 최상단 블록보다 높은 블록이 있는지
                 const prevCheck = await BlockTxModel.countDocuments({
-                    walletAddress: query.walletAddress,
-                    blockHeight: { $gt: newestHeight }
+                    ...walletFilter,
+                    $or: [
+                        { blockHeight: { $gt: newestRow.blockHeight } },
+                        { blockHeight: newestRow.blockHeight, _id: { $gt: newestRow._id } }
+                    ]
                 });
                 hasPrev = prevCheck > 0;
             }
@@ -304,6 +323,7 @@ router.get('/block-transactions/:walletAddress', async (req, res) => {
         return res.json({
             success: true,
             transactions: rows.map((r: any) => ({
+                _id: String(r._id),
                 txId: r.txId,
                 blockHeight: r.blockHeight,
                 amount: r.amount,

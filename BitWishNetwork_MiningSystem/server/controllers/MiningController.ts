@@ -284,6 +284,15 @@ export class MiningController {
                     state.accumulatedReward = newAccumulatedReward.toString();
                     state.lastSyncTime = now;
 
+                    // [공정 3] 개인 1 BW 돌파 시 blocktransactions 개인 채굴 증명 기록 복원
+                    const latestBonus = new Decimal(state.referralBonusRate || '0').gt(0)
+                        ? await BonusRecord.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') })
+                        : null;
+                    await BlockMiningService.recordPersonalBlockProofs(walletAddress, state, latestBonus);
+                    if (latestBonus && latestBonus.isModified('lastBonusBlockThreshold')) {
+                        await latestBonus.save();
+                    }
+
                     // [2공정 수복] 30초 마이닝 동기화 시 글로벌 단일 정문 엔진 비동기 호출
                     // 개별 지갑 기준 생성을 거치지 않고, 전체 실시간 발행량이 1 BW 경계를 돌파했을 때만 딱 1개 블록 생성
                     BlockMiningService.syncGlobalBlocks().catch(err => {
@@ -475,6 +484,12 @@ export class MiningController {
                         }
                     }
                 }
+                // [공정 3] 재접속 시 소급 정산된 1 BW 돌파분 개인 채굴 증명 기록 복원
+                await BlockMiningService.recordPersonalBlockProofs(walletAddress, miningState, bonusRecord);
+                if (bonusRecord && bonusRecord.isModified('lastBonusBlockThreshold')) {
+                    await bonusRecord.save();
+                }
+
                 miningState.lastSyncTime = new Date();
                 await miningState.save();
             }

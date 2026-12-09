@@ -156,4 +156,86 @@ router.get('/latest', async (req, res) => {
     }
 });
 
+/**
+ * @route GET /api/transactions/history/:walletAddress
+ * @desc [공정 3] 개인 지갑 송금/수신 거래 내역 조회 (MAINNET vs TESTNET & ALL/SENT/RECEIVED 분리)
+ */
+router.get('/history/:walletAddress', async (req, res) => {
+    try {
+        const walletAddress = (req.params.walletAddress || '').trim();
+        if (!walletAddress) {
+            return res.status(400).json({ success: false, message: 'Wallet address is required' });
+        }
+
+        const targetNetwork = ((req.query.network as string) || 'MAINNET').toUpperCase() === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+        const rawDir = ((req.query.direction as string) || 'ALL').toUpperCase();
+        const direction = (rawDir === 'SENT' || rawDir === 'RECEIVED') ? rawDir : 'ALL';
+        const page = Math.max(1, parseInt(req.query.page as string) || 1);
+        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 20));
+        const skip = (page - 1) * limit;
+
+        const escaped = walletAddress.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const addressRegex = new RegExp('^' + escaped + '$', 'i');
+
+        const baseFilter: any = {
+            isFeeSplit: { $ne: true },
+            type: { $ne: 'FEE_SPLIT' },
+            senderAddress: { $ne: 'BITWISH_BLOCK_MINT_GENESIS' },
+            network: targetNetwork === 'TESTNET' ? 'TESTNET' : { $ne: 'TESTNET' }
+        };
+
+        if (direction === 'SENT') {
+            baseFilter.senderAddress = addressRegex;
+        } else if (direction === 'RECEIVED') {
+            baseFilter.recipientAddress = addressRegex;
+        } else {
+            baseFilter.$or = [{ senderAddress: addressRegex }, { recipientAddress: addressRegex }];
+        }
+
+        const [rows, totalCount] = await Promise.all([
+            Transaction.find(baseFilter)
+                .sort({ timestamp: -1 })
+                .skip(skip)
+                .limit(limit)
+                .select('txHash senderAddress recipientAddress amount amountStr fee feeStr executionTimeMs network timestamp status type -_id')
+                .lean(),
+            Transaction.countDocuments(baseFilter)
+        ]);
+
+        const walletLower = walletAddress.toLowerCase();
+        const data = rows.map((tx: any) => {
+            const isSent = (tx.senderAddress || '').toLowerCase() === walletLower;
+            return {
+                txHash: tx.txHash,
+                direction: isSent ? 'SENT' : 'RECEIVED',
+                senderAddress: tx.senderAddress,
+                recipientAddress: tx.recipientAddress,
+                counterpartyAddress: isSent ? tx.recipientAddress : tx.senderAddress,
+                amount: tx.amount,
+                amountStr: tx.amountStr || String(tx.amount ?? '0'),
+                fee: tx.fee,
+                feeStr: tx.feeStr || String(tx.fee ?? '0'),
+                executionTimeMs: tx.executionTimeMs || 0,
+                network: tx.network || 'MAINNET',
+                status: tx.status || 'SUCCESS',
+                type: tx.type || 'TRANSFER',
+                timestamp: tx.timestamp
+            };
+        });
+
+        return res.status(200).json({
+            success: true,
+            network: targetNetwork,
+            direction,
+            data,
+            totalCount,
+            totalPages: Math.max(1, Math.ceil(totalCount / limit)),
+            currentPage: page
+        });
+    } catch (error) {
+        console.error('[Transaction History API Error]:', error);
+        return res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+});
+
 export default router;

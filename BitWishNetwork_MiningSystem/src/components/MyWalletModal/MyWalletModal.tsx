@@ -128,12 +128,13 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     };
     const btt = (key: string) => blockTxDict[key]?.[currentLanguage] || blockTxDict[key]?.['en'] || key;
 
-    const fetchBlockTransactions = async (cursor?: number | null, direction: string = 'next') => {
+    const fetchBlockTransactions = async (cursor?: number | null, direction: string = 'next', cursorId?: string | null) => {
         if (!walletAddress) return;
         setBlockTxLoading(true);
         try {
             let url = `/api/mining/block-transactions/${walletAddress}?direction=${direction}`;
             if (cursor !== null && cursor !== undefined) url += `&cursor=${cursor}`;
+            if (cursorId) url += `&cursorId=${encodeURIComponent(cursorId)}`;
             const resp = await fetch(url);
             const data = await resp.json();
             if (data.success) {
@@ -145,6 +146,64 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
             console.error('[블록 트랜잭션 조회 실패]:', err);
         } finally {
             setBlockTxLoading(false);
+        }
+    };
+
+    // ═══════════════════════════════════════════════════════════════
+    // [공정 3] 개인 지갑 [거래 내역(history)] 전용 상태 및 4개국어 딕셔너리
+    // ═══════════════════════════════════════════════════════════════
+    const [txHistoryList, setTxHistoryList] = useState<any[]>([]);
+    const [txHistoryLoading, setTxHistoryLoading] = useState(false);
+    const [txHistoryDirection, setTxHistoryDirection] = useState<'ALL' | 'SENT' | 'RECEIVED'>('ALL');
+    const [txHistoryPage, setTxHistoryPage] = useState(1);
+    const [txHistoryTotalPages, setTxHistoryTotalPages] = useState(1);
+    const [txHistoryTotalCount, setTxHistoryTotalCount] = useState(0);
+
+    const txHistoryDict: Record<string, Record<string, string>> = {
+        title: { ko: 'P2P · 테스트넷 거래 내역', en: 'P2P & Testnet History', ja: 'P2P・テストネット取引履歴', zh: 'P2P 与测试网交易记录' },
+        all: { ko: '전체', en: 'All', ja: 'すべて', zh: '全部' },
+        sent: { ko: '↑ 송금 (보낸 내역)', en: '↑ Sent', ja: '↑ 送金', zh: '↑ 转出' },
+        received: { ko: '↓ 수신 (받은 내역)', en: '↓ Received', ja: '↓ 受取', zh: '↓ 转入' },
+        date: { ko: '일시', en: 'Date', ja: '日時', zh: '日期' },
+        direction: { ko: '구분', en: 'Type', ja: '区分', zh: '类型' },
+        counterparty: { ko: '상대 지갑 주소', en: 'Counterparty', ja: '相手アドレス', zh: '对方地址' },
+        amount: { ko: '수량', en: 'Amount', ja: '数量', zh: '数量' },
+        fee: { ko: '수수료', en: 'Fee', ja: '手数料', zh: '手续费' },
+        speed: { ko: '처리속도', en: 'Speed', ja: '処理速度', zh: '速度' },
+        txHash: { ko: '트랜잭션 해시', en: 'Tx Hash', ja: 'TXハッシュ', zh: '交易哈希' },
+        loading: { ko: '거래 내역을 불러오는 중...', en: 'Loading transaction history...', ja: '取引履歴を読み込み中...', zh: '正在加载交易记录...' },
+        empty: { ko: '해당 네트워크의 송수신 거래 내역이 아직 없습니다.', en: 'No transfer history on this network yet.', ja: 'このネットワークでの送受信履歴はまだありません。', zh: '该网络暂无转账记录。' },
+        copied: { ko: '복사되었습니다!', en: 'Copied!', ja: 'コピーしました！', zh: '已复制！' },
+        prev: { ko: '◀ 이전', en: '◀ Prev', ja: '◀ 前へ', zh: '◀ 上一页' },
+        next: { ko: '다음 ▶', en: 'Next ▶', ja: '次へ ▶', zh: '下一页 ▶' },
+        sentBadge: { ko: '↑ 송금', en: '↑ SENT', ja: '↑ 送金', zh: '↑ 转出' },
+        receivedBadge: { ko: '↓ 수신', en: '↓ RECEIVED', ja: '↓ 受取', zh: '↓ 转入' },
+        totalUnit: { ko: '건', en: 'records', ja: '件', zh: '条' }
+    };
+    const htt = (key: string) => txHistoryDict[key]?.[currentLanguage] || txHistoryDict[key]?.['en'] || key;
+
+    const fetchWalletTxHistory = async (
+        targetPage: number = 1,
+        targetDir: 'ALL' | 'SENT' | 'RECEIVED' = txHistoryDirection,
+        targetNet: 'MAINNET' | 'TESTNET' = activeNetwork
+    ) => {
+        if (!walletAddress) return;
+        setTxHistoryLoading(true);
+        try {
+            const resp = await apiService.getWalletTransactionHistory(walletAddress, targetNet, targetDir, targetPage, 15);
+            if (resp.success) {
+                setTxHistoryList(resp.data || []);
+                setTxHistoryPage(resp.currentPage || targetPage);
+                setTxHistoryTotalPages(resp.totalPages || 1);
+                setTxHistoryTotalCount(resp.totalCount || 0);
+            } else {
+                setTxHistoryList([]);
+            }
+        } catch (e) {
+            console.error('Failed to fetch wallet tx history:', e);
+            setTxHistoryList([]);
+        } finally {
+            setTxHistoryLoading(false);
         }
     };
 
@@ -654,14 +713,22 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                         <button
                             type="button"
                             className={`network-pill-btn ${activeNetwork === 'MAINNET' ? 'active-mainnet' : ''}`}
-                            onClick={() => { setActiveNetwork('MAINNET'); setFaucetMessage(null); }}
+                            onClick={() => {
+                                setActiveNetwork('MAINNET');
+                                setFaucetMessage(null);
+                                if (activeTab === 'history') fetchWalletTxHistory(1, txHistoryDirection, 'MAINNET');
+                            }}
                         >
                             {nt('mainnetLabel')}
                         </button>
                         <button
                             type="button"
                             className={`network-pill-btn ${activeNetwork === 'TESTNET' ? 'active-testnet' : ''}`}
-                            onClick={() => { setActiveNetwork('TESTNET'); setFaucetMessage(null); }}
+                            onClick={() => {
+                                setActiveNetwork('TESTNET');
+                                setFaucetMessage(null);
+                                if (activeTab === 'history') fetchWalletTxHistory(1, txHistoryDirection, 'TESTNET');
+                            }}
                         >
                             {nt('testnetLabel')}
                         </button>
@@ -678,7 +745,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                     </button>
                     <button
                         className={`tab-item ${activeTab === 'history' ? 'active' : ''}`}
-                        onClick={() => setActiveTab('history')}
+                        onClick={() => { setActiveTab('history'); fetchWalletTxHistory(1, txHistoryDirection, activeNetwork); }}
                     >
                         {getTranslation('wallet.dashboard.tabs.history')}
                     </button>
@@ -865,6 +932,168 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     </button>
                                 </div>
                             </div>
+                        </div>
+                    )}
+                    {/* [공정 3] 개인 지갑 P2P/테스트넷 거래 내역 탭 */}
+                    {activeTab === 'history' && (
+                        <div style={{ padding: '10px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    <h4 style={{ color: '#111827', margin: 0, fontSize: '16px', fontWeight: 'bold' }}>
+                                        💸 {htt('title')}
+                                    </h4>
+                                    <span style={{
+                                        fontSize: '11px',
+                                        padding: '3px 9px',
+                                        borderRadius: '999px',
+                                        fontWeight: 700,
+                                        backgroundColor: activeNetwork === 'TESTNET' ? '#EDE9FE' : '#DBEAFE',
+                                        color: activeNetwork === 'TESTNET' ? '#6D28D9' : '#1D4ED8'
+                                    }}>
+                                        {activeNetwork === 'TESTNET' ? '🧪 TESTNET (Test-BW)' : '🌐 MAINNET (BW)'}
+                                    </span>
+                                    <span style={{ fontSize: '12px', color: '#6B7280', fontWeight: 600 }}>
+                                        ({txHistoryTotalCount} {htt('totalUnit')})
+                                    </span>
+                                </div>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {(['ALL', 'SENT', 'RECEIVED'] as const).map((dir) => (
+                                        <button
+                                            key={dir}
+                                            type="button"
+                                            onClick={() => {
+                                                setTxHistoryDirection(dir);
+                                                fetchWalletTxHistory(1, dir, activeNetwork);
+                                            }}
+                                            style={{
+                                                padding: '6px 12px',
+                                                borderRadius: '8px',
+                                                border: txHistoryDirection === dir ? '1.5px solid #2563EB' : '1px solid #D1D5DB',
+                                                backgroundColor: txHistoryDirection === dir ? '#EFF6FF' : '#FFFFFF',
+                                                color: txHistoryDirection === dir ? '#1D4ED8' : '#4B5563',
+                                                fontSize: '12px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            {dir === 'ALL' ? htt('all') : dir === 'SENT' ? htt('sent') : htt('received')}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div style={{ overflowX: 'auto', backgroundColor: '#FFFFFF', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.06)', border: '1px solid #E5E7EB' }}>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'center', fontSize: '12px' }}>
+                                    <thead style={{ backgroundColor: '#F8FAFC', borderBottom: '2px solid #E2E8F0' }}>
+                                        <tr>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('date')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('direction')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('counterparty')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap', textAlign: 'right' }}>{htt('amount')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap', textAlign: 'right' }}>{htt('fee')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('speed')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('txHash')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {txHistoryLoading ? (
+                                            <tr><td colSpan={7} style={{ padding: '36px', color: '#64748B' }}>{htt('loading')}</td></tr>
+                                        ) : txHistoryList.length > 0 ? (
+                                            txHistoryList.map((tx: any, idx: number) => {
+                                                const isSent = tx.direction === 'SENT';
+                                                const unit = activeNetwork === 'TESTNET' ? 'Test-BW' : 'BW';
+                                                const cp = tx.counterpartyAddress || '-';
+                                                const shortCp = cp.length > 14 ? `${cp.substring(0, 6)}...${cp.substring(cp.length - 6)}` : cp;
+                                                const shortHash = tx.txHash ? `${tx.txHash.substring(0, 8)}...${tx.txHash.substring(tx.txHash.length - 6)}` : '-';
+                                                const amtFormatted = Number(tx.amountStr || tx.amount || 0).toFixed(4);
+                                                const feeFormatted = Number(tx.feeStr || tx.fee || 0).toFixed(4);
+                                                return (
+                                                    <tr key={tx.txHash || idx} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                                                        <td style={{ padding: '10px 8px', color: '#475569', whiteSpace: 'nowrap', fontSize: '11px' }}>
+                                                            {tx.timestamp ? new Date(tx.timestamp).toLocaleString(currentLanguage === 'ko' ? 'ko-KR' : currentLanguage === 'ja' ? 'ja-JP' : currentLanguage === 'zh' ? 'zh-CN' : 'en-US', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '-'}
+                                                        </td>
+                                                        <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
+                                                            <span style={{
+                                                                fontSize: '11px',
+                                                                padding: '3px 7px',
+                                                                borderRadius: '6px',
+                                                                fontWeight: 700,
+                                                                backgroundColor: isSent ? '#FEE2E2' : '#DCFCE7',
+                                                                color: isSent ? '#B91C1C' : '#15803D'
+                                                            }}>
+                                                                {isSent ? htt('sentBadge') : htt('receivedBadge')}
+                                                            </span>
+                                                        </td>
+                                                        <td style={{ padding: '10px 8px', whiteSpace: 'nowrap', fontFamily: 'monospace', color: '#1E293B' }}>
+                                                            <span>{shortCp}</span>
+                                                            {cp !== '-' && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => { navigator.clipboard.writeText(cp); alert(htt('copied')); }}
+                                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', marginLeft: '4px', fontSize: '11px' }}
+                                                                    title="Copy Address"
+                                                                >📋</button>
+                                                            )}
+                                                        </td>
+                                                        <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 700, color: isSent ? '#DC2626' : '#059669', whiteSpace: 'nowrap' }}>
+                                                            {isSent ? '-' : '+'}{amtFormatted} {unit}
+                                                        </td>
+                                                        <td style={{ padding: '10px 8px', textAlign: 'right', color: '#64748B', whiteSpace: 'nowrap' }}>
+                                                            {isSent ? `${feeFormatted} ${unit}` : '-'}
+                                                        </td>
+                                                        <td style={{ padding: '10px 8px', color: '#0284C7', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                                            ⚡ {tx.executionTimeMs || 0}ms
+                                                        </td>
+                                                        <td style={{ padding: '10px 8px', whiteSpace: 'nowrap', fontFamily: 'monospace', color: '#64748B' }}>
+                                                            <span>{shortHash}</span>
+                                                            {tx.txHash && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => { navigator.clipboard.writeText(tx.txHash); alert(htt('copied')); }}
+                                                                    style={{ background: 'none', border: 'none', cursor: 'pointer', marginLeft: '4px', fontSize: '11px' }}
+                                                                    title="Copy Hash"
+                                                                >📋</button>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        ) : (
+                                            <tr><td colSpan={7} style={{ padding: '36px', color: '#94A3B8' }}>{htt('empty')}</td></tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {txHistoryTotalPages > 1 && (
+                                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '14px', marginTop: '14px' }}>
+                                    <button
+                                        type="button"
+                                        disabled={txHistoryPage <= 1}
+                                        onClick={() => fetchWalletTxHistory(txHistoryPage - 1, txHistoryDirection, activeNetwork)}
+                                        style={{
+                                            padding: '6px 14px', borderRadius: '6px', border: '1px solid #CBD5E1',
+                                            backgroundColor: txHistoryPage <= 1 ? '#F1F5F9' : '#FFFFFF',
+                                            color: txHistoryPage <= 1 ? '#94A3B8' : '#1E293B',
+                                            fontWeight: 700, fontSize: '12px', cursor: txHistoryPage <= 1 ? 'not-allowed' : 'pointer'
+                                        }}
+                                    >{htt('prev')}</button>
+                                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                                        {txHistoryPage} / {txHistoryTotalPages}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={txHistoryPage >= txHistoryTotalPages}
+                                        onClick={() => fetchWalletTxHistory(txHistoryPage + 1, txHistoryDirection, activeNetwork)}
+                                        style={{
+                                            padding: '6px 14px', borderRadius: '6px', border: '1px solid #CBD5E1',
+                                            backgroundColor: txHistoryPage >= txHistoryTotalPages ? '#F1F5F9' : '#FFFFFF',
+                                            color: txHistoryPage >= txHistoryTotalPages ? '#94A3B8' : '#1E293B',
+                                            fontWeight: 700, fontSize: '12px', cursor: txHistoryPage >= txHistoryTotalPages ? 'not-allowed' : 'pointer'
+                                        }}
+                                    >{htt('next')}</button>
+                                </div>
+                            )}
                         </div>
                     )}
                     {activeTab === 'referralRewards' && (
@@ -1163,9 +1392,9 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     disabled={!blockTxHasPrev}
                                     onClick={() => {
                                         if (blockTxList.length > 0) {
-                                            const newestHeight = blockTxList[0].blockHeight;
-                                            setBlockTxCursorStack(prev => [...prev, newestHeight]);
-                                            fetchBlockTransactions(newestHeight, 'prev');
+                                            const newest = blockTxList[0];
+                                            setBlockTxCursorStack(prev => [...prev, newest.blockHeight]);
+                                            fetchBlockTransactions(newest.blockHeight, 'prev', newest._id);
                                         }
                                     }}
                                     style={{
@@ -1180,9 +1409,9 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     disabled={!blockTxHasNext}
                                     onClick={() => {
                                         if (blockTxList.length > 0) {
-                                            const oldestHeight = blockTxList[blockTxList.length - 1].blockHeight;
-                                            setBlockTxCursorStack(prev => [...prev, oldestHeight]);
-                                            fetchBlockTransactions(oldestHeight, 'next');
+                                            const oldest = blockTxList[blockTxList.length - 1];
+                                            setBlockTxCursorStack(prev => [...prev, oldest.blockHeight]);
+                                            fetchBlockTransactions(oldest.blockHeight, 'next', oldest._id);
                                         }
                                     }}
                                     style={{
@@ -1480,7 +1709,10 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 isKycVerified={walletData.isKycVerified}
                 isOTPEnabled={walletData.isOTPEnabled}
                 currentLanguage={currentLanguage}
-                onSuccess={() => fetchWalletData()}
+                onSuccess={() => {
+                    fetchWalletData();
+                    fetchWalletTxHistory(1, txHistoryDirection, activeNetwork);
+                }}
             />
         </div >
     );

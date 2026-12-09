@@ -353,6 +353,27 @@ class ApiService {
     }
 
     /**
+     * [공정 3] 개인 지갑 송금/수신 거래 내역 조회 (MAINNET | TESTNET & ALL/SENT/RECEIVED)
+     */
+    public async getWalletTransactionHistory(
+        walletAddress: string,
+        network: 'MAINNET' | 'TESTNET' = 'MAINNET',
+        direction: 'ALL' | 'SENT' | 'RECEIVED' = 'ALL',
+        page: number = 1,
+        limit: number = 20
+    ): Promise<any> {
+        try {
+            const response = await this.client.get(
+                `/transactions/history/${encodeURIComponent(walletAddress)}?network=${network}&direction=${direction}&page=${page}&limit=${limit}`
+            );
+            return response.data;
+        } catch (error) {
+            console.error('Failed to fetch wallet transaction history:', error);
+            return { success: false, data: [], totalCount: 0, totalPages: 1, currentPage: 1 };
+        }
+    }
+
+    /**
      * [공정 4-1] 반감기 정책 설정 조회 (Admin 거버넌스 전용)
      */
     public async getHalvingConfig(): Promise<any> {

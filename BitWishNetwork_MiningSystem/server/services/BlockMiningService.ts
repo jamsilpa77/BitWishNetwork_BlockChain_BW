@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import crypto from 'crypto';
 import { splitFee64 } from '../utils/decimalUtil';
 import Decimal from 'decimal.js';
 import { feeDistributionEngine } from './FeeDistributionEngine';
@@ -324,6 +325,89 @@ export class BlockMiningService {
      */
     public static async syncGlobalBlocks(): Promise<{ createdBlocks: number; totalBlocks: number }> {
         return await this.auditAndSyncGlobalBlocks();
+    }
+
+    /**
+     * [공정 3 복원] 개인 1 BW 채굴·추천 보너스 돌파 시 blocktransactions 개인 증명 기록 저장
+     * - 물리 블록(bitwish_network.blocks)은 syncGlobalBlocks() 단일 정문만 생성 (중복 생성 금지)
+     * - txId는 'BW_PROOF_' + 32자리 hex로 전역 고유성을 보장해 E11000 unique 충돌 원천 차단
+     */
+    public static async recordPersonalBlockProofs(
+        walletAddress: string,
+        state: any,
+        bonusRecord?: any
+    ): Promise<number> {
+        try {
+            if (!walletAddress || !state) return 0;
+
+            const rewardTarget = new Decimal(state.accumulatedReward || '0').floor().toNumber();
+            const rewardLast = Math.floor(Number(state.lastBlockRewardThreshold || '0') || 0);
+            const bonusTarget = bonusRecord ? new Decimal(bonusRecord.referralBonusStorage || '0').floor().toNumber() : 0;
+            const bonusLast = bonusRecord ? Math.floor(Number(bonusRecord.lastBonusBlockThreshold || '0') || 0) : 0;
+
+            const needRewardProofs = Math.max(0, rewardTarget - rewardLast);
+            const needBonusProofs = Math.max(0, bonusTarget - bonusLast);
+
+            if (needRewardProofs === 0 && needBonusProofs === 0) return 0;
+
+            const networkDb = mongoose.connection.useDb('bitwish_network');
+            let BlockTxModel: any;
+            try {
+                BlockTxModel = networkDb.model('BlockTransaction');
+            } catch {
+                const BlockTxSchema = new mongoose.Schema({
+                    txId: { type: String, required: true, unique: true },
+                    walletAddress: { type: String, required: true, index: true },
+                    blockHeight: { type: Number, required: true },
+                    amount: { type: String, default: '1.00000000' },
+                    type: { type: String, default: 'Minting' },
+                    status: { type: String, default: 'Confirmed' }
+                }, { timestamps: { createdAt: true, updatedAt: false } });
+                BlockTxSchema.index({ walletAddress: 1, blockHeight: -1 });
+                BlockTxModel = networkDb.model('BlockTransaction', BlockTxSchema);
+            }
+
+            const currentHeight = Math.max(1, await this.getTotalBlockCount());
+            const docsToInsert: any[] = [];
+
+            for (let i = 0; i < needRewardProofs; i++) {
+                docsToInsert.push({
+                    txId: 'BW_PROOF_' + crypto.randomBytes(16).toString('hex'),
+                    walletAddress,
+                    blockHeight: currentHeight,
+                    amount: '1.00000000',
+                    type: 'Minting',
+                    status: 'Confirmed'
+                });
+            }
+
+            for (let i = 0; i < needBonusProofs; i++) {
+                docsToInsert.push({
+                    txId: 'BW_PROOF_' + crypto.randomBytes(16).toString('hex'),
+                    walletAddress,
+                    blockHeight: currentHeight,
+                    amount: '1.00000000',
+                    type: 'Referral Reward',
+                    status: 'Confirmed'
+                });
+            }
+
+            if (docsToInsert.length > 0) {
+                await BlockTxModel.insertMany(docsToInsert, { ordered: false });
+            }
+
+            if (needRewardProofs > 0) {
+                state.lastBlockRewardThreshold = String(rewardTarget);
+            }
+            if (bonusRecord && needBonusProofs > 0) {
+                bonusRecord.lastBonusBlockThreshold = String(bonusTarget);
+            }
+
+            return docsToInsert.length;
+        } catch (error) {
+            console.error('❌ [공정 3] 개인 채굴 증명 기록 저장 중 오류:', error);
+            return 0;
+        }
     }
 
 }
