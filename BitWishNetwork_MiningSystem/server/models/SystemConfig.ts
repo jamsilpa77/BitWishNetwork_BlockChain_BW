@@ -92,6 +92,7 @@ export interface IExtensionPolicyConfig {
     isBetaActive: boolean;       // true: 30% (클로즈 베타 가동), false: 10% (정규 운영)
     currentRate: number;         // 0.30 또는 0.10
     betaEndDate?: string;        // 베타 종료 예정일시 (선택)
+    lastAutoEndedAt?: string;    // [공정 1] 무인 크론 자동 종료 완료 일시 이력
     description?: string;        // 정책 메모
     updatedAt?: Date;            // 최종 수정 시각
     updatedBy?: string;          // 수정한 관리자
@@ -204,6 +205,7 @@ export async function saveExtensionPolicy(
         ...current,
         ...config,
         betaEndDate: config.betaEndDate !== undefined ? config.betaEndDate : current.betaEndDate,
+        lastAutoEndedAt: config.lastAutoEndedAt !== undefined ? config.lastAutoEndedAt : current.lastAutoEndedAt,
         currentRate: config.isBetaActive !== undefined ? (config.isBetaActive ? 0.30 : 0.10) : (config.currentRate !== undefined ? config.currentRate : current.currentRate),
         updatedBy: adminEmail
     };

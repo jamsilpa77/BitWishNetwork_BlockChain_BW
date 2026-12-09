@@ -132,6 +132,8 @@ export class SettlementWorker {
 
                     const updatedPolicy = await saveExtensionPolicy({
                         isBetaActive: false,
+                        betaEndDate: '',
+                        lastAutoEndedAt: policy.betaEndDate,
                         description: `크롬 확장프로그램 클로즈 베타가 지정 일시(${policy.betaEndDate})에 무인 자동 종료되어 10% 정규 모드로 전환되었습니다.`
                     }, 'SYSTEM_PATROL_AUTO');
 
@@ -153,7 +155,9 @@ export class SettlementWorker {
                             const baseRate = new Decimal(state.currentBaseRate || '0.25');
                             const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
                             const referralRate = new Decimal(state.referralBonusRate || '0');
-                            const partnerRate = state.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                            const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
+                                ? new Decimal(state.partnerBonusRate || '0.3')
+                                : new Decimal(0);
                             const extensionRate = new Decimal(newTargetRate);
 
                             state.currentTotalRate = baseRate

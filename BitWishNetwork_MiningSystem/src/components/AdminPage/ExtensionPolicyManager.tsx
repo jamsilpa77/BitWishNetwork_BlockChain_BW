@@ -4,6 +4,7 @@ interface IExtensionPolicy {
     isBetaActive: boolean;
     currentRate: number;
     betaEndDate?: string;
+    lastAutoEndedAt?: string;
     description?: string;
     updatedAt?: string;
     updatedBy?: string;
@@ -21,6 +22,7 @@ const ExtensionPolicyManager: React.FC = () => {
     // [공정 3 신설] 날짜 지정 예약 상태 변수
     const [inputEndDate, setInputEndDate] = useState<string>('');
     const [countdownText, setCountdownText] = useState<string>('');
+    const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
 
     // 정책 조회
     const fetchPolicy = async () => {
@@ -30,6 +32,12 @@ const ExtensionPolicyManager: React.FC = () => {
             const data = await res.json();
             if (data.success && data.data) {
                 setPolicy(data.data);
+                if (data.data.serverTime) {
+                    const sTime = new Date(data.data.serverTime).getTime();
+                    if (!isNaN(sTime)) {
+                        setServerOffsetMs(sTime - Date.now());
+                    }
+                }
                 if (data.data.betaEndDate) {
                     // datetime-local input용 포맷 (YYYY-MM-DDTHH:mm)으로 변환
                     try {
@@ -101,7 +109,25 @@ const ExtensionPolicyManager: React.FC = () => {
             return;
         }
 
-        if (!window.confirm(`📅 클로즈 베타 자동 종료 일시를 [${scheduledDate.toLocaleString('ko-KR')}] 로 예약하시겠습니까?\n해당 시각이 되면 백엔드 크론 순찰대가 10% 정규 모드로 무인 자동 전환합니다.`)) {
+        const serverNowMs = Date.now() + serverOffsetMs;
+        const kstFormatter = new Intl.DateTimeFormat('ko-KR', {
+            timeZone: 'Asia/Seoul',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        });
+        const scheduledKst = kstFormatter.format(scheduledDate);
+        const serverNowKst = kstFormatter.format(new Date(serverNowMs));
+
+        if (scheduledDate.getTime() <= serverNowMs) {
+            if (!window.confirm(`⚠️ 선택하신 종료 일시(KST: ${scheduledKst})가 현재 서버 시각(KST: ${serverNowKst})보다 과거이거나 이미 경과했습니다.\n\n이대로 저장하면 백엔드 무인 순찰대가 1분 이내에 즉시 10% 정규 모드로 자동 종료합니다.\n그래도 예약 저장하시겠습니까?`)) {
+                return;
+            }
+        } else if (!window.confirm(`📅 클로즈 베타 자동 종료 일시를 [KST ${scheduledKst}] 로 예약하시겠습니까?\n해당 시각이 되면 백엔드 크론 순찰대가 10% 정규 모드로 무인 자동 전환합니다.`)) {
             return;
         }
 
@@ -311,10 +337,32 @@ const ExtensionPolicyManager: React.FC = () => {
                         <div>
                             <strong>예약된 종료 일시:</strong>{' '}
                             {policy?.betaEndDate
-                                ? <span style={{ color: '#2563eb', fontWeight: 700 }}>{new Date(policy.betaEndDate).toLocaleString('ko-KR')}</span>
+                                ? <span style={{ color: '#2563eb', fontWeight: 700 }}>{new Date(policy.betaEndDate).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (KST)</span>
                                 : <span style={{ color: '#94a3b8' }}>미설정 (수동 관리)</span>
                             }
                         </div>
+                        <div>
+                            <strong>서버 기준 시각(KST):</strong>{' '}
+                            <span style={{ color: '#475569', fontWeight: 600 }}>
+                                {new Date(Date.now() + serverOffsetMs).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}
+                            </span>
+                        </div>
+                        {policy?.lastAutoEndedAt && !isBeta && (
+                            <div style={{ marginTop: '6px' }}>
+                                <span style={{
+                                    display: 'inline-block',
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    backgroundColor: '#dcfce7',
+                                    color: '#166534',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    border: '1px solid #86efac'
+                                }}>
+                                    ✅ 예약 일시에 의해 10% 정규 모드로 자동 종료됨 ({new Date(policy.lastAutoEndedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} KST)
+                                </span>
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

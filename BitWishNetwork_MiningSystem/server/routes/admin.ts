@@ -1179,7 +1179,8 @@ router.post('/extension/policy', async (req, res) => {
 
         const updatedPolicy = await saveExtensionPolicy({
             isBetaActive: targetBetaActive,
-            betaEndDate: betaEndDate !== undefined ? betaEndDate : (currentPolicy.betaEndDate || ''),
+            betaEndDate: betaEndDate !== undefined ? betaEndDate : (targetBetaActive ? (currentPolicy.betaEndDate || '') : ''),
+            lastAutoEndedAt: targetBetaActive ? '' : currentPolicy.lastAutoEndedAt,
             description: description || (targetBetaActive ? '크롬 확장프로그램 클로즈 베타 30% 특전 가동 중' : '크롬 확장프로그램 정규 10% 표준 가동')
         }, adminEmail || 'salmani1@naver.com');
 
@@ -1201,7 +1202,9 @@ router.post('/extension/policy', async (req, res) => {
                 const baseRate = new Decimal(state.currentBaseRate || '0.25');
                 const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
                 const referralRate = new Decimal(state.referralBonusRate || '0');
-                const partnerRate = state.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
+                    ? new Decimal(state.partnerBonusRate || '0.3')
+                    : new Decimal(0);
                 const extensionRate = new Decimal(newTargetRate);
 
                 state.currentTotalRate = baseRate
