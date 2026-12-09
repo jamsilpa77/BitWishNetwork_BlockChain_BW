@@ -179,36 +179,10 @@ export class BlockMiningService {
                 }
             })();
 
-            // 2단계: 블록 생성에 따른 마이닝 가스 수수료 기본값인 0.001 BW를 decimalUtil을 통해 6:4로 정밀 분할
+            // [공정 2 수복] stats.ts가 SystemWalletService.getTreasuryStats()를 단일 원천으로 참조하므로
+            // 구버전 network_stats 수동 덧셈 로직을 제거하고 공식 2대 수수료 금고 분배만 실행
             const feeAmount = "0.001";
             const { ecosystemFund, foundationFund } = splitFee64(feeAmount);
-
-            // 3단계: 단일 MongoDB 호환 구조의 network_stats 컬렉션에 생태계 기금과 재단 운영비를 원자적으로 누적 업데이트
-            const networkDb = mongoose.connection.useDb('bitwish_network');
-            const statsCollection = networkDb.collection('network_stats');
-
-            // 트랜잭션 내에서 기존 값을 조회하여 정밀 누적 연산 진행
-            const stats = await statsCollection.findOne({ id: 'global_fund_stats' }, { session });
-            const currentEco = new Decimal(stats?.ecosystemFund || '0');
-            const currentFound = new Decimal(stats?.foundationFund || '0');
-            const currentFees = new Decimal(stats?.totalAccumulatedFees || '0');
-
-            const nextEco = currentEco.plus(new Decimal(ecosystemFund)).toString();
-            const nextFound = currentFound.plus(new Decimal(foundationFund)).toString();
-            const nextFees = currentFees.plus(new Decimal(feeAmount)).toString();
-
-            await statsCollection.updateOne(
-                { id: 'global_fund_stats' },
-                {
-                    $set: {
-                        ecosystemFund: nextEco,
-                        foundationFund: nextFound,
-                        totalAccumulatedFees: nextFees,
-                        lastUpdatedAt: Date.now()
-                    }
-                },
-                { upsert: true, session } // 세션이 존재하면 트랜잭션에 참여
-            );
 
             // [백서 v1.0 제1.2절 공인] 블록 생성 수수료(건당 고정 0.001 BW) 2대 수수료 금고 지갑(60%:40%) 즉시 실시간 이체
             await feeDistributionEngine.distributeBlockCreationFee(currentHeight);

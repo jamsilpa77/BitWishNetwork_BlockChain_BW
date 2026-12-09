@@ -64,55 +64,41 @@ router.get('/global-stats', async (req, res) => {
         const skip = (page - 1) * limit;
         const SystemConfig = require('../models/SystemConfig').default;
 
-        // [Phase 2: 보안 스위치] 글로벌 마이그레이션 활성화 여부 전수 체크 (API Hard-Blocking)
+        // [Phase 2 & 공정 2 수복] 글로벌 마이그레이션 활성화 여부 체크
+        // 실제 온체인 이관(UNLOCKED/MIGRATED 집행)은 isGlobalActive === true일 때만 실행하되,
+        // 익스플로러 대기자 목록(KYC 승인 후 15일 카운팅 현황) 및 지갑 조회는 스위치 상태와 무관하게 상시 공개함.
         const migrationConfig = await SystemConfig.findOne({ key: 'global_migration_status' });
-        const isGlobalActive = migrationConfig ? migrationConfig.value : false; // 기본값 false (절대 통제)
-
-        if (!isGlobalActive) {
-            return res.json({
-                success: true,
-                totalPaid: '0.00000000000000000000000000000000000000000000000000',
-                remainingPool: '13650000000.00000000000000000000000000000000000000000000000000',
-                recentMigrations: [],
-                totalCount: 0,
-                message: 'BW Migration is currently deactivated by the Foundation.'
-            });
-        }
+        const isGlobalActive = migrationConfig ? Boolean(migrationConfig.value) : false;
 
         Decimal.set({ precision: 50 });
         const now = new Date();
         const timelockDuration = 15 * 24 * 60 * 60 * 1000;
-
-        // 1. [초정밀] 연금형 릴레이 상태 전환 (Monthly Relay Unlock)
         const User = require('../models/User').default;
-        const verifiedUsers = await User.find({ isKycVerified: true, kycVerifiedDate: { $exists: true } });
 
-        for (const user of verifiedUsers) {
-            const kycTime = user.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
-            const T0 = new Date(kycTime + timelockDuration); // KYC 15일 대기 종료점
+        // 1. [공정 2 수복] 단일 기준일 max(settledAt, kycVerifiedDate) + 15일 기반 자동 잠금 해제 (i*30일 릴레이 제거)
+        if (isGlobalActive) {
+            const verifiedUsers = await User.find({ isKycVerified: true, kycVerifiedDate: { $exists: true } });
 
-            // 해당 유저의 모든 정산 내역을 날짜순으로 정렬하여 가져옴
-            const userSettlements = await MonthlySettlement.find({
-                walletAddress: { $regex: new RegExp("^" + user.walletAddress + "$", "i") }
-            }).sort({ year: 1, month: 1 });
+            for (const user of verifiedUsers) {
+                const kycTime = user.kycVerifiedDate ? new Date(user.kycVerifiedDate).getTime() : 0;
+                const lockedSettlements = await MonthlySettlement.find({
+                    walletAddress: { $regex: new RegExp("^" + user.walletAddress.trim() + "$", "i") },
+                    migrationStatus: 'LOCKED'
+                });
 
-            for (let i = 0; i < userSettlements.length; i++) {
-                const settlement = userSettlements[i];
-                if (settlement.migrationStatus !== 'LOCKED') continue;
+                for (const settlement of lockedSettlements) {
+                    const settledTime = settlement.settledAt
+                        ? new Date(settlement.settledAt).getTime()
+                        : (settlement.createdAt ? new Date(settlement.createdAt).getTime() : 0);
+                    const baseTime = Math.max(settledTime, kycTime);
+                    const unlockTime = new Date(baseTime + timelockDuration);
 
-                // [단일 기준일] max(settledAt, kycVerifiedDate) + 15일 보장 (+ 월별 릴레이 i*30일)
-                const settledTime = settlement.settledAt
-                    ? new Date(settlement.settledAt).getTime()
-                    : (settlement.createdAt ? new Date(settlement.createdAt).getTime() : 0);
-                const settledUnlockTime = settledTime + timelockDuration;
-                const relayUnlockTime = T0.getTime() + (i * 30 * 24 * 60 * 60 * 1000);
-                const unlockTime = new Date(Math.max(settledUnlockTime, relayUnlockTime));
-
-                if (now >= unlockTime) {
-                    await MonthlySettlement.updateOne(
-                        { _id: settlement._id },
-                        { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
-                    );
+                    if (baseTime > 0 && now >= unlockTime) {
+                        await MonthlySettlement.updateOne(
+                            { _id: settlement._id },
+                            { $set: { migrationStatus: 'UNLOCKED', migrationDate: now } }
+                        );
+                    }
                 }
             }
         }
@@ -129,15 +115,21 @@ router.get('/global-stats', async (req, res) => {
         const totalAllocation = new Decimal('13650000000');
         const remainingPool = totalAllocation.minus(totalPaid);
 
-        // 3. [Phase 3: Zero-Leak] MongoDB Aggregation Pipeline 도입
-        // Users와 MonthlySettlement를 Full Outer Join하여 누락된 유저까지 전수 조사
+        // 3. [Phase 3 & 공정 2 수복] MongoDB Aggregation Pipeline (대소문자 무시 $lookup)
         const pipeline: any[] = [
             { $match: { isKycVerified: true } }, // KYC 승인자 전원 대상
             {
                 $lookup: {
                     from: 'monthlysettlements',
-                    localField: 'walletAddress',
-                    foreignField: 'walletAddress',
+                    let: { addr: { $toLower: '$walletAddress' } },
+                    pipeline: [
+                        {
+                            $match: {
+                                $expr: { $eq: [{ $toLower: '$walletAddress' }, '$$addr'] }
+                            }
+                        },
+                        { $sort: { settledAt: -1 } }
+                    ],
                     as: 'settlements'
                 }
             },
@@ -186,11 +178,12 @@ router.get('/global-stats', async (req, res) => {
             }
         ];
 
-        // 검색 필터 적용
+        // 검색 필터 적용 (정확한 지갑 검색 시 searchResult 반환)
+        const escapedSearch = search ? search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
         if (search) {
             pipeline.push({
                 $match: {
-                    walletAddress: { $regex: new RegExp(search, 'i') }
+                    walletAddress: { $regex: new RegExp(escapedSearch, 'i') }
                 }
             });
         }
@@ -199,20 +192,26 @@ router.get('/global-stats', async (req, res) => {
         const countPipeline = [...pipeline, { $count: "total" }];
         const countResult = await User.aggregate(countPipeline);
         const totalCount = countResult.length > 0 ? countResult[0].total : 0;
+        const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
         // 최종 목록 조회 (정렬 및 페이징)
-        pipeline.push({ $sort: { settledAt: -1 } });
+        pipeline.push({ $sort: { settledAt: -1, kycVerifiedDate: -1 } });
         pipeline.push({ $skip: skip });
         pipeline.push({ $limit: limit });
 
         const recentMigrations = await User.aggregate(pipeline);
+        const searchResult = search && recentMigrations.length > 0 ? recentMigrations[0] : null;
 
         return res.json({
             success: true,
+            isMigrationGlobalActive: isGlobalActive,
             totalPaid: totalPaid.toFixed(50),
             remainingPool: remainingPool.toFixed(50),
             recentMigrations,
-            totalCount
+            searchResult,
+            totalCount,
+            totalPages,
+            currentPage: page
         });
     } catch (error) {
         console.error('Failed to get global stats:', error);

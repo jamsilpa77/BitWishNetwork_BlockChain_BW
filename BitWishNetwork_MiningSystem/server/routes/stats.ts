@@ -163,17 +163,47 @@ router.get('/realtime', async (req, res) => {
 
 /**
  * GET /api/stats/blocks
- * 최신 블록 리스트 20개를 반환합니다. (익스플로러 용)
+ * 최신 블록 리스트를 페이징하여 반환합니다. (익스플로러 용)
+ * - [공정 2 수복] data.header 중첩 구조 언래핑 및 { blockHeight: -1, 'header.blockHeight': -1 } 정렬
+ * - ?page=1&limit=20 지원
  */
 router.get('/blocks', async (req, res) => {
     try {
+        const page = Math.max(1, parseInt(req.query.page as string) || 1);
+        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 20));
+        const skip = (page - 1) * limit;
+
         const networkDb = mongoose.connection.useDb('bitwish_network');
-        const blocks = await networkDb.collection('blocks')
-            .find({})
-            .sort({ 'header.blockHeight': -1 })
-            .limit(20)
-            .toArray();
-        res.json({ success: true, data: blocks });
+        const blocksCol = networkDb.collection('blocks');
+
+        const [rawBlocks, totalBlocks] = await Promise.all([
+            blocksCol
+                .find({})
+                .sort({ blockHeight: -1, 'header.blockHeight': -1 })
+                .skip(skip)
+                .limit(limit)
+                .toArray(),
+            blocksCol.countDocuments({})
+        ]);
+
+        const normalizedBlocks = rawBlocks.map((b: any) => {
+            if (b && b.data && b.data.header) {
+                return {
+                    ...b.data,
+                    blockHeight: b.blockHeight ?? b.data.header.blockHeight,
+                    timestamp: b.timestamp ?? b.data.header.timestamp
+                };
+            }
+            return b;
+        });
+
+        res.json({
+            success: true,
+            data: normalizedBlocks,
+            totalBlocks,
+            totalPages: Math.max(1, Math.ceil(totalBlocks / limit)),
+            currentPage: page
+        });
     } catch (error) {
         console.error('Explorer Blocks API Error:', error);
         res.status(500).json({ success: false, message: '블록 데이터를 불러오는 데 실패했습니다.' });

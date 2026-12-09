@@ -32,7 +32,9 @@ interface Block {
         timestamp: number;
         previousHash: string;
         merkleRoot: string;
-        miner: string;
+        miner?: string;
+        validator?: string;
+        blockReward?: number | string;
     };
     hash: string;
 }
@@ -53,6 +55,14 @@ const ExplorerPage: React.FC = () => {
     const [currentPage, setCurrentPage] = useState(1); // [4단계] 현재 페이지
     const [totalPages, setTotalPages] = useState(1); // [4단계] 전체 페이지
     const [searchResult, setSearchResult] = useState<any>(null); // [4단계] 검색 결과
+    const [mainSearchResult, setMainSearchResult] = useState<any>(null); // [공정 2] 메인 검색창 대기자 검색 결과
+    const [isMigrationGlobalActive, setIsMigrationGlobalActive] = useState<boolean>(false); // [공정 2] 재단 이관 게이트 상태
+    const [showAuditModal, setShowAuditModal] = useState<boolean>(false); // [공정 2] 기금 지갑 투명성 감사 모달
+    const [showBlocksModal, setShowBlocksModal] = useState<boolean>(false); // [공정 2] 최근 생성 블록 전체보기 모달
+    const [allBlocks, setAllBlocks] = useState<Block[]>([]);
+    const [blocksPage, setBlocksPage] = useState<number>(1);
+    const [blocksTotalPages, setBlocksTotalPages] = useState<number>(1);
+    const [blocksLoading, setBlocksLoading] = useState<boolean>(false);
     const [currentTime, setCurrentTime] = useState(new Date()); // [3단계] 실시간 타이머 기준 시간
     const [migrationStats, setMigrationStats] = useState({
         totalPaid: '0',
@@ -125,11 +135,12 @@ const ExplorerPage: React.FC = () => {
                 setMigrationStats({
                     totalPaid: mStatsResponse.data.totalPaid,
                     remainingPool: mStatsResponse.data.remainingPool,
-                    recentMigrations: mStatsResponse.data.recentMigrations
+                    recentMigrations: mStatsResponse.data.recentMigrations || []
                 });
-                setSearchResult(mStatsResponse.data.searchResult);
-                setTotalPages(mStatsResponse.data.totalPages);
-                setCurrentPage(mStatsResponse.data.currentPage);
+                setSearchResult(mStatsResponse.data.searchResult || null);
+                setTotalPages(mStatsResponse.data.totalPages || 1);
+                setCurrentPage(mStatsResponse.data.currentPage || page);
+                setIsMigrationGlobalActive(Boolean(mStatsResponse.data.isMigrationGlobalActive));
             }
 
             // [Phase 5 & 공정 3-5] P2P 거래 내역 동시 동기화 (선택된 탭 기준)
@@ -142,11 +153,48 @@ const ExplorerPage: React.FC = () => {
         }
     };
 
-    // [4단계] 통합 검색 실행 엔진 (마이그레이션 전수 조사 + 기존 블록/TX 검색)
-    const handleSearch = (e: React.FormEvent) => {
+    // [공정 2] 전체 블록 모달 페이징 조회
+    const fetchAllBlocks = async (page: number = 1) => {
+        setBlocksLoading(true);
+        try {
+            const res = await axios.get(`/api/stats/blocks?page=${page}&limit=20`);
+            if (res.data.success && Array.isArray(res.data.data)) {
+                setAllBlocks(res.data.data);
+                setBlocksPage(res.data.currentPage || page);
+                setBlocksTotalPages(res.data.totalPages || 1);
+            }
+        } catch (error) {
+            console.error('Failed to fetch paginated blocks:', error);
+        } finally {
+            setBlocksLoading(false);
+        }
+    };
+
+    // [공정 2] 단일 기준일 max(settledAt, kycVerifiedDate) + 15일 타임락 계산 공통 헬퍼
+    const computeTimelockInfo = (item: any) => {
+        const kycDate = item?.kycVerifiedDate ? new Date(item.kycVerifiedDate) : null;
+        const settledDate = item?.settledAt ? new Date(item.settledAt) : null;
+        const kycMs = (kycDate && !isNaN(kycDate.getTime())) ? kycDate.getTime() : 0;
+        const settledMs = (settledDate && !isNaN(settledDate.getTime())) ? settledDate.getTime() : 0;
+        const baseMs = Math.max(kycMs, settledMs) || Date.now();
+        const unlockDate = new Date(baseMs + (15 * 24 * 60 * 60 * 1000));
+        const diff = unlockDate.getTime() - currentTime.getTime();
+        const isUnlocked = diff <= 0 || item?.migrationStatus === 'UNLOCKED' || item?.migrationStatus === 'MIGRATED';
+        const days = Math.floor(Math.max(0, diff) / (1000 * 60 * 60 * 24));
+        const hours = Math.floor((Math.max(0, diff) % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+        const mins = Math.floor((Math.max(0, diff) % (1000 * 60 * 60)) / (1000 * 60));
+        const secs = Math.floor((Math.max(0, diff) % (1000 * 60)) / 1000);
+        return { isUnlocked, days, hours, mins, secs };
+    };
+
+    // [4단계 & 공정 2 수복] 통합 검색 실행 엔진 (메인 검색창 대기자 + 블록 + 0x 66자 P2P 해시 통합 검색)
+    const handleSearch = async (e: React.FormEvent) => {
         e.preventDefault();
         const query = searchQuery.trim();
-        if (!query) return;
+        if (!query) {
+            setMainSearchResult(null);
+            return;
+        }
 
         // A. 마이그레이션 전수 조사 모드일 경우: API 연동 검색
         if (viewMode === 'all') {
@@ -155,28 +203,81 @@ const ExplorerPage: React.FC = () => {
             return;
         }
 
-        // B. 메인 모드일 경우: 기존 블록/트랜잭션 검색 로직 (기존 기능 유지)
+        // B. 메인 모드일 경우: 지갑 주소는 대기자 목록 + 블록 동시 검색, 해시는 블록 + P2P 0x 66자 해시 동시 검색
         const isWalletAddress = /^BW[0-9a-fA-F]{40}$/.test(query);
-        const isTxHash = /^[0-9a-fA-F]{64}$/.test(query);
+        const isTxHash = /^(0x)?[0-9a-fA-F]{64}$/.test(query);
 
         if (isWalletAddress) {
-            const foundBlock = blocks.find(b => b.header?.miner === query);
+            let foundAny = false;
+            try {
+                const mRes = await axios.get(`/api/mining/global-stats?page=1&search=${encodeURIComponent(query)}`);
+                const matched = mRes.data?.searchResult || mRes.data?.recentMigrations?.[0] || null;
+                if (matched) {
+                    setMainSearchResult(matched);
+                    foundAny = true;
+                } else {
+                    setMainSearchResult(null);
+                }
+            } catch {
+                setMainSearchResult(null);
+            }
+
+            const qLower = query.toLowerCase();
+            const foundBlock = blocks.find(b =>
+                (b.header?.miner || '').toLowerCase() === qLower ||
+                (b.header?.validator || '').toLowerCase() === qLower
+            );
             if (foundBlock) {
+                foundAny = true;
                 const element = document.getElementById(`block-${foundBlock.hash}`);
                 element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 setExpandedTx(foundBlock.hash);
-            } else {
+            }
+
+            if (!foundAny) {
                 alert(`${t('mining.myWallet')} ${query}\n${t('explorer.searchResultNotFound')}`);
             }
         } else if (isTxHash) {
-            const foundBlock = blocks.find(b => b.hash === query);
+            setMainSearchResult(null);
+            const qLower = query.toLowerCase();
+            const foundBlock = blocks.find(b => (b.hash || '').toLowerCase() === qLower);
             if (foundBlock) {
                 const element = document.getElementById(`block-${foundBlock.hash}`);
                 element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 setExpandedTx(foundBlock.hash);
-            } else {
-                alert(`Hash: ${query}\n${t('explorer.searchResultNotFound')}`);
+                return;
             }
+
+            const foundP2p = p2pTransactions.find(tx => (tx.txHash || '').toLowerCase() === qLower);
+            if (foundP2p) {
+                const element = document.getElementById(`tx-${foundP2p.txHash}`);
+                element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setExpandedTx(foundP2p.txHash);
+                return;
+            }
+
+            // 현재 탭에 없을 경우 메인넷/테스트넷 최신 목록에서 추가 탐색
+            for (const net of ['MAINNET', 'TESTNET'] as const) {
+                try {
+                    const txRes = await apiService.getLatestTransactions(net);
+                    if (txRes.success && Array.isArray(txRes.data)) {
+                        const hit = txRes.data.find((tx: TransactionRecord) => (tx.txHash || '').toLowerCase() === qLower);
+                        if (hit) {
+                            setActiveExplorerTab(net);
+                            setP2pTransactions(txRes.data);
+                            setExpandedTx(hit.txHash);
+                            setTimeout(() => {
+                                document.getElementById(`tx-${hit.txHash}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            }, 100);
+                            return;
+                        }
+                    }
+                } catch {
+                    // ignore and continue
+                }
+            }
+
+            alert(`Hash: ${query}\n${t('explorer.searchResultNotFound')}`);
         } else {
             alert(t('explorer.invalidQuery'));
         }
@@ -307,6 +408,60 @@ const ExplorerPage: React.FC = () => {
                                 />
                                 <button type="submit" className="search-button">{t('explorer.searchBtn')}</button>
                             </form>
+                            {mainSearchResult && (() => {
+                                const info = computeTimelockInfo(mainSearchResult);
+                                return (
+                                    <div style={{
+                                        marginTop: '12px',
+                                        padding: '14px 18px',
+                                        borderRadius: '12px',
+                                        background: 'rgba(15, 23, 42, 0.85)',
+                                        border: '1px solid #38bdf8',
+                                        color: '#f8fafc',
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        flexWrap: 'wrap',
+                                        gap: '10px'
+                                    }}>
+                                        <div style={{ fontSize: '13px', lineHeight: '1.6' }}>
+                                            <div style={{ fontWeight: 700, color: '#38bdf8', marginBottom: '4px' }}>
+                                                🔍 {currentLang === 'ko' ? '마이그레이션 대기자 조회 결과' : 'Migration Waiting List Result'}
+                                            </div>
+                                            <div><strong>{t('explorer.address')}:</strong> {mainSearchResult.walletAddress}</div>
+                                            <div>
+                                                <strong>{t('explorer.approvalDate')}:</strong>{' '}
+                                                {new Date(mainSearchResult.kycVerifiedDate || mainSearchResult.settledAt).toLocaleString()}
+                                                {' · '}
+                                                <strong>{t('explorer.waitingTime')}:</strong>{' '}
+                                                {info.isUnlocked
+                                                    ? <span style={{ color: '#4ade80', fontWeight: 700 }}>{t('explorer.transferDone')}</span>
+                                                    : <span style={{ color: '#fbbf24', fontWeight: 700 }}>{info.days}{t('attendance.unitDays')} {info.hours.toString().padStart(2, '0')}:{info.mins.toString().padStart(2, '0')}:{info.secs.toString().padStart(2, '0')}</span>}
+                                                {' · '}
+                                                <span style={{ color: info.isUnlocked ? '#4ade80' : '#f87171', fontWeight: 700 }}>
+                                                    {info.isUnlocked ? t('explorer.done') : t('explorer.waiting')}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setMainSearchResult(null)}
+                                            style={{
+                                                padding: '6px 12px',
+                                                borderRadius: '8px',
+                                                border: '1px solid #475569',
+                                                background: '#1e293b',
+                                                color: '#cbd5e1',
+                                                cursor: 'pointer',
+                                                fontSize: '12px',
+                                                fontWeight: 600
+                                            }}
+                                        >
+                                            ✕ {currentLang === 'ko' ? '닫기' : 'Close'}
+                                        </button>
+                                    </div>
+                                );
+                            })()}
                         </section>
 
                         <section className="unified-economic-center premium-glass-panel">
@@ -403,7 +558,11 @@ const ExplorerPage: React.FC = () => {
                                     <div className="f-stats">
                                         <span>👥 {t('explorer.createdWallets')}: <strong>{globalStats.totalUsers}</strong></span>
                                     </div>
-                                    <button className="transparency-audit-btn keep-all-text">
+                                    <button
+                                        type="button"
+                                        className="transparency-audit-btn keep-all-text"
+                                        onClick={() => setShowAuditModal(true)}
+                                    >
                                         🛡️ {t('explorer.fundTransparencyAudit') || (currentLang === 'ko' ? '기금 지갑 투명성 감사' : 'Fund Transparency Audit')}
                                     </button>
                                 </div>
@@ -412,7 +571,22 @@ const ExplorerPage: React.FC = () => {
 
                             <section className="operations-section premium-migration-section animate-fade-in">
                                 <div className="section-header">
-                                    <h2>{t('explorer.migrationWaitingList')}</h2>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                        <h2>{t('explorer.migrationWaitingList')}</h2>
+                                        <span style={{
+                                            fontSize: '11.5px',
+                                            padding: '3px 10px',
+                                            borderRadius: '999px',
+                                            fontWeight: 700,
+                                            background: isMigrationGlobalActive ? 'rgba(34, 197, 94, 0.15)' : 'rgba(245, 158, 11, 0.15)',
+                                            color: isMigrationGlobalActive ? '#16a34a' : '#d97706',
+                                            border: `1px solid ${isMigrationGlobalActive ? 'rgba(34, 197, 94, 0.4)' : 'rgba(245, 158, 11, 0.4)'}`
+                                        }}>
+                                            {currentLang === 'ko'
+                                                ? (isMigrationGlobalActive ? '🟢 재단 최종 이관 게이트: 가동 중' : '🟡 재단 최종 이관 게이트: 대기 중')
+                                                : (isMigrationGlobalActive ? '🟢 Migration Gate: ACTIVE' : '🟡 Migration Gate: STANDBY')}
+                                        </span>
+                                    </div>
                                     <button className="view-all-btn" onClick={() => { setViewMode('all'); setCurrentPage(1); fetchBlocks(1, ''); }}>
                                         {t('explorer.viewAll')}
                                     </button>
@@ -429,26 +603,12 @@ const ExplorerPage: React.FC = () => {
                                         </thead>
                                         <tbody>
                                             {migrationStats.recentMigrations.slice(0, 10).map((item: any, idx: number) => {
-                                                // [공정 2-R 단일 기준일] max(settledAt, kycVerifiedDate) 기준 15일 타임락 계산
-                                                const kycDate = item.kycVerifiedDate ? new Date(item.kycVerifiedDate) : null;
-                                                const settledDate = item.settledAt ? new Date(item.settledAt) : null;
-                                                const kycMs = (kycDate && !isNaN(kycDate.getTime())) ? kycDate.getTime() : 0;
-                                                const settledMs = (settledDate && !isNaN(settledDate.getTime())) ? settledDate.getTime() : 0;
-                                                const baseMs = Math.max(kycMs, settledMs) || Date.now();
-                                                const unlockDate = new Date(baseMs + (15 * 24 * 60 * 60 * 1000));
-                                                const now = currentTime;
-                                                const diff = unlockDate.getTime() - now.getTime();
-                                                const isUnlocked = diff <= 0 || item.migrationStatus === 'UNLOCKED' || item.migrationStatus === 'MIGRATED';
-
-                                                const days = Math.floor(Math.max(0, diff) / (1000 * 60 * 60 * 24));
-                                                const hours = Math.floor((Math.max(0, diff) % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                                                const mins = Math.floor((Math.max(0, diff) % (1000 * 60 * 60)) / (1000 * 60));
-                                                const secs = Math.floor((Math.max(0, diff) % (1000 * 60)) / 1000);
+                                                const { isUnlocked, days, hours, mins, secs } = computeTimelockInfo(item);
 
                                                 return (
                                                     <tr key={idx} className={`migration-row-item ${isUnlocked ? 'completed' : ''}`}>
                                                         <td className="addr-cell">{item.walletAddress.substring(0, 10)}...{item.walletAddress.substring(34)}</td>
-                                                        <td className="date-cell">{new Date(item.settledAt).toLocaleString()}</td>
+                                                        <td className="date-cell">{new Date(item.kycVerifiedDate || item.settledAt).toLocaleString()}</td>
                                                         <td className="time-cell">
                                                             {isUnlocked ? (
                                                                 <span className="transfer-done-text">{t('explorer.transferDone')}</span>
@@ -562,7 +722,16 @@ const ExplorerPage: React.FC = () => {
                         <section className="transactions-section blocks-section">
                             <div className="section-header">
                                 <h2>⛏️ {t('explorer.latestBlocks')} (Blocks)</h2>
-                                <button className="view-all-btn">{t('explorer.viewAll')}</button>
+                                <button
+                                    type="button"
+                                    className="view-all-btn"
+                                    onClick={() => {
+                                        setShowBlocksModal(true);
+                                        fetchAllBlocks(1);
+                                    }}
+                                >
+                                    {t('explorer.viewAll')}
+                                </button>
                             </div>
                             <div className="transactions-list">
                                 {loading ? (
@@ -576,12 +745,14 @@ const ExplorerPage: React.FC = () => {
                                                     <span className="party-address">{t('explorer.txCoinbase')}</span>
                                                 </div>
                                                 <div className="tx-arrow-wrap">
-                                                    <div className="tx-amount-badge">⛏️ 50.00 BW</div>
+                                                    <div className="tx-amount-badge">
+                                                        ⛏️ {block.header?.blockReward ? Number(block.header.blockReward).toFixed(8) : '1.00000000'} BW
+                                                    </div>
                                                     <div className="tx-arrow">➡️</div>
                                                 </div>
                                                 <div className="tx-party receiver">
                                                     <span className="party-label">{t('explorer.txTo')}</span>
-                                                    <span className="party-address">{formatAddress(block.header?.miner)}</span>
+                                                    <span className="party-address">{formatAddress(block.header?.miner || block.header?.validator || 'BitWish-Miner-Pool')}</span>
                                                 </div>
                                             </div>
                                             <div className="tx-action-area">
@@ -647,48 +818,39 @@ const ExplorerPage: React.FC = () => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {searchResult && (
-                                        <tr className="migration-row-item search-highlight">
-                                            <td className="addr-cell">
-                                                <span className="search-tag">SEARCH RESULT</span>
-                                                {searchResult.walletAddress}
-                                            </td>
-                                            <td className="date-cell">{new Date(searchResult.settledAt).toLocaleString()}</td>
-                                            <td className="time-cell">
-                                                {(() => {
-                                                    const sDate = new Date(searchResult.settledAt);
-                                                    const uDate = new Date(sDate.getTime() + (15 * 24 * 60 * 60 * 1000));
-                                                    const diff = uDate.getTime() - currentTime.getTime();
-                                                    const isUnlocked = diff <= 0 || searchResult.migrationStatus === 'UNLOCKED' || searchResult.migrationStatus === 'MIGRATED';
-                                                    const d = Math.floor(Math.max(0, diff) / (1000 * 60 * 60 * 24));
-                                                    const h = Math.floor((Math.max(0, diff) % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                                                    const m = Math.floor((Math.max(0, diff) % (1000 * 60 * 60)) / (1000 * 60));
-                                                    const s = Math.floor((Math.max(0, diff) % (1000 * 60)) / 1000);
-                                                    return isUnlocked ? <span className="transfer-done-text">DONE</span> : <span className="countdown-raw highlight-text">{d}d {h}:{m}:{s}</span>;
-                                                })()}
-                                            </td>
-                                            <td className="status-cell">
-                                                <span className="m-badge search-badge">{searchResult.migrationStatus}</span>
-                                            </td>
-                                        </tr>
-                                    )}
+                                    {searchResult && (() => {
+                                        const info = computeTimelockInfo(searchResult);
+                                        return (
+                                            <tr className="migration-row-item search-highlight">
+                                                <td className="addr-cell">
+                                                    <span className="search-tag">SEARCH RESULT</span>
+                                                    {searchResult.walletAddress}
+                                                </td>
+                                                <td className="date-cell">{new Date(searchResult.kycVerifiedDate || searchResult.settledAt).toLocaleString()}</td>
+                                                <td className="time-cell">
+                                                    {info.isUnlocked
+                                                        ? <span className="transfer-done-text">DONE</span>
+                                                        : <span className="countdown-raw highlight-text">{info.days}d {info.hours.toString().padStart(2, '0')}:{info.mins.toString().padStart(2, '0')}:{info.secs.toString().padStart(2, '0')}</span>}
+                                                </td>
+                                                <td className="status-cell">
+                                                    <span className="m-badge search-badge">{searchResult.migrationStatus}</span>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })()}
 
                                     {migrationStats.recentMigrations.map((item: any, idx: number) => {
-                                        const settledDate = new Date(item.settledAt);
-                                        const unlockDate = new Date(settledDate.getTime() + (15 * 24 * 60 * 60 * 1000));
-                                        const diff = unlockDate.getTime() - currentTime.getTime();
-                                        const isUnlocked = diff <= 0 || item.migrationStatus === 'UNLOCKED' || item.migrationStatus === 'MIGRATED';
-                                        const d = Math.floor(Math.max(0, diff) / (1000 * 60 * 60 * 24));
-                                        const h = Math.floor((Math.max(0, diff) % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)).toString().padStart(2, '0');
-                                        const m = Math.floor((Math.max(0, diff) % (1000 * 60 * 60)) / (1000 * 60)).toString().padStart(2, '0');
-                                        const s = Math.floor((Math.max(0, diff) % (1000 * 60)) / 1000).toString().padStart(2, '0');
+                                        const { isUnlocked, days, hours, mins, secs } = computeTimelockInfo(item);
+                                        const h = hours.toString().padStart(2, '0');
+                                        const m = mins.toString().padStart(2, '0');
+                                        const s = secs.toString().padStart(2, '0');
 
                                         return (
                                             <tr key={idx} className={`migration-row-item ${isUnlocked ? 'completed' : ''}`}>
                                                 <td className="addr-cell">{item.walletAddress}</td>
-                                                <td className="date-cell">{new Date(item.settledAt).toLocaleString()}</td>
+                                                <td className="date-cell">{new Date(item.kycVerifiedDate || item.settledAt).toLocaleString()}</td>
                                                 <td className="time-cell">
-                                                    {isUnlocked ? <span className="transfer-done-text">DONE</span> : <span className="countdown-raw">{d}d {h}:{m}:{s}</span>}
+                                                    {isUnlocked ? <span className="transfer-done-text">DONE</span> : <span className="countdown-raw">{days}d {h}:{m}:{s}</span>}
                                                 </td>
                                                 <td className="status-cell">
                                                     <span className={`m-badge ${isUnlocked ? 'completed-glow' : 'waiting-pulse'}`}>{item.migrationStatus}</span>
@@ -712,6 +874,121 @@ const ExplorerPage: React.FC = () => {
             <footer className="explorer-footer">
                 <p>&copy; 2026 BitWish Network. All Rights Reserved.</p>
             </footer>
+
+            {/* [공정 2] 기금 지갑 투명성 감사 모달 */}
+            {showAuditModal && (
+                <div
+                    onClick={() => setShowAuditModal(false)}
+                    style={{
+                        position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%', maxWidth: '620px', background: '#0f172a', color: '#f8fafc',
+                            borderRadius: '16px', border: '1px solid #334155', padding: '24px',
+                            boxShadow: '0 20px 50px rgba(0,0,0,0.6)'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                            <h3 style={{ margin: 0, fontSize: '18px', color: '#38bdf8' }}>
+                                🛡️ {currentLang === 'ko' ? '백서 v1.0 공인 2대 수수료 금고 투명성 감사' : 'Whitepaper v1.0 Treasury Audit'}
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowAuditModal(false)}
+                                style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '18px', cursor: 'pointer' }}
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        <div style={{ fontSize: '13px', lineHeight: '1.7', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div style={{ padding: '12px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                                <div style={{ fontWeight: 700, color: '#60a5fa' }}>🏛️ 생태계 조성 자금 금고 (60%)</div>
+                                <div style={{ fontFamily: 'monospace', wordBreak: 'break-all', marginTop: '4px' }}>BWE92E5CA8C72E662D2A890BF22DB0A554C38E4F22</div>
+                                <div style={{ color: '#4ade80', fontWeight: 700, marginTop: '4px' }}>
+                                    누적 잔액: {parseFloat(fundStats.ecosystemFund).toFixed(8)} BW
+                                </div>
+                            </div>
+                            <div style={{ padding: '12px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                                <div style={{ fontWeight: 700, color: '#c084fc' }}>💻 개발팀 운영 자금 금고 (40%)</div>
+                                <div style={{ fontFamily: 'monospace', wordBreak: 'break-all', marginTop: '4px' }}>BW59992AC20194AC395CCD90941CE2149A93AAA8D9</div>
+                                <div style={{ color: '#4ade80', fontWeight: 700, marginTop: '4px' }}>
+                                    누적 잔액: {parseFloat(fundStats.foundationFund).toFixed(8)} BW
+                                </div>
+                            </div>
+                            <div style={{ padding: '12px', borderRadius: '10px', background: '#020617', border: '1px solid #1e293b' }}>
+                                <div>• P2P 송금 수수료 누적 (건당 0.01 BW): <strong>{parseFloat(fundStats.p2pTransactionFees).toFixed(8)} BW</strong></div>
+                                <div>• 블록 주조 수수료 누적 (블록당 0.001 BW): <strong>{parseFloat(fundStats.blockCreationFee).toFixed(8)} BW</strong></div>
+                                <div>• 총 누적 수수료 합계: <strong style={{ color: '#fbbf24' }}>{parseFloat(fundStats.totalAccumulatedFees).toFixed(8)} BW</strong></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* [공정 2] 최근 생성 블록 전체 보기 페이징 모달 */}
+            {showBlocksModal && (
+                <div
+                    onClick={() => setShowBlocksModal(false)}
+                    style={{
+                        position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%', maxWidth: '820px', maxHeight: '85vh', overflowY: 'auto',
+                            background: '#0f172a', color: '#f8fafc', borderRadius: '16px',
+                            border: '1px solid #334155', padding: '24px', boxShadow: '0 20px 50px rgba(0,0,0,0.6)'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                            <h3 style={{ margin: 0, fontSize: '18px', color: '#38bdf8' }}>
+                                ⛏️ {currentLang === 'ko' ? '전체 생성 블록 원장 (Blocks)' : 'All Generated Blocks'}
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowBlocksModal(false)}
+                                style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '18px', cursor: 'pointer' }}
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        {blocksLoading ? (
+                            <div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8' }}>{t('explorer.loading')}</div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {allBlocks.filter(b => b && b.header).map((blk) => (
+                                    <div key={blk.hash} style={{ padding: '12px 14px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155', fontSize: '12.5px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                                            <strong style={{ color: '#38bdf8' }}>Block #{blk.header?.blockHeight || 0}</strong>
+                                            <span style={{ color: '#4ade80', fontWeight: 700 }}>
+                                                ⛏️ {blk.header?.blockReward ? Number(blk.header.blockReward).toFixed(8) : '1.00000000'} BW
+                                            </span>
+                                            <span style={{ color: '#94a3b8' }}>{new Date(blk.header?.timestamp || Date.now()).toLocaleString()}</span>
+                                        </div>
+                                        <div style={{ marginTop: '4px', color: '#cbd5e1', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                                            Hash: {blk.hash}
+                                        </div>
+                                        <div style={{ marginTop: '2px', color: '#94a3b8' }}>
+                                            Validator: {blk.header?.miner || blk.header?.validator || 'BitWish-Miner-Pool'}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <div className="migration-pagination" style={{ marginTop: '16px' }}>
+                            <button className="page-btn" disabled={blocksPage <= 1} onClick={() => fetchAllBlocks(blocksPage - 1)}>PREV 20</button>
+                            <span className="page-indicator">{blocksPage} / {blocksTotalPages}</span>
+                            <button className="page-btn" disabled={blocksPage >= blocksTotalPages} onClick={() => fetchAllBlocks(blocksPage + 1)}>NEXT 20</button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
