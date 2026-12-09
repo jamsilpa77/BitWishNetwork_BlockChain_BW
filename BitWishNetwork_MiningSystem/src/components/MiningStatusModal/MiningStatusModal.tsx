@@ -17,6 +17,7 @@ interface MiningStatusModalProps {
     onClose: () => void;
     currentLanguage: string;
     onOpenReferralModal?: () => void;
+    onOpenPartnerModal?: () => void;
     onOpenWallet?: () => void;
     walletAddress: string;
     isActive?: boolean;
@@ -28,10 +29,13 @@ interface UserMiningStats {
     dailyMaxRate: Decimal;
     attendanceBonusRate: Decimal;
     referralBonusRate: Decimal;
+    extensionBonusRate: Decimal;
+    partnerBonusRate: Decimal;
     referralCount: number;
     isAttendanceActive: boolean;
     referralBonusStorage: Decimal;
     partnerStatus: string;
+    partnerAppStatus: string;
     referralRewardStorage: Decimal;
 }
 
@@ -40,6 +44,7 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
     onClose,
     currentLanguage,
     onOpenReferralModal,
+    onOpenPartnerModal,
     onOpenWallet,
     walletAddress,
     isActive,
@@ -68,10 +73,13 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
         dailyMaxRate: new Decimal(6.0),
         attendanceBonusRate: new Decimal(0.0),
         referralBonusRate: new Decimal(0.0),
+        extensionBonusRate: new Decimal(0.0),
+        partnerBonusRate: new Decimal(0.0),
         referralCount: 0,
         isAttendanceActive: false,
         referralBonusStorage: new Decimal(0),
         partnerStatus: 'NOT_REGISTERED',
+        partnerAppStatus: 'NONE',
         referralRewardStorage: new Decimal(0)
     });
 
@@ -147,8 +155,16 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                     setAccumulatedReward(new Decimal(status.currentIssued));
                 }
 
-                // 2. 지갑 데이터(추천인 수 등) 조회
-                const userData = await apiService.getUserStatus(walletAddress);
+                // 2. 지갑 데이터(추천인 수 등) 및 가맹점 신청 상태 병행 조회
+                const [userData, partnerRes] = await Promise.all([
+                    apiService.getUserStatus(walletAddress),
+                    fetch(`/api/partner/status?walletAddress=${encodeURIComponent(walletAddress)}`)
+                        .then(r => r.json())
+                        .catch(() => ({ success: false }))
+                ]);
+                const partnerAppStatus = partnerRes?.success && partnerRes?.hasApplication
+                    ? (partnerRes.data?.status || 'NONE')
+                    : 'NONE';
 
                 if (userData) {
                     const realReferralCount = userData.miningState?.referralCount || 0;
@@ -180,17 +196,22 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
 
                     // [수복] 추천 보너스 데이터 주소 교정 (miningState가 아닌 user 객체에서 추출)
                     const userProfile = userData.user || {};
+                    const extensionBonusRateVal = new Decimal(userData.miningState?.extensionBonusRate || '0').mul(100);
+                    const partnerBonusRateVal = new Decimal(userData.miningState?.partnerBonusRate || '0').mul(100);
                     setUserStats({
                         baseRate: finalBaseRate,
                         dailyMaxRate: finalDailyMaxRate,
                         referralCount: referralCount,
                         referralBonusRate: referralBonusRateValue, // 2.0% (DB 값) 정상 표시
+                        extensionBonusRate: extensionBonusRateVal,
+                        partnerBonusRate: partnerBonusRateVal,
                         isAttendanceActive: isAttendanceActive,
                         attendanceBonusRate: attendanceBonusRateVal,
                         referralBonusStorage: new Decimal(userProfile.referralBonusStorage || 0),
                         // [Phase 1 Fixed] 로컬 스토리지 데이터 파기, 나의 지갑 탭과 100% 동일하게 서버 최신 API 데이터 직결
                         referralRewardStorage: new Decimal(userProfile.referralRewardStorage || 0),
-                        partnerStatus: userData.miningState?.partnerStatus || 'NOT_REGISTERED'
+                        partnerStatus: userData.miningState?.partnerStatus || 'NOT_REGISTERED',
+                        partnerAppStatus
                     });
 
                     // 마이닝 상태 반영
@@ -539,7 +560,14 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                         <span className="button-icon">👥</span>
                         <span className="button-text">{getTranslation('bonus.referral')}</span>
                     </button>
-                    <button className="grid-button partner">
+                    <button
+                        className="grid-button partner"
+                        onClick={() => {
+                            if (onOpenPartnerModal) {
+                                onOpenPartnerModal();
+                            }
+                        }}
+                    >
                         <span className="button-icon">🏢</span>
                         <span className="button-text">{getTranslation('bonus.partner')}</span>
                     </button>
@@ -596,9 +624,29 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                             </div>
                             <div className="status-item">
                                 <div className="status-value-medium red">
-                                    {userStats.partnerStatus === 'NOT_REGISTERED' ? '미등록' : getTranslation('bonus.registered')}
+                                    {(() => {
+                                        const st = userStats.partnerAppStatus !== 'NONE' ? userStats.partnerAppStatus : userStats.partnerStatus;
+                                        const labels: Record<string, Record<string, string>> = {
+                                            PENDING: { ko: '⏳ 심사 대기', en: '⏳ Pending', ja: '⏳ 審査待ち', zh: '⏳ 审核中' },
+                                            HOLD: { ko: '⏸️ 서류 보류', en: '⏸️ On Hold', ja: '⏸️ 保留中', zh: '⏸️ 资料待补' },
+                                            APPROVED: { ko: '✅ 승인 완료 (+30%)', en: '✅ Approved (+30%)', ja: '✅ 承認済み (+30%)', zh: '✅ 已批准 (+30%)' },
+                                            REGISTERED: { ko: '✅ 승인 완료 (+30%)', en: '✅ Approved (+30%)', ja: '✅ 承認済み (+30%)', zh: '✅ 已批准 (+30%)' },
+                                            REJECTED: { ko: '❌ 반려', en: '❌ Rejected', ja: '❌ 却下', zh: '❌ 已驳回' },
+                                            NOT_REGISTERED: { ko: '미등록', en: 'Unregistered', ja: '未登録', zh: '未注册' }
+                                        };
+                                        const lang = currentLanguage || 'ko';
+                                        return labels[st]?.[lang] || labels[st]?.['en'] || labels['NOT_REGISTERED']?.[lang] || '미등록';
+                                    })()}
                                 </div>
                                 <div className="status-label">{getTranslation('bonus.partnerStatus')}</div>
+                            </div>
+                            <div className="status-item">
+                                <div className="status-value-medium purple">
+                                    +{userStats.extensionBonusRate.toFixed(2)}%
+                                </div>
+                                <div className="status-label">
+                                    {currentLanguage === 'en' ? 'Extension Boost' : currentLanguage === 'ja' ? '拡張機能ブースト' : currentLanguage === 'zh' ? '扩展程序加成' : '확장프로그램 부스트'}
+                                </div>
                             </div>
                         </div>
 
@@ -619,6 +667,14 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                             <div className="status-item">
                                 <div className="status-value-medium purple">{formatNumber(userStats.referralRewardStorage)}BW</div>
                                 <div className="status-label">{getTranslation('bonus.referralRewardStorage')}</div>
+                            </div>
+                            <div className="status-item">
+                                <div className="status-value-medium purple">
+                                    +{userStats.partnerBonusRate.toFixed(2)}%
+                                </div>
+                                <div className="status-label">
+                                    {currentLanguage === 'en' ? 'Partner Boost' : currentLanguage === 'ja' ? '加盟店ブースト' : currentLanguage === 'zh' ? '商户加成' : '가맹점 부스트'}
+                                </div>
                             </div>
                         </div>
                     </div>

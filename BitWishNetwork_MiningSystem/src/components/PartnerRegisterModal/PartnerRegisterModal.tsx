@@ -15,6 +15,7 @@ interface PartnerRegisterModalProps {
   isOpen: boolean;
   onClose: () => void;
   walletAddress: string;
+  currentLanguage?: string;
   onSuccess?: () => void;
 }
 
@@ -32,9 +33,29 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
   isOpen,
   onClose,
   walletAddress,
+  currentLanguage = 'ko',
   onSuccess
 }) => {
   const [currentStep, setCurrentStep] = useState<number>(1);
+  const [isReapplying, setIsReapplying] = useState<boolean>(false);
+
+  const partnerDict: Record<string, Record<string, string>> = {
+    title: { ko: '가맹점 등록 신청', en: 'Partner Store Registration', ja: '加盟店登録申請', zh: '合作商户注册申请' },
+    step1: { ko: '사업자 정보', en: 'Business Info', ja: '事業者情報', zh: '营业信息' },
+    step2: { ko: '매장 사진', en: 'Store Photos', ja: '店舗写真', zh: '门店照片' },
+    step3: { ko: '신분증 마스킹', en: 'ID Masking', ja: '身分証マスク', zh: '证件打码' },
+    step4: { ko: '최종 확인', en: 'Final Review', ja: '最終確認', zh: '最终确认' },
+    pendingTitle: { ko: '가맹점 승인 심사가 진행 중입니다', en: 'Partner application is under review', ja: '加盟店承認審査が進行中です', zh: '商户入驻申请正在审核中' },
+    holdTitle: { ko: '서류 보완(보류) 요청되었습니다', en: 'Application On Hold (Revision Required)', ja: '書類補完（保留）が要請されました', zh: '申请已暂缓（需补充资料）' },
+    approvedTitle: { ko: '가맹점 등록 승인이 완료되었습니다!', en: 'Partner Registration Approved!', ja: '加盟店登録が承認されました！', zh: '合作商户注册已批准！' },
+    rejectedTitle: { ko: '가맹점 등록 신청이 반려되었습니다', en: 'Partner Application Rejected', ja: '加盟店登録申請が却下されました', zh: '合作商户申请已被驳回' },
+    pendingDesc: { ko: '관리자가 제출하신 서류를 확인하고 있습니다. 심사는 보통 1~2일 내 처리됩니다.', en: 'Admin is reviewing your submitted documents.', ja: '管理者が提出書類を確認しています。', zh: '管理员正在审核您提交的资料。' },
+    approvedDesc: { ko: '가맹점 채굴률 +30% 보너스 적용이 활성화되었습니다.', en: 'Partner +30% mining rate boost is now active.', ja: '加盟店採掘率 +30% ボーナスが有効化されました。', zh: '商户 +30% 挖矿速率加成已激活。' },
+    reasonLabel: { ko: '관리자 안내 사유', en: 'Admin Note', ja: '管理者案内事由', zh: '管理员说明' },
+    reapplyBtn: { ko: '📝 서류 보완하여 재신청하기', en: '📝 Revise & Reapply', ja: '📝 書類を補完して再申請', zh: '📝 补充资料并重新申请' },
+    confirmClose: { ko: '확인 완료', en: 'Close', ja: '確認完了', zh: '确认关闭' }
+  };
+  const pt = (key: string) => partnerDict[key]?.[currentLanguage] || partnerDict[key]?.['en'] || key;
 
   // ── Step 1 State ──────────────────────────────────────────────────────────
   const [businessRegNumber, setBusinessRegNumber] = useState<string>('');
@@ -68,7 +89,7 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
   // ── Status Check State ───────────────────────────────────────────────────
   const [existingStatus, setExistingStatus] = useState<{
     hasApplication: boolean;
-    status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+    status?: 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED';
     businessRegNumber?: string;
     adminNote?: string;
     createdAt?: string;
@@ -104,6 +125,7 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setIsReapplying(false);
       checkStatus();
     }
   }, [isOpen, checkStatus]);
@@ -374,7 +396,7 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
         <div className="partner-modal-header">
           <div className="header-title-box">
             <span className="header-icon">🏪</span>
-            <h2>가맹점 등록 신청</h2>
+            <h2>{pt('title')}</h2>
           </div>
           <div className="header-right-box">
             <span className="step-badge">Step {currentStep} / 4</span>
@@ -386,49 +408,71 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
         <div className="partner-progress-bar">
           <div className={`progress-step ${currentStep >= 1 ? 'active' : ''}`}>
             <div className="step-circle">1</div>
-            <span>사업자 정보</span>
+            <span>{pt('step1')}</span>
           </div>
           <div className={`progress-line ${currentStep >= 2 ? 'active' : ''}`}></div>
           <div className={`progress-step ${currentStep >= 2 ? 'active' : ''}`}>
             <div className="step-circle">2</div>
-            <span>매장 사진</span>
+            <span>{pt('step2')}</span>
           </div>
           <div className={`progress-line ${currentStep >= 3 ? 'active' : ''}`}></div>
           <div className={`progress-step ${currentStep >= 3 ? 'active' : ''}`}>
             <div className="step-circle">3</div>
-            <span>신분증 마스킹</span>
+            <span>{pt('step3')}</span>
           </div>
           <div className={`progress-line ${currentStep >= 4 ? 'active' : ''}`}></div>
           <div className={`progress-step ${currentStep >= 4 ? 'active' : ''}`}>
             <div className="step-circle">4</div>
-            <span>최종 확인</span>
+            <span>{pt('step4')}</span>
           </div>
         </div>
 
         {/* 본문 콘텐츠 스크롤 영역 */}
         <div className="partner-modal-body">
 
-          {/* 이미 신청 내역이 PENDING 또는 APPROVED인 경우의 알림 카드 */}
-          {existingStatus?.hasApplication && (existingStatus.status === 'PENDING' || existingStatus.status === 'APPROVED') ? (
-            <div className={`status-notice-card ${existingStatus.status.toLowerCase()}`}>
+          {/* 이미 신청 내역이 존재할 때 (보류/반려 시 재신청 버튼 제공) */}
+          {existingStatus?.hasApplication && !isReapplying ? (
+            <div className={`status-notice-card ${(existingStatus.status || 'pending').toLowerCase()}`}>
               <div className="notice-icon">
-                {existingStatus.status === 'PENDING' ? '⏳' : '✅'}
+                {existingStatus.status === 'PENDING' ? '⏳'
+                  : existingStatus.status === 'HOLD' ? '⏸️'
+                  : existingStatus.status === 'APPROVED' ? '✅' : '❌'}
               </div>
               <h3>
-                {existingStatus.status === 'PENDING'
-                  ? '가맹점 승인 심사가 진행 중입니다'
-                  : '가맹점 등록 승인이 완료되었습니다!'}
+                {existingStatus.status === 'PENDING' ? pt('pendingTitle')
+                  : existingStatus.status === 'HOLD' ? pt('holdTitle')
+                  : existingStatus.status === 'APPROVED' ? pt('approvedTitle')
+                  : pt('rejectedTitle')}
               </h3>
               <p>
-                {existingStatus.status === 'PENDING'
-                  ? '관리자가 제출하신 서류를 확인하고 있습니다. 심사는 보통 1~2일 내 처리됩니다.'
-                  : '가맹점 채굴률 +30% 보너스 적용이 활성화되었습니다.'}
+                {existingStatus.status === 'PENDING' ? pt('pendingDesc')
+                  : existingStatus.status === 'APPROVED' ? pt('approvedDesc')
+                  : `${pt('reasonLabel')}: ${existingStatus.adminNote || '-'}`}
               </p>
               <div className="notice-detail-info">
-                <span>사업자등록번호: {existingStatus.businessRegNumber}</span>
-                <span>신청일: {existingStatus.createdAt ? new Date(existingStatus.createdAt).toLocaleDateString() : '-'}</span>
+                <span>{pt('step1')}: {existingStatus.businessRegNumber}</span>
+                <span>{existingStatus.createdAt ? new Date(existingStatus.createdAt).toLocaleDateString() : '-'}</span>
               </div>
-              <button className="confirm-close-btn" onClick={onClose}>확인 완료</button>
+              {(existingStatus.status === 'HOLD' || existingStatus.status === 'REJECTED') ? (
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="confirm-close-btn"
+                    style={{ background: '#2563eb' }}
+                    onClick={() => {
+                      setIsReapplying(true);
+                      setCurrentStep(1);
+                    }}
+                  >
+                    {pt('reapplyBtn')}
+                  </button>
+                  <button type="button" className="confirm-close-btn" style={{ background: '#64748b' }} onClick={onClose}>
+                    {pt('confirmClose')}
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="confirm-close-btn" onClick={onClose}>{pt('confirmClose')}</button>
+              )}
             </div>
           ) : (
 

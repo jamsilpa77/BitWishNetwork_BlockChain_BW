@@ -76,6 +76,12 @@ const ExplorerPage: React.FC = () => {
         ecosystemFund: '0',
         foundationFund: '0'
     });
+    const [partnerPoolStats, setPartnerPoolStats] = useState({
+        totalAllocation: '3150000000',
+        distributedAmount: '0',
+        remainingPool: '3150000000',
+        usedPercent: 0
+    });
 
     // [3단계] 1초 단위 리얼타임 타이머 엔진 가동
     useEffect(() => {
@@ -127,6 +133,21 @@ const ExplorerPage: React.FC = () => {
                     ecosystemFund: d.ecosystemFund ?? '0',
                     foundationFund: d.foundationFund ?? '0'
                 });
+            }
+
+            // [공정 6] 15% (3,150,000,000 BW) 파트너 풀 집행 현황 연동
+            try {
+                const partnerPoolRes = await axios.get('/api/partner/pool-stats');
+                if (partnerPoolRes.data?.success && partnerPoolRes.data?.data) {
+                    setPartnerPoolStats({
+                        totalAllocation: partnerPoolRes.data.data.totalAllocation || '3150000000',
+                        distributedAmount: partnerPoolRes.data.data.distributedAmount || '0',
+                        remainingPool: partnerPoolRes.data.data.remainingPool || '3150000000',
+                        usedPercent: Number(partnerPoolRes.data.data.usedPercent || 0)
+                    });
+                }
+            } catch {
+                // ignore if partner pool stats unavailable
             }
 
             // [4단계] 마이너 풀 차감 및 페이징 통계 연동
@@ -493,9 +514,20 @@ const ExplorerPage: React.FC = () => {
                                                     <div className="sc-value payout-gold">{parseFloat(migrationStats.totalPaid).toLocaleString()} <small>BW</small></div>
                                                 </div>
                                             </div>
-                                            <div className="s-card">
-                                                <div className="sc-label keep-all-text">🤝 {t('explorer.partnerAllocation')}</div>
-                                                <div className="sc-value">3,150,000,000 <small>BW</small></div>
+                                            <div className="s-card miner-card-enhanced">
+                                                <div className="allocation-row">
+                                                    <div className="sc-label keep-all-text">🤝 {t('explorer.partnerAllocation')}</div>
+                                                    <div className="sc-value">3,150,000,000 <small>BW</small></div>
+                                                </div>
+                                                <div className="allocation-divider"></div>
+                                                <div className="payout-row">
+                                                    <div className="sc-label keep-all-text">
+                                                        🏪 {currentLang === 'ko' ? '파트너 풀 지급 누계' : 'Partner Pool Paid'} ({partnerPoolStats.usedPercent.toFixed(4)}%)
+                                                    </div>
+                                                    <div className="sc-value payout-gold">
+                                                        {parseFloat(partnerPoolStats.distributedAmount).toLocaleString()} <small>BW</small>
+                                                    </div>
+                                                </div>
                                             </div>
                                             <div className="s-card highlight">
                                                 <div className="sc-label keep-all-text">🏢 {t('explorer.foundationAllocation')}</div>

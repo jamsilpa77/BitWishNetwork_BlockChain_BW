@@ -24,7 +24,7 @@ export interface PartnerApplicationData {
   photoExtra?: string;
   idCardMasked: string;
   idCardType: 'resident' | 'driver';
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED';
   registrationBonusPaid: boolean;
   approvalBonusPaid: boolean;
   adminNote?: string;
@@ -35,7 +35,8 @@ export interface PartnerApplicationData {
 }
 
 export const PartnerManager: React.FC = () => {
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({ ALL: 0, PENDING: 0, HOLD: 0, APPROVED: 0, REJECTED: 0 });
   const [applications, setApplications] = useState<PartnerApplicationData[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
@@ -66,6 +67,9 @@ export const PartnerManager: React.FC = () => {
         setApplications(data.data.applications || []);
         setTotalCount(data.data.pagination?.total || 0);
         setTotalPages(data.data.pagination?.totalPages || 1);
+        if (data.data.counts) {
+          setStatusCounts(data.data.counts);
+        }
       } else {
         setErrorMsg(data.message || '신청 목록을 불러오지 못했습니다.');
       }
@@ -82,7 +86,7 @@ export const PartnerManager: React.FC = () => {
   }, [fetchApplications]);
 
   // ── 필터 변경 ─────────────────────────────────────────────────────────────
-  const handleFilterChange = (status: 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED') => {
+  const handleFilterChange = (status: 'ALL' | 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED') => {
     setFilterStatus(status);
     setPage(1);
   };
@@ -142,6 +146,47 @@ export const PartnerManager: React.FC = () => {
     }
   };
 
+  // ── 보류(HOLD) 처리 ──────────────────────────────────────────────────────
+  const handleHold = async () => {
+    if (!selectedApp) return;
+
+    if (!adminNoteInput.trim()) {
+      alert('보류 사유를 입력해주세요.');
+      return;
+    }
+
+    if (!window.confirm(`가맹점 신청을 보류(HOLD) 처리하시겠습니까?\n\n보류 사유: ${adminNoteInput}`)) {
+      return;
+    }
+
+    try {
+      setIsProcessing(true);
+
+      const response = await fetch(`/api/partner/admin/hold/${selectedApp._id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminNote: adminNoteInput,
+          adminWalletAddress: 'admin_master'
+        })
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        alert(`⏸️ 가맹점 신청이 보류(HOLD) 처리되었습니다.`);
+        setIsDetailModalOpen(false);
+        fetchApplications();
+      } else {
+        alert(`보류 처리 실패: ${data.message}`);
+      }
+    } catch (err: any) {
+      alert(`보류 처리 오류: ${err.message}`);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   // ── 반려 처리 ─────────────────────────────────────────────────────────────
   const handleReject = async () => {
     if (!selectedApp) return;
@@ -184,10 +229,12 @@ export const PartnerManager: React.FC = () => {
   };
 
   // ── 상태 배지 컴포넌트 ─────────────────────────────────────────────────────
-  const renderStatusBadge = (status: 'PENDING' | 'APPROVED' | 'REJECTED') => {
+  const renderStatusBadge = (status: 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED') => {
     switch (status) {
       case 'PENDING':
         return <span className="partner-badge pending">⏳ 심사 대기</span>;
+      case 'HOLD':
+        return <span className="partner-badge pending" style={{ backgroundColor: '#fef3c7', color: '#92400e' }}>⏸️ 보류 처리</span>;
       case 'APPROVED':
         return <span className="partner-badge approved">✅ 승인 완료</span>;
       case 'REJECTED':
@@ -211,31 +258,37 @@ export const PartnerManager: React.FC = () => {
         </p>
       </div>
 
-      {/* 상태별 필터 탭 버튼 바 */}
+      {/* 상태별 필터 탭 버튼 바 (5탭: 전체 / 대기 / 보류 / 승인 / 반려) */}
       <div className="partner-filter-bar">
         <button
           className={`filter-btn ${filterStatus === 'ALL' ? 'active' : ''}`}
           onClick={() => handleFilterChange('ALL')}
         >
-          📋 전체 목록
+          📋 전체 목록 ({statusCounts['ALL'] ?? totalCount})
         </button>
         <button
           className={`filter-btn ${filterStatus === 'PENDING' ? 'active' : ''}`}
           onClick={() => handleFilterChange('PENDING')}
         >
-          ⏳ 심사 대기
+          ⏳ 심사 대기 ({statusCounts['PENDING'] ?? 0})
+        </button>
+        <button
+          className={`filter-btn ${filterStatus === 'HOLD' ? 'active' : ''}`}
+          onClick={() => handleFilterChange('HOLD')}
+        >
+          ⏸️ 보류 내역 ({statusCounts['HOLD'] ?? 0})
         </button>
         <button
           className={`filter-btn ${filterStatus === 'APPROVED' ? 'active' : ''}`}
           onClick={() => handleFilterChange('APPROVED')}
         >
-          ✅ 승인 완료
+          ✅ 승인 완료 ({statusCounts['APPROVED'] ?? 0})
         </button>
         <button
           className={`filter-btn ${filterStatus === 'REJECTED' ? 'active' : ''}`}
           onClick={() => handleFilterChange('REJECTED')}
         >
-          ❌ 반려 내역
+          ❌ 반려 내역 ({statusCounts['REJECTED'] ?? 0})
         </button>
         <button className="refresh-btn" onClick={fetchApplications} title="새로고침">
           🔄 새로고침
@@ -479,10 +532,10 @@ export const PartnerManager: React.FC = () => {
                 <textarea
                   className="admin-note-textarea"
                   rows={3}
-                  placeholder="승인 메모 또는 반려 사유를 입력하세요 (반려 시 필수)"
+                  placeholder="승인 메모 또는 보류/반려 사유를 입력하세요 (보류·반려 시 필수)"
                   value={adminNoteInput}
                   onChange={(e) => setAdminNoteInput(e.target.value)}
-                  disabled={selectedApp.status !== 'PENDING' || isProcessing}
+                  disabled={(selectedApp.status !== 'PENDING' && selectedApp.status !== 'HOLD') || isProcessing}
                 />
               </div>
 
@@ -499,8 +552,17 @@ export const PartnerManager: React.FC = () => {
                 닫기
               </button>
 
-              {selectedApp.status === 'PENDING' ? (
+              {(selectedApp.status === 'PENDING' || selectedApp.status === 'HOLD') ? (
                 <div className="action-btn-group">
+                  <button
+                    type="button"
+                    className="btn-action-reject"
+                    style={{ backgroundColor: '#d97706' }}
+                    onClick={handleHold}
+                    disabled={isProcessing}
+                  >
+                    ⏸️ 보류 처리
+                  </button>
                   <button
                     type="button"
                     className="btn-action-reject"

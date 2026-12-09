@@ -37,6 +37,7 @@ import MiningStatusModal from '../MiningStatusModal/MiningStatusModal';
 import CreateWalletModal from '../../components/CreateWalletModal/CreateWalletModal';
 import MyWalletModal from '../../components/MyWalletModal/MyWalletModal';
 import ReferralModal from '../../components/ReferralModal/ReferralModal';
+import { PartnerRegisterModal } from '../PartnerRegisterModal/PartnerRegisterModal';
 import WalletAuthModal from '../../components/WalletAuthModal/WalletAuthModal';
 import MnemonicAuthModal from '../MnemonicAuthModal/MnemonicAuthModal';
 // import MiningAuthModal from '../MiningAuthModal/MiningAuthModal';
@@ -178,6 +179,7 @@ const HomePage: React.FC = () => {
     const [isCreateWalletModalOpen, setIsCreateWalletModalOpen] = useState(false);
     const [isMyWalletModalOpen, setIsMyWalletModalOpen] = useState(false);
     const [isReferralModalOpen, setIsReferralModalOpen] = useState(false);
+    const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
     const [isWalletAuthModalOpen, setIsWalletAuthModalOpen] = useState(false);
     const [isSecondPasswordModalOpen, setIsSecondPasswordModalOpen] = useState(false);
     const [isMnemonicModalOpen, setIsMnemonicModalOpen] = useState(false);
@@ -949,6 +951,10 @@ const HomePage: React.FC = () => {
                         setIsReferralModalOpen(true);
                         handleFocus('referral');
                     }}
+                    onOpenPartnerModal={() => {
+                        setIsPartnerModalOpen(true);
+                        handleFocus('partner');
+                    }}
                     onOpenWallet={() => {
                         handleMyWallet();
                         handleFocus('wallet');
@@ -966,6 +972,20 @@ const HomePage: React.FC = () => {
                     walletAddress={authenticatedAddress}
                     isActive={activeModal === 'referral'}
                     onFocus={() => handleFocus('referral')}
+                />
+            )}
+
+            {isPartnerModalOpen && (
+                <PartnerRegisterModal
+                    isOpen={isPartnerModalOpen}
+                    onClose={() => setIsPartnerModalOpen(false)}
+                    walletAddress={authenticatedAddress}
+                    currentLanguage={currentLanguage}
+                    onSuccess={() => {
+                        if ((window as any).__bw_refresh_mining_data) {
+                            (window as any).__bw_refresh_mining_data();
+                        }
+                    }}
                 />
             )}
 
