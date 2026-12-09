@@ -46,7 +46,7 @@ export const BONUS_CONSTANTS = {
   REFERRAL_REWARD_AMOUNT: 1,     // 1BW
   
   // 가맹점 보너스
-  PARTNER_BONUS_RATE: 1.25,      // 125%
+  PARTNER_BONUS_RATE: 0.30,      // 30% (백서 v1.0 기준)
   
   // 보너스 상태
   BONUS_STATUS: {
@@ -55,19 +55,19 @@ export const BONUS_CONSTANTS = {
   }
 } as const;
 
-// 토큰 분배 상수
+// 토큰 분배 상수 (백서 v1.0 기준: 65% / 15% / 20%)
 export const TOKEN_DISTRIBUTION = {
-  // 생태계 80%
+  // 생태계 80% (마이너 65% + 파트너 15%)
   ECOSYSTEM_TOTAL: 0.8,
   ECOSYSTEM_AMOUNT: 16800000000, // 168억 BW
   
-  // 회원 마이닝용 70%
-  MEMBER_MINING: 0.7,
-  MEMBER_MINING_AMOUNT: 14700000000, // 147억 BW
+  // 마이너/커뮤니티 (개인 채굴자) 65%
+  MEMBER_MINING: 0.65,
+  MEMBER_MINING_AMOUNT: 13650000000, // 136.5억 BW
   
-  // 파트너/상점용 10%
-  PARTNER_STORE: 0.1,
-  PARTNER_STORE_AMOUNT: 2100000000, // 21억 BW
+  // 파트너/개인 사업자 (사업장) 15%
+  PARTNER_STORE: 0.15,
+  PARTNER_STORE_AMOUNT: 3150000000, // 31.5억 BW
   
   // 재단/개발팀/운영 20%
   FOUNDATION_TEAM: 0.2,
@@ -199,7 +199,7 @@ export const TOTAL_SUPPLY = 21000000000; // 210억 BW
 export const BASE_REWARD_PER_HOUR = 0.25; // BW/시간
 export const ATTENDANCE_BONUS_RATE = 0.05; // 5%
 export const REFERRAL_BONUS_RATE = 0.02; // 2%
-export const MERCHANT_BONUS_RATE = 1.25; // 125%
+export const MERCHANT_BONUS_RATE = 0.30; // 30%
 export const DECIMAL_PLACES_UI = 8; // UI 표시 정밀도
 export const PRECISION_DECIMAL_JS = 50; // 내부 계산 정밀도
 export const DEFAULT_LANGUAGE = 'ko'; // 기본 언어
@@ -217,4 +217,4 @@ export const REFERRAL_STATUS = {
 } as const;
 
 // 추가 상수들
-export const PARTNER_BONUS_RATE = 1.25; // 125%
+export const PARTNER_BONUS_RATE = 0.30; // 30%

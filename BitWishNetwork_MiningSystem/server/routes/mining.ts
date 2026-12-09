@@ -419,7 +419,9 @@ router.post('/extension-bonus', async (req, res) => {
         const baseRate = new Decimal(state.currentBaseRate || '0.25');
         const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
         const referralRate = new Decimal(state.referralBonusRate || '0');
-        const partnerRate = state.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+        const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
+            ? new Decimal(state.partnerBonusRate || '0.3')
+            : new Decimal(0);
         const extensionRate = new Decimal(state.extensionBonusRate);
 
         state.currentTotalRate = baseRate

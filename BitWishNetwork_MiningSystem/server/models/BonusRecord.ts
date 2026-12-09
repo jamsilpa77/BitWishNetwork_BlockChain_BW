@@ -37,6 +37,9 @@ export interface IBonusRecord extends Document {
 
     // 5. [3공정 수복] 추천 보너스 블록 생성 기준점 (referralBonusStorage 기준)
     lastBonusBlockThreshold: string;
+
+    // 6. [공정 5] 가맹점 보너스 전용 보관함 (15% 파트너 풀 31.5억 BW 독립 집계용 — 65% 마이너 풀 이중 차감 방지)
+    partnerBonusStorage?: string;
 }
 
 const BonusRecordSchema: Schema = new Schema({
@@ -70,7 +73,10 @@ const BonusRecordSchema: Schema = new Schema({
     }],
 
     // [3공정 수복] referralBonusStorage 1 BW 단위 블록 생성 기준점 (중복 생성 방지)
-    lastBonusBlockThreshold: { type: String, default: '0' }
+    lastBonusBlockThreshold: { type: String, default: '0' },
+
+    // [공정 5] 가맹점 15% 파트너 풀 전용 보너스 보관함 (신청 1 BW + 승인 3 BW)
+    partnerBonusStorage: { type: String, default: '0.00000000000000000000000000000000000000000000000000' }
 }, {
     timestamps: true
 });

@@ -89,7 +89,9 @@ export class MiningController {
                     state.currentBaseRate = effectiveBaseRate.toFixed(8);
                     const baseRate = effectiveBaseRate;
                     const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                    const partnerRate = state.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                    const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
+                        ? new Decimal(state.partnerBonusRate || '0.3')
+                        : new Decimal(0);
 
                     const extensionRate = new Decimal(state.extensionBonusRate || '0');
 
@@ -220,7 +222,9 @@ export class MiningController {
                     state.currentBaseRate = effectiveBaseRate.toFixed(8);
                     const baseRate = effectiveBaseRate;
                     const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                    const partnerRate = state.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                    const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
+                        ? new Decimal(state.partnerBonusRate || '0.3')
+                        : new Decimal(0);
 
                     const extensionRate = new Decimal(state.extensionBonusRate || '0');
 
@@ -373,7 +377,9 @@ export class MiningController {
                     miningState.currentBaseRate = effectiveBaseRate.toFixed(8);
                     const baseRate = effectiveBaseRate;
                     const attendanceRate = miningState.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                    const partnerRate = miningState.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                    const partnerRate = (miningState.partnerStatus === 'REGISTERED' || miningState.partnerStatus === 'APPROVED')
+                        ? new Decimal(miningState.partnerBonusRate || '0.3')
+                        : new Decimal(0);
 
                     const extensionRate = new Decimal(miningState.extensionBonusRate || '0');
                     const activeReferralRate = new Decimal(miningState.referralBonusRate || '0');
@@ -444,7 +450,9 @@ export class MiningController {
                         miningState.currentBaseRate = baseRate.toFixed(8);
 
                         const referralRate = new Decimal(miningState.referralBonusRate || '0');
-                        const partnerRate = miningState.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                        const partnerRate = (miningState.partnerStatus === 'REGISTERED' || miningState.partnerStatus === 'APPROVED')
+                            ? new Decimal(miningState.partnerBonusRate || '0.3')
+                            : new Decimal(0);
                         const extensionRate = new Decimal(miningState.extensionBonusRate || '0');
 
                         miningState.currentTotalRate = baseRate

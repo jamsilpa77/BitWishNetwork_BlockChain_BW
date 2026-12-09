@@ -30,7 +30,7 @@ export interface IPartnerApplication extends Document {
     idCardType: 'resident' | 'driver'; // 신분증 종류: 주민등록증 | 운전면허증
 
     // ─── 신청 상태 ─────────────────────────────────────────
-    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    status: 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED';
 
     // ─── 보너스 지급 이력 ──────────────────────────────────
     registrationBonusPaid: boolean; // 신청 즉시 1BW 지급 여부 (1회만)
@@ -83,7 +83,7 @@ const PartnerApplicationSchema: Schema = new Schema(
         // ─── 신청 상태 ─────────────────────────────────────
         status: {
             type: String,
-            enum: ['PENDING', 'APPROVED', 'REJECTED'],
+            enum: ['PENDING', 'HOLD', 'APPROVED', 'REJECTED'],
             default: 'PENDING',
         },
 

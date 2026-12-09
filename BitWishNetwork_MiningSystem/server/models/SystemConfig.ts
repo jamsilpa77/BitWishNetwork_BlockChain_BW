@@ -354,4 +354,69 @@ export function evaluateKycPeriod(
     return { isWithinPeriod: true, periodReason: 'OPEN' };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// [공정 5] 가맹점 보너스 거버넌스 정책 (확장프로그램과 동일한 거버넌스 구조)
+// ─────────────────────────────────────────────────────────────────────────────
+export const PARTNER_POLICY_KEY = 'partner_policy';
+
+export interface IPartnerPolicyConfig {
+    bonusRate: number;               // 기본 0.30 (+30%)
+    registrationBonus: string;       // 신청 즉시 1 BW
+    approvalBonus: string;           // 승인 완료 3 BW
+    partnerPoolAllocation: string;   // 15% 파트너 풀 총 배정액 (3,150,000,000 BW)
+    updatedAt?: Date;
+    updatedBy?: string;
+}
+
+export const DEFAULT_PARTNER_POLICY: IPartnerPolicyConfig = {
+    bonusRate: 0.30,
+    registrationBonus: '1',
+    approvalBonus: '3',
+    partnerPoolAllocation: '3150000000'
+};
+
+export async function getPartnerPolicy(): Promise<IPartnerPolicyConfig> {
+    try {
+        const configDoc = await SystemConfig.findOne({ key: PARTNER_POLICY_KEY });
+        if (!configDoc || !configDoc.value) {
+            return { ...DEFAULT_PARTNER_POLICY };
+        }
+        return {
+            ...DEFAULT_PARTNER_POLICY,
+            ...configDoc.value,
+            updatedAt: configDoc.updatedAt
+        };
+    } catch (err) {
+        console.error('[SystemConfig] 가맹점 정책 조회 실패 (기본값 사용):', err);
+        return { ...DEFAULT_PARTNER_POLICY };
+    }
+}
+
+export async function savePartnerPolicy(
+    config: Partial<IPartnerPolicyConfig>,
+    adminEmail: string = 'salmani1@naver.com'
+): Promise<IPartnerPolicyConfig> {
+    const current = await getPartnerPolicy();
+    const updatedValue: IPartnerPolicyConfig = {
+        ...current,
+        ...config,
+        updatedBy: adminEmail
+    };
+
+    const doc = await SystemConfig.findOneAndUpdate(
+        { key: PARTNER_POLICY_KEY },
+        {
+            key: PARTNER_POLICY_KEY,
+            value: updatedValue,
+            updatedAt: new Date()
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return {
+        ...updatedValue,
+        updatedAt: doc.updatedAt
+    };
+}
+
 export default SystemConfig;

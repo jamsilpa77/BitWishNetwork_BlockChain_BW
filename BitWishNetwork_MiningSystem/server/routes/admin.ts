@@ -13,6 +13,8 @@ import {
     saveHalvingConfig,
     getExtensionPolicy,
     saveExtensionPolicy,
+    getPartnerPolicy,
+    savePartnerPolicy,
     getKycNoticePolicy,
     saveKycNoticePolicy,
     evaluateKycPeriod
@@ -72,20 +74,22 @@ router.get('/dashboard/stats', async (req, res) => {
         const totalSettlementAmount = new Decimal(settlementAgg[0]?.total || 0);
         totalMiningReward = totalMiningReward.plus(liveBoost).plus(totalSettlementAmount);
 
-        // 4. 추천/보너스 장부 합계
+        // 4. 추천/보너스/가맹점 장부 합계
         const bonusRewardAgg = await BonusRecord.aggregate([
             {
                 $group: {
                     _id: null,
                     totalRewardStorage: { $sum: { $toDouble: { $ifNull: ["$referralRewardStorage", "0"] } } },
                     totalReferralBonusStorage: { $sum: { $toDouble: { $ifNull: ["$referralBonusStorage", "0"] } } },
-                    totalOtherBonusStorage: { $sum: { $toDouble: { $ifNull: ["$bonusStorage", "0"] } } }
+                    totalOtherBonusStorage: { $sum: { $toDouble: { $ifNull: ["$bonusStorage", "0"] } } },
+                    totalPartnerBonusStorage: { $sum: { $toDouble: { $ifNull: ["$partnerBonusStorage", "0"] } } }
                 }
             }
         ]);
         const totalBonusReward = new Decimal(bonusRewardAgg[0]?.totalRewardStorage || 0)
             .plus(new Decimal(bonusRewardAgg[0]?.totalReferralBonusStorage || 0))
-            .plus(new Decimal(bonusRewardAgg[0]?.totalOtherBonusStorage || 0));
+            .plus(new Decimal(bonusRewardAgg[0]?.totalOtherBonusStorage || 0))
+            .plus(new Decimal(bonusRewardAgg[0]?.totalPartnerBonusStorage || 0));
 
         // 5. 총 발행량 산출
         const totalIssued = totalMiningReward.plus(totalBonusReward).toFixed(8);
@@ -342,7 +346,7 @@ router.get('/attendance/:walletAddress', async (req, res) => {
             const detail = attendanceMap.get(dateStr);
 
             if (isAttended) {
-                const bonus = 1.25;
+                const bonus = Number(detail?.bonusRate || 0.05);
                 totalBonus += bonus;
 
                 const checkInTime = new Date(detail.checkInTime);
@@ -1230,6 +1234,30 @@ router.post('/extension/policy', async (req, res) => {
     } catch (error: any) {
         console.error('[Extension Policy Governance] 정책 변경 실패:', error);
         return res.status(500).json({ success: false, message: '정책 변경 실패', error: error.message });
+    }
+});
+
+// [공정 5] 가맹점 보너스 거버넌스 정책 조회/저장 API
+router.get('/partner/policy', async (req, res) => {
+    try {
+        const policy = await getPartnerPolicy();
+        return res.json({ success: true, data: policy });
+    } catch (error: any) {
+        return res.status(500).json({ success: false, message: '가맹점 정책 조회 실패', error: error.message });
+    }
+});
+
+router.post('/partner/policy', async (req, res) => {
+    try {
+        const { bonusRate, registrationBonus, approvalBonus, adminEmail } = req.body;
+        const saved = await savePartnerPolicy({
+            ...(bonusRate !== undefined ? { bonusRate: Number(bonusRate) } : {}),
+            ...(registrationBonus !== undefined ? { registrationBonus: String(registrationBonus) } : {}),
+            ...(approvalBonus !== undefined ? { approvalBonus: String(approvalBonus) } : {})
+        }, adminEmail || 'salmani1@naver.com');
+        return res.json({ success: true, data: saved });
+    } catch (error: any) {
+        return res.status(500).json({ success: false, message: '가맹점 정책 저장 실패', error: error.message });
     }
 });
 

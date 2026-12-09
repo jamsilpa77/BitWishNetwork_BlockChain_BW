@@ -77,7 +77,9 @@ router.post('/check', async (req, res) => {
 
                 const attendanceBonus = new Decimal('0.05'); // 5%
                 const referralBonus = new Decimal(currentState.referralBonusRate || '0');
-                const partnerBonus = currentState.partnerStatus === 'REGISTERED' ? new Decimal('1.25') : new Decimal('0');
+                const partnerBonus = (currentState.partnerStatus === 'REGISTERED' || currentState.partnerStatus === 'APPROVED')
+                    ? new Decimal(currentState.partnerBonusRate || '0.3')
+                    : new Decimal('0');
                 const extensionBonus = new Decimal(currentState.extensionBonusRate || '0');
 
                 // 각 보너스를 곱셈으로 완벽 적용 (50자리 정밀도 유지)
@@ -141,7 +143,9 @@ router.post('/check', async (req, res) => {
 
         const attendanceBonus = new Decimal('0.05'); // 5%
         const referralBonus = new Decimal(miningState.referralBonusRate || '0');
-        const partnerBonus = miningState.partnerStatus === 'REGISTERED' ? new Decimal('1.25') : new Decimal('0');
+        const partnerBonus = (miningState.partnerStatus === 'REGISTERED' || miningState.partnerStatus === 'APPROVED')
+            ? new Decimal(miningState.partnerBonusRate || '0.3')
+            : new Decimal('0');
         const extensionBonus = new Decimal(miningState.extensionBonusRate || '0');
 
         // 각 보너스를 곱셈으로 완벽하게 적용 (50자리 정밀도 유지)

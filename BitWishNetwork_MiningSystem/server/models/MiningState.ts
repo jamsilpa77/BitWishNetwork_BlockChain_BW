@@ -64,7 +64,7 @@ const MiningStateSchema: Schema = new Schema({
 
     partnerStatus: {
         type: String,
-        enum: ['NOT_REGISTERED', 'PENDING', 'REGISTERED'],
+        enum: ['NOT_REGISTERED', 'PENDING', 'HOLD', 'APPROVED', 'REJECTED', 'REGISTERED'],
         default: 'NOT_REGISTERED'
     },
 

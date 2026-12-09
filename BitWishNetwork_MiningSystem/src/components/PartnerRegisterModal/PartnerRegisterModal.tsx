@@ -281,10 +281,10 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
     }
 
     const formData = new FormData();
-    formData.append('file', fileToUpload);
     formData.append('walletAddress', walletAddress);
+    formData.append('file', fileToUpload);
 
-    const response = await fetch('/api/partner/upload', {
+    const response = await fetch(`/api/partner/upload?walletAddress=${encodeURIComponent(walletAddress)}`, {
       method: 'POST',
       body: formData
     });

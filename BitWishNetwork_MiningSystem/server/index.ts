@@ -439,6 +439,7 @@ app.use('/api/bw-community', bwCommunityRoutes);
 app.use('/api/community', bwCommunityRoutes);
 
 // API 서버 메인 페이지 및 정적 자산(CSS/JS)을 반환하는 static 서빙 미들웨어 추가 (dist 및 public 병행 서빙)
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 app.use(express.static('dist'));
 app.use(express.static(path.join(__dirname, '../dist')));
 app.use(express.static('public'));

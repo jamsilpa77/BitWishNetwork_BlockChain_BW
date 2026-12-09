@@ -13,14 +13,80 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import mongoose from 'mongoose';
 import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
 import PartnerApplication from '../models/PartnerApplication';
+import { getPartnerPolicy } from '../models/SystemConfig';
+import { SYSTEM_TOKEN_POOLS } from '../constants/SystemWallets';
 import Decimal from 'decimal.js';
 
 Decimal.set({ precision: 50 });
 
 const router = express.Router();
+
+/**
+ * [공정 5] 15% 파트너 풀(3,150,000,000 BW) 독립 보너스 지급 및 BitWish-Partner-Pool 잔액 차감 헬퍼
+ */
+async function creditPartnerPoolBonus(walletAddress: string, amountStr: string): Promise<void> {
+    const cleanAddr = walletAddress.trim();
+    const addrRegex = new RegExp('^' + cleanAddr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
+    const amtDec = new Decimal(amountStr);
+
+    let bonusRecord = await BonusRecord.findOne({ walletAddress: addrRegex });
+    if (!bonusRecord) {
+        bonusRecord = new BonusRecord({
+            walletAddress: cleanAddr,
+            referralBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+            referralRewardStorage: '0.00000000000000000000000000000000000000000000000000',
+            partnerBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+            referralList: [],
+            attendanceHistory: []
+        });
+    }
+    const prevPartner = new Decimal(bonusRecord.partnerBonusStorage || '0');
+    bonusRecord.partnerBonusStorage = prevPartner.plus(amtDec).toFixed(50);
+    await bonusRecord.save();
+
+    try {
+        const networkDb = mongoose.connection.useDb('bitwish_network');
+        const accountsCol = networkDb.collection('accounts');
+        const partnerPool = SYSTEM_TOKEN_POOLS.PARTNER_POOL;
+        const poolAcc = await accountsCol.findOne({ address: partnerPool.identifier });
+        const curBal = new Decimal(poolAcc?.balance || partnerPool.totalAllocation || '3150000000');
+        const nextBal = Decimal.max(0, curBal.minus(amtDec));
+        await accountsCol.updateOne(
+            { address: partnerPool.identifier },
+            {
+                $set: {
+                    balance: nextBal.toString(),
+                    walletAddress: partnerPool.walletAddress,
+                    systemWalletIdentifier: partnerPool.identifier,
+                    isSystemWallet: true
+                }
+            },
+            { upsert: true }
+        );
+    } catch (poolErr) {
+        console.warn('⚠️ [Partner Pool] accounts 차감 동기화 경고:', poolErr);
+    }
+}
+
+/**
+ * [공정 5] 확장프로그램과 동일한 4대 곱연산 채굴률 재계산 헬퍼
+ */
+function recalcPartnerTotalRate(miningState: any, partnerRateDec: Decimal): string {
+    const baseRate = new Decimal(miningState.currentBaseRate || '0.25');
+    const attendanceRate = miningState.isAttendanceActive ? new Decimal('0.05') : new Decimal('0');
+    const referralRate = new Decimal(miningState.referralBonusRate || '0');
+    const extensionRate = new Decimal(miningState.extensionBonusRate || '0');
+    return baseRate
+        .mul(new Decimal(1).plus(attendanceRate))
+        .mul(new Decimal(1).plus(referralRate))
+        .mul(new Decimal(1).plus(partnerRateDec))
+        .mul(new Decimal(1).plus(extensionRate))
+        .toFixed(50);
+}
 
 let multer: any = null;
 try {
@@ -82,11 +148,12 @@ router.post('/upload', upload.single('file'), async (req: any, res: any) => {
             return res.status(400).json({ success: false, message: '업로드된 파일이 없습니다.' });
         }
 
-        const walletAddress = (req.body?.walletAddress || 'unknown') as string;
+        const walletAddress = (req.body?.walletAddress || req.query?.walletAddress || 'unknown') as string;
         const safeWallet = walletAddress.replace(/[^a-zA-Z0-9]/g, '_');
+        const actualFolder = uploadedFile.destination ? path.basename(uploadedFile.destination) : safeWallet;
 
-        // 서버에서 접근 가능한 URL 경로로 변환
-        const fileUrl = `/uploads/partner/${safeWallet}/${uploadedFile.filename}`;
+        // 실제 저장된 디스크 폴더 기준으로 접근 가능한 URL 경로 생성 (unknown 불일치 원천 차단)
+        const fileUrl = `/uploads/partner/${actualFolder}/${uploadedFile.filename}`;
 
         console.log(`[Partner Upload] 파일 업로드 완료: ${walletAddress} → ${fileUrl}`);
 
@@ -151,9 +218,12 @@ router.post('/apply', async (req: any, res: any) => {
             return res.status(404).json({ success: false, message: '존재하지 않는 지갑 주소입니다.' });
         }
 
-        // ─── 중복 신청 방지 (PENDING 또는 APPROVED 상태 확인) ──
+        const escapedAddr = walletAddress.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const walletRegex = new RegExp('^' + escapedAddr + '$', 'i');
+
+        // ─── 중복 신청 방지 (PENDING 또는 APPROVED 상태만 차단, HOLD/REJECTED는 보완 재신청 허용) ──
         const existingApplication = await PartnerApplication.findOne({
-            walletAddress: { $regex: new RegExp('^' + walletAddress + '$', 'i') },
+            walletAddress: walletRegex,
             status: { $in: ['PENDING', 'APPROVED'] }
         });
         if (existingApplication) {
@@ -168,6 +238,14 @@ router.post('/apply', async (req: any, res: any) => {
             });
         }
 
+        // 이전 이력에서 이미 신청 1 BW를 지급받았는지 확인 (재신청 시 중복 지급 원천 차단)
+        const priorPaidReg = await PartnerApplication.exists({
+            walletAddress: walletRegex,
+            registrationBonusPaid: true
+        });
+        const policy = await getPartnerPolicy();
+        const regBonusAmt = policy.registrationBonus || '1';
+
         // ─── PartnerApplication 신규 생성 ──────────────────
         const newApplication = new PartnerApplication({
             walletAddress: walletAddress.trim(),
@@ -181,34 +259,34 @@ router.post('/apply', async (req: any, res: any) => {
             idCardMasked: idCardMasked || '',
             idCardType: idCardType || 'resident',
             status: 'PENDING',
-            registrationBonusPaid: false,
+            registrationBonusPaid: Boolean(priorPaidReg),
             approvalBonusPaid: false,
         });
 
         await newApplication.save();
         console.log(`[Partner Apply] 신청 완료: ${walletAddress} → applicationId: ${newApplication._id}`);
 
-        // ─── 신청 즉시 1BW 보너스 지급 (1회만) ─────────────
-        // MiningState.accumulatedReward에 1BW 직접 가산
-        const currentReward = new Decimal(miningState.accumulatedReward || '0');
-        const bonusAmount = new Decimal('1');
-        miningState.accumulatedReward = currentReward.plus(bonusAmount).toFixed(50);
-
         // MiningState 가맹점 상태를 PENDING으로 업데이트
         miningState.partnerStatus = 'PENDING';
         await miningState.save();
 
-        // registrationBonusPaid = true 마킹
-        newApplication.registrationBonusPaid = true;
-        await newApplication.save();
-
-        console.log(`[Partner Bonus] 신청 즉시 1BW 지급 완료: ${walletAddress} → 누적 채굴량: ${miningState.accumulatedReward}`);
+        // ─── 신청 즉시 1BW 보너스 지급 (1회만, 15% 파트너 풀 독립 원장) ─────────────
+        let paidRegBonus = '0';
+        if (!priorPaidReg) {
+            await creditPartnerPoolBonus(walletAddress, regBonusAmt);
+            newApplication.registrationBonusPaid = true;
+            await newApplication.save();
+            paidRegBonus = regBonusAmt;
+            console.log(`[Partner Bonus] 15% 파트너 풀 신청 즉시 ${regBonusAmt}BW 지급 완료: ${walletAddress}`);
+        }
 
         return res.json({
             success: true,
-            message: '가맹점 등록 신청이 완료되었습니다. 신청 즉시 1BW가 적립되었습니다.',
+            message: priorPaidReg
+                ? '보완 재신청이 완료되었습니다. (기존 신청 보너스 1BW 지급 이력 유지)'
+                : `가맹점 등록 신청이 완료되었습니다. 15% 파트너 풀에서 ${regBonusAmt}BW가 적립되었습니다.`,
             applicationId: newApplication._id,
-            registrationBonus: '1',
+            registrationBonus: paidRegBonus,
             status: 'PENDING'
         });
 
@@ -280,28 +358,40 @@ router.get('/admin/list', async (req: any, res: any) => {
         const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
         const skip = (pageNum - 1) * limitNum;
 
-        // 필터 조건 구성
+        // 필터 조건 구성 (4단계 심사: PENDING | HOLD | APPROVED | REJECTED)
         const filter: any = {};
         if (status && status !== 'ALL') {
-            if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
+            if (!['PENDING', 'HOLD', 'APPROVED', 'REJECTED'].includes(status)) {
                 return res.status(400).json({ success: false, message: '올바르지 않은 상태값입니다.' });
             }
             filter.status = status;
         }
 
-        const [applications, totalCount] = await Promise.all([
+        const [applications, totalCount, groupedCounts] = await Promise.all([
             PartnerApplication.find(filter)
                 .sort({ createdAt: -1 })
                 .skip(skip)
                 .limit(limitNum)
                 .select('-idCardMasked'), // 신분증 이미지 URL은 목록에서 제외 (상세 조회 시만 노출)
-            PartnerApplication.countDocuments(filter)
+            PartnerApplication.countDocuments(filter),
+            PartnerApplication.aggregate([
+                { $group: { _id: '$status', count: { $sum: 1 } } }
+            ])
         ]);
+
+        const counts: Record<string, number> = { ALL: 0, PENDING: 0, HOLD: 0, APPROVED: 0, REJECTED: 0 };
+        for (const g of groupedCounts) {
+            if (g?._id && counts[g._id] !== undefined) {
+                counts[g._id] = g.count;
+                counts.ALL += g.count;
+            }
+        }
 
         return res.json({
             success: true,
             data: {
                 applications,
+                counts,
                 pagination: {
                     total: totalCount,
                     page: pageNum,
@@ -374,43 +464,37 @@ router.post('/admin/approve/:applicationId', async (req: any, res: any) => {
             return res.status(404).json({ success: false, message: '해당 지갑의 채굴 상태를 찾을 수 없습니다.' });
         }
 
+        const policy = await getPartnerPolicy();
+        const targetBonusRate = new Decimal(policy.bonusRate || 0.30);
+        const approvalBonusAmt = policy.approvalBonus || '3';
+
         // ─── 1. PartnerApplication 상태 → APPROVED ──────────
         application.status = 'APPROVED';
+        application.adminNote = '';
         application.reviewedBy = adminWalletAddress || 'admin';
         application.reviewedAt = new Date();
 
         // ─── 2. MiningState 가맹점 상태 업데이트 ────────────
-        // partnerStatus: REGISTERED (승인 완료)
         miningState.partnerStatus = 'REGISTERED';
-        // partnerBonusRate: '0.3' (기본 채굴률의 30% 가산)
-        miningState.partnerBonusRate = '0.3';
+        miningState.partnerBonusRate = targetBonusRate.toString();
 
-        // ─── 3. 채굴률 즉시 재계산 (+0.3 가산 방식) ─────────
-        // 계산식: totalRate = baseRate × (1 + attendanceRate) × (1 + referralRate) × (1 + extensionRate) + (baseRate × partnerBonusRate)
-        // 가맹점 보너스는 가산(+) 방식으로 baseRate × 0.3을 추가 합산
-        const baseRate = new Decimal(miningState.currentBaseRate || '0.25');
-        const attendanceRate = miningState.isAttendanceActive ? new Decimal('0.05') : new Decimal('0');
-        const referralRate = new Decimal(miningState.referralBonusRate || '0');
-        const extensionRate = new Decimal(miningState.extensionBonusRate || '0');
-        const partnerBonusRate = new Decimal('0.3'); // +30% 가산
+        // ─── 3. 채굴률 즉시 재계산 (확장프로그램과 동일한 곱연산 단일화) ─────────
+        miningState.currentTotalRate = recalcPartnerTotalRate(miningState, targetBonusRate);
 
-        // 기존 보너스 합산 (기본 채굴률 기반)
-        const baseWithBonuses = baseRate
-            .mul(new Decimal(1).plus(attendanceRate))
-            .mul(new Decimal(1).plus(referralRate))
-            .mul(new Decimal(1).plus(extensionRate));
-
-        // 가맹점 보너스는 기본 채굴률의 30%를 추가로 가산
-        const partnerBonus = baseRate.mul(partnerBonusRate);
-        miningState.currentTotalRate = baseWithBonuses.plus(partnerBonus).toFixed(50);
-
-        // ─── 4. 승인 완료 3BW 즉시 지급 (1회만) ─────────────
-        if (!application.approvalBonusPaid) {
-            const currentReward = new Decimal(miningState.accumulatedReward || '0');
-            miningState.accumulatedReward = currentReward.plus(new Decimal('3')).toFixed(50);
+        // ─── 4. 승인 완료 3BW 즉시 지급 (1회만, 15% 파트너 풀 독립 원장) ─────────────
+        const escapedTarget = targetWallet.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const priorPaidApproval = await PartnerApplication.exists({
+            walletAddress: new RegExp('^' + escapedTarget + '$', 'i'),
+            approvalBonusPaid: true
+        });
+        let paidApprovalBonus = '0';
+        if (!application.approvalBonusPaid && !priorPaidApproval) {
+            await creditPartnerPoolBonus(targetWallet, approvalBonusAmt);
             application.approvalBonusPaid = true;
-
-            console.log(`[Partner Approve Bonus] 승인 3BW 지급 완료: ${targetWallet} → 누적: ${miningState.accumulatedReward}`);
+            paidApprovalBonus = approvalBonusAmt;
+            console.log(`[Partner Approve Bonus] 15% 파트너 풀 승인 ${approvalBonusAmt}BW 지급 완료: ${targetWallet}`);
+        } else if (priorPaidApproval) {
+            application.approvalBonusPaid = true;
         }
 
         // ─── 저장 ────────────────────────────────────────────
@@ -421,14 +505,16 @@ router.post('/admin/approve/:applicationId', async (req: any, res: any) => {
 
         return res.json({
             success: true,
-            message: '가맹점 승인이 완료되었습니다. 3BW 보너스가 즉시 지급되었습니다.',
+            message: paidApprovalBonus !== '0'
+                ? `가맹점 승인이 완료되었습니다. 15% 파트너 풀에서 ${paidApprovalBonus}BW가 지급되었습니다.`
+                : '가맹점 승인이 완료되었습니다.',
             data: {
                 walletAddress: targetWallet,
                 applicationId: application._id,
                 status: 'APPROVED',
-                approvalBonus: '3',
+                approvalBonus: paidApprovalBonus,
                 newTotalRate: miningState.currentTotalRate,
-                partnerBonusRate: '0.3',
+                partnerBonusRate: targetBonusRate.toString(),
                 approvedAt: application.reviewedAt
             }
         });
@@ -440,18 +526,66 @@ router.post('/admin/approve/:applicationId', async (req: any, res: any) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// [3-D] POST /api/partner/admin/reject/:applicationId — 관리자: 가맹점 반려
-// 처리 로직:
-//   1. PartnerApplication status → REJECTED 변경
-//   2. adminNote 저장 (반려 사유)
-//   3. MiningState.partnerStatus = 'NOT_REGISTERED' 복원
+// [공정 5] POST /api/partner/admin/hold/:applicationId — 관리자: 가맹점 보류(HOLD)
+// ─────────────────────────────────────────────────────────────────────────────
+router.post('/admin/hold/:applicationId', async (req: any, res: any) => {
+    try {
+        const { applicationId } = req.params;
+        const { adminNote, adminWalletAddress } = req.body;
+
+        if (!adminNote || !String(adminNote).trim()) {
+            return res.status(400).json({ success: false, message: '보류 사유를 입력해 주세요.' });
+        }
+
+        const application = await PartnerApplication.findById(applicationId);
+        if (!application) {
+            return res.status(404).json({ success: false, message: '신청 내역을 찾을 수 없습니다.' });
+        }
+
+        const targetWallet = application.walletAddress;
+        application.status = 'HOLD';
+        application.adminNote = String(adminNote).trim();
+        application.reviewedBy = adminWalletAddress || 'admin';
+        application.reviewedAt = new Date();
+
+        const miningState = await MiningState.findOne({
+            walletAddress: { $regex: new RegExp('^' + targetWallet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') }
+        });
+        if (miningState) {
+            miningState.partnerStatus = 'HOLD';
+            miningState.partnerBonusRate = '0';
+            miningState.currentTotalRate = recalcPartnerTotalRate(miningState, new Decimal(0));
+            await miningState.save();
+        }
+
+        await application.save();
+        console.log(`[Partner Hold] 보류 처리: ${targetWallet} | 사유: ${application.adminNote}`);
+
+        return res.json({
+            success: true,
+            message: '가맹점 신청이 보류(HOLD) 처리되었습니다.',
+            data: {
+                walletAddress: targetWallet,
+                applicationId: application._id,
+                status: 'HOLD',
+                adminNote: application.adminNote,
+                heldAt: application.reviewedAt
+            }
+        });
+    } catch (error: any) {
+        console.error('[Partner Hold Error]:', error);
+        return res.status(500).json({ success: false, message: '보류 처리 중 오류 발생: ' + error.message });
+    }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// [3-D & 공정 5] POST /api/partner/admin/reject/:applicationId — 관리자: 가맹점 반려
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/admin/reject/:applicationId', async (req: any, res: any) => {
     try {
         const { applicationId } = req.params;
         const { adminNote, adminWalletAddress } = req.body;
 
-        // ─── 신청 레코드 조회 ────────────────────────────────
         const application = await PartnerApplication.findById(applicationId);
         if (!application) {
             return res.status(404).json({ success: false, message: '신청 내역을 찾을 수 없습니다.' });
@@ -459,26 +593,21 @@ router.post('/admin/reject/:applicationId', async (req: any, res: any) => {
         if (application.status === 'REJECTED') {
             return res.status(409).json({ success: false, message: '이미 반려 처리된 신청입니다.' });
         }
-        if (application.status === 'APPROVED') {
-            return res.status(409).json({ success: false, message: '승인 완료된 신청은 반려할 수 없습니다.' });
-        }
 
         const targetWallet = application.walletAddress;
 
-        // ─── 1. PartnerApplication 상태 → REJECTED ──────────
         application.status = 'REJECTED';
         application.adminNote = adminNote || '반려 사유가 입력되지 않았습니다.';
         application.reviewedBy = adminWalletAddress || 'admin';
         application.reviewedAt = new Date();
 
-        // ─── 2. MiningState 가맹점 상태 복원 ────────────────
-        // PENDING → NOT_REGISTERED로 복원 (채굴률 변경 없음)
         const miningState = await MiningState.findOne({
-            walletAddress: { $regex: new RegExp('^' + targetWallet + '$', 'i') }
+            walletAddress: { $regex: new RegExp('^' + targetWallet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') }
         });
         if (miningState) {
-            miningState.partnerStatus = 'NOT_REGISTERED';
-            // partnerBonusRate는 변경하지 않음 (미승인이므로 이미 '0')
+            miningState.partnerStatus = 'REJECTED';
+            miningState.partnerBonusRate = '0';
+            miningState.currentTotalRate = recalcPartnerTotalRate(miningState, new Decimal(0));
             await miningState.save();
         }
 
@@ -501,6 +630,46 @@ router.post('/admin/reject/:applicationId', async (req: any, res: any) => {
     } catch (error: any) {
         console.error('[Partner Reject Error]:', error);
         return res.status(500).json({ success: false, message: '반려 처리 중 오류 발생: ' + error.message });
+    }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// [공정 5] GET /api/partner/pool-stats — 15% (3,150,000,000 BW) 파트너 풀 집행 현황 조회
+// ─────────────────────────────────────────────────────────────────────────────
+router.get('/pool-stats', async (req: any, res: any) => {
+    try {
+        const policy = await getPartnerPolicy();
+        const totalAllocation = new Decimal(policy.partnerPoolAllocation || '3150000000');
+
+        const agg = await BonusRecord.aggregate([
+            {
+                $group: {
+                    _id: null,
+                    totalPartnerBonus: { $sum: { $toDouble: { $ifNull: ['$partnerBonusStorage', '0'] } } }
+                }
+            }
+        ]);
+
+        const distributedAmount = new Decimal(agg[0]?.totalPartnerBonus || 0);
+        const remainingPool = Decimal.max(0, totalAllocation.minus(distributedAmount));
+        const usedPercent = totalAllocation.gt(0)
+            ? distributedAmount.div(totalAllocation).mul(100).toNumber()
+            : 0;
+
+        return res.json({
+            success: true,
+            data: {
+                partnerPoolAddress: SYSTEM_TOKEN_POOLS.PARTNER_POOL.walletAddress,
+                totalAllocation: totalAllocation.toFixed(8),
+                distributedAmount: distributedAmount.toFixed(8),
+                remainingPool: remainingPool.toFixed(8),
+                usedPercent: Number(usedPercent.toFixed(6)),
+                bonusRatePercent: Number((policy.bonusRate * 100).toFixed(2))
+            }
+        });
+    } catch (error: any) {
+        console.error('[Partner Pool Stats Error]:', error);
+        return res.status(500).json({ success: false, message: '파트너 풀 통계 조회 실패: ' + error.message });
     }
 });
 

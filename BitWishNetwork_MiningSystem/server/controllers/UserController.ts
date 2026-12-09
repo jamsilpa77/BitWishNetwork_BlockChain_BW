@@ -431,12 +431,16 @@ export class UserController {
 
                 const baseRate = new Decimal(updatedMiningState.currentBaseRate || '0.25');
                 const attendanceRate = updatedMiningState.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                const partnerRate = updatedMiningState.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                const partnerRate = (updatedMiningState.partnerStatus === 'REGISTERED' || updatedMiningState.partnerStatus === 'APPROVED')
+                    ? new Decimal(updatedMiningState.partnerBonusRate || '0.3')
+                    : new Decimal(0);
+                const extensionRate = new Decimal(updatedMiningState.extensionBonusRate || '0');
 
                 updatedMiningState.currentTotalRate = baseRate
                     .mul(new Decimal(1).plus(attendanceRate))
                     .mul(new Decimal(1).plus(newReferralRate))
                     .mul(new Decimal(1).plus(partnerRate))
+                    .mul(new Decimal(1).plus(extensionRate))
                     .toString();
 
                 await updatedMiningState.save();
@@ -468,13 +472,17 @@ export class UserController {
                 }
                 const baseRate = new Decimal(newUserMiningState.currentBaseRate || '0.25');
                 const attendanceRate = newUserMiningState.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                const partnerRate = newUserMiningState.partnerStatus === 'REGISTERED' ? new Decimal(1.25) : new Decimal(0);
+                const partnerRate = (newUserMiningState.partnerStatus === 'REGISTERED' || newUserMiningState.partnerStatus === 'APPROVED')
+                    ? new Decimal(newUserMiningState.partnerBonusRate || '0.3')
+                    : new Decimal(0);
                 const refRate = new Decimal(newUserMiningState.referralBonusRate || '0');
+                const extensionRate = new Decimal(newUserMiningState.extensionBonusRate || '0');
 
                 newUserMiningState.currentTotalRate = baseRate
                     .mul(new Decimal(1).plus(attendanceRate))
                     .mul(new Decimal(1).plus(refRate))
                     .mul(new Decimal(1).plus(partnerRate))
+                    .mul(new Decimal(1).plus(extensionRate))
                     .toString();
             }
             await newUserMiningState.save();

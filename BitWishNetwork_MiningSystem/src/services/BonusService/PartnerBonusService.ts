@@ -198,7 +198,7 @@ export class PartnerBonusService {
         userPartnerStatus.approvalDate = approved ? reviewedAt : null;
 
         if (approved) {
-          userPartnerStatus.bonusRate = PARTNER_BONUS_RATE; // 125% 보너스 적용
+          userPartnerStatus.bonusRate = PARTNER_BONUS_RATE; // 30% 보너스 적용
         }
       }
 
