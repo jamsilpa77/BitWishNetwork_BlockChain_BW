@@ -143,7 +143,7 @@ router.get('/latest', async (req, res) => {
         const transactions = await Transaction.find(filter)
             .sort({ timestamp: -1 })
             .limit(50)
-            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs network timestamp status -_id');
+            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs network timestamp status type -_id');
 
         return res.status(200).json({
             success: true,

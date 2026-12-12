@@ -178,6 +178,8 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
         next: { ko: '다음 ▶', en: 'Next ▶', ja: '次へ ▶', zh: '下一页 ▶' },
         sentBadge: { ko: '↑ 송금', en: '↑ SENT', ja: '↑ 送金', zh: '↑ 转出' },
         receivedBadge: { ko: '↓ 수신', en: '↓ RECEIVED', ja: '↓ 受取', zh: '↓ 转入' },
+        faucetBadge: { ko: '🎁 Faucet 지급', en: '🎁 Faucet', ja: '🎁 Faucet 支給', zh: '🎁 Faucet 发放' },
+        faucetSender: { ko: 'BitWish Testnet Faucet', en: 'BitWish Testnet Faucet', ja: 'BitWish Testnet Faucet', zh: 'BitWish Testnet Faucet' },
         totalUnit: { ko: '건', en: 'records', ja: '件', zh: '条' }
     };
     const htt = (key: string) => txHistoryDict[key]?.[currentLanguage] || txHistoryDict[key]?.['en'] || key;
@@ -574,8 +576,15 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                     ...prev,
                     testnetAvailableBalance: new Decimal(result.testnetAvailableBalance || '100')
                 }));
-                setFaucetMessage(nt('faucetSuccess'));
+                setFaucetMessage(result.message || nt('faucetSuccess'));
+                fetchWalletTxHistory(1, txHistoryDirection, 'TESTNET');
             } else {
+                if (result.testnetAvailableBalance) {
+                    setWalletData(prev => ({
+                        ...prev,
+                        testnetAvailableBalance: new Decimal(result.testnetAvailableBalance)
+                    }));
+                }
                 setFaucetMessage(result.message || nt('faucetFail'));
             }
         } catch {
@@ -1000,10 +1009,13 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                             <tr><td colSpan={7} style={{ padding: '36px', color: '#64748B' }}>{htt('loading')}</td></tr>
                                         ) : txHistoryList.length > 0 ? (
                                             txHistoryList.map((tx: any, idx: number) => {
-                                                const isSent = tx.direction === 'SENT';
+                                                const isFaucet = tx.type === 'FAUCET' || tx.senderAddress === 'BITWISH_TESTNET_FAUCET';
+                                                const isSent = !isFaucet && tx.direction === 'SENT';
                                                 const unit = activeNetwork === 'TESTNET' ? 'Test-BW' : 'BW';
                                                 const cp = tx.counterpartyAddress || '-';
-                                                const shortCp = cp.length > 14 ? `${cp.substring(0, 6)}...${cp.substring(cp.length - 6)}` : cp;
+                                                const shortCp = isFaucet
+                                                    ? htt('faucetSender')
+                                                    : (cp.length > 14 ? `${cp.substring(0, 6)}...${cp.substring(cp.length - 6)}` : cp);
                                                 const shortHash = tx.txHash ? `${tx.txHash.substring(0, 8)}...${tx.txHash.substring(tx.txHash.length - 6)}` : '-';
                                                 const amtFormatted = Number(tx.amountStr || tx.amount || 0).toFixed(4);
                                                 const feeFormatted = Number(tx.feeStr || tx.fee || 0).toFixed(4);
@@ -1018,15 +1030,15 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                                                 padding: '3px 7px',
                                                                 borderRadius: '6px',
                                                                 fontWeight: 700,
-                                                                backgroundColor: isSent ? '#FEE2E2' : '#DCFCE7',
-                                                                color: isSent ? '#B91C1C' : '#15803D'
+                                                                backgroundColor: isFaucet ? '#F3E8FF' : (isSent ? '#FEE2E2' : '#DCFCE7'),
+                                                                color: isFaucet ? '#7E22CE' : (isSent ? '#B91C1C' : '#15803D')
                                                             }}>
-                                                                {isSent ? htt('sentBadge') : htt('receivedBadge')}
+                                                                {isFaucet ? htt('faucetBadge') : (isSent ? htt('sentBadge') : htt('receivedBadge'))}
                                                             </span>
                                                         </td>
-                                                        <td style={{ padding: '10px 8px', whiteSpace: 'nowrap', fontFamily: 'monospace', color: '#1E293B' }}>
+                                                        <td style={{ padding: '10px 8px', whiteSpace: 'nowrap', fontFamily: isFaucet ? 'inherit' : 'monospace', color: isFaucet ? '#6D28D9' : '#1E293B', fontWeight: isFaucet ? 600 : 400 }}>
                                                             <span>{shortCp}</span>
-                                                            {cp !== '-' && (
+                                                            {!isFaucet && cp !== '-' && (
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => { navigator.clipboard.writeText(cp); alert(htt('copied')); }}

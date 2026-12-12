@@ -43,11 +43,11 @@ flowchart TD
 
 | 컬렉션 명칭 | 처리 구분 | 필수 작업 내용 및 삭제 사유 |
 | :--- | :---: | :--- |
-| **`users`** | 🗑️ **필수 삭제** | 생성된 테스트 지갑 주소, 니모닉 해시, 추천인 코드 목록 완전 초기화. |
+| **`users`** | 🗑️ **필수 삭제** | 생성된 테스트 지갑 주소, 니모닉 해시, 추천인 코드, 테스트넷 잔액(`testnetAvailableBalance`) 목록 완전 초기화. *(서버 재기동 시 5대 시스템 지갑만 자동 복원)* |
 | **`miningstates`** | 🗑️ **필수 삭제** | 유저별 실시간 누적 채굴량, 채굴 시작 시각, 현재 채굴률 장부 완전 초기화. |
 | **`bonusrecords`** | 🗑️ **필수 삭제** | 추천인 보너스 2% 누적 장부 및 1 BW 추천 가입 보상 내역 완전 초기화. |
 | **`monthlysettlements`** | 🗑️ **필수 삭제** | 과거 월말 확정 정산 및 타임락 잠금 장부 기록 완전 초기화. |
-| **`transactions`** | 🗑️ **필수 삭제** | 지갑 간 P2P 내부 송금 트랜잭션 기록 완전 초기화. |
+| **`transactions`** | 🗑️ **필수 삭제** | 메인넷 P2P 송금·수수료 분할·1:1 마그 에어드롭(`MAINNET`) 및 테스트넷 모의 이체(`TESTNET`) 장부 완전 초기화. *(테스트넷만 지우려면 `{ network: 'TESTNET' }` 조건만 삭제)* |
 | **`partnerapplications`** | 🗑️ **필수 삭제** | 테스트용 가맹점 등록 신청 건 완전 초기화. |
 
 ---
@@ -57,7 +57,7 @@ flowchart TD
 
 | 컬렉션 명칭 | 처리 구분 | 영구 보존 및 보호 사유 |
 | :--- | :---: | :--- |
-| **`systemconfigs`** | 🛡️ **절대 보존** | **반감기 정책(`halving_policy`) 및 확장프로그램 베타 종료 예약(`extension_policy`), KYC 공고 기간 영구 보관함.**<br>※ 이 컬렉션을 삭제하면 관리자 설정이 모두 초기값으로 리셋됩니다! |
+| **`systemconfigs`** | 🛡️ **절대 보존** | **반감기 정책(`halving_policy`), 확장프로그램 베타 종료 예약(`extension_policy`), KYC 공고 기간, 재단 최종 이관 게이트(`global_migration_status`), 수수료 정책 영구 보관함.**<br>※ 이 컬렉션을 삭제하면 관리자 설정이 모두 초기값으로 리셋됩니다! |
 | **`bwbannedwords`** | 🛡️ **절대 보존** | **커뮤니티 불법/비속어 차단 금칙어 사전.**<br>시스템 보안 자산이므로 삭제 시 욕설 필터링 엔진이 마비됩니다. |
 
 ---
@@ -79,14 +79,15 @@ flowchart TD
 
 > **💡 가장 간편한 방법**: `bitwish_network` DB는 컬렉션을 일일이 지울 필요 없이 **데이터베이스 이름(`bitwish_network`) 우측의 휴지통(Drop Database) 아이콘을 눌러 통째로 삭제**하시면 됩니다.
 
-서버가 재기동될 때 아래 **4개 컬렉션이 210억 개 제네시스 블록(#0) 상태로 1초 만에 자동 재생성**됩니다:
+서버가 재기동될 때 현재 실제 사용되는 아래 **3개 컬렉션이 210억 개 제네시스 블록(#0) 상태로 1초 만에 자동 재생성**됩니다:
 
 | 컬렉션 명칭 | 처리 구분 | 서버 재기동 시 자동 재생성 내용 |
 | :--- | :---: | :--- |
 | **`accounts`** | 🗑️ **통째 Drop** | 3대 코어 풀 계정(총 210억 BW: Miner 65%, Partner 15%, Foundation 20%) 자동 재생성 |
 | **`blocks`** | 🗑️ **통째 Drop** | 제네시스 블록(#0, 블록 수 1개)으로 깨끗하게 자동 생성 |
 | **`blocktransactions`**| 🗑️ **통째 Drop** | 제네시스 발행 트랜잭션으로 자동 초기화 |
-| **`network_stats`** | 🗑️ **통째 Drop** | 블록 높이 0, 총 블록 1개 통계로 자동 재구성 |
+
+> ※ **참고 (현행화 반영)**: 과거 지침서에 기재되었던 `network_stats` 컬렉션은 **2대 수수료 금고 원장(`SystemWalletService`) 직결 구조로 대체되어 현재 사용하지 않으며, Compass상에도 3개 컬렉션(`accounts`, `blocks`, `blocktransactions`)만 존재하면 정상**입니다.
 
 ---
 
@@ -171,3 +172,16 @@ Server restarted at ...
   }
   ```
 * `users` 컬렉션 역시 `isSystemWallet: true` 문서는 삭제 대상에서 제외하는 것을 원칙으로 합니다.
+
+---
+
+## 5. 🛡️ [현행화 추가] 정상 Compass DB 목록 및 `.env` 연결 오기재 재발 방지 수칙
+
+1. **정상 MongoDB Compass 데이터베이스는 반드시 아래 2개만 존재해야 합니다.**
+   * `bitwish_mining` (13개 컬렉션)
+   * `bitwish_network` (3개 컬렉션: `accounts`, `blocks`, `blocktransactions`)
+2. **로컬 `.env` DB 이름 고정 확인**:
+   * `BitWishNetwork_MiningSystem\.env`의 `MONGO_URI`는 반드시 **`mongodb://localhost:27017/bitwish_mining`** 이어야 합니다.
+   * 다른 이름(예: `bitwish_local`)으로 설정되어 서버가 1회라도 접속하면 MongoDB가 빈 DB를 자동 생성하여 기존 채굴·블록·테스트-BW 내역이 사라진 것처럼 보이므로, 리셋 또는 서버 재기동 전 반드시 확인합니다.
+3. **테스트넷(`TESTNET`) 내역만 단독 초기화하고 싶을 때**:
+   * `transactions` 컬렉션을 Drop하지 않고 Compass 필터에서 `{ network: 'TESTNET' }` 조건의 문서만 삭제합니다. (메인넷 실자산 및 6:4 수수료 금고 내역은 100% 보존됨)

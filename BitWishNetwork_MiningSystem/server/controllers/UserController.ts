@@ -9,6 +9,7 @@
  */
 
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import User from '../models/User';
 import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
@@ -22,6 +23,48 @@ import { migrationAirdropService } from '../services/MigrationAirdropService';
 export class UserController {
 
     /**
+     * [공정 1 정합] 테스트넷 초기 지급(GENESIS / AUTOSEED) 원장 기록 헬퍼
+     * - 중복 생성 원천 차단 (동일 지갑의 초기 FAUCET 기록이 이미 있으면 스킵)
+     * - 메인넷 실자산(availableBalance)과는 network: 'TESTNET' 조건으로 100% 격리
+     */
+    private async recordInitialTestnetFaucetTx(walletAddress: string, amountStr: string, reason: 'GENESIS' | 'AUTOSEED'): Promise<void> {
+        try {
+            const cleanAddress = walletAddress.trim();
+            const escaped = cleanAddress.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const existing = await Transaction.findOne({
+                recipientAddress: new RegExp('^' + escaped + '$', 'i'),
+                senderAddress: 'BITWISH_TESTNET_FAUCET',
+                network: 'TESTNET',
+                type: 'FAUCET'
+            });
+            if (existing) return;
+
+            const amtDec = new Decimal(amountStr || '100');
+            const txHash = '0x' + crypto.createHash('sha256')
+                .update(`TESTNET_${reason}_FAUCET:${cleanAddress.toUpperCase()}`)
+                .digest('hex');
+
+            await Transaction.create({
+                txHash,
+                senderAddress: 'BITWISH_TESTNET_FAUCET',
+                recipientAddress: cleanAddress,
+                amount: parseFloat(amtDec.toFixed(8)),
+                amountStr: amtDec.toFixed(50),
+                fee: 0,
+                feeStr: '0.00000000000000000000000000000000000000000000000000',
+                executionTimeMs: 0,
+                type: 'FAUCET',
+                network: 'TESTNET',
+                status: 'SUCCESS',
+                isFeeSplit: false,
+                timestamp: new Date()
+            });
+        } catch (faucetTxErr) {
+            console.warn('[UserController] 초기 Testnet Faucet 원장 기록 경고:', faucetTxErr);
+        }
+    }
+
+    /**
      * [공정 1 수복] 사용자 지갑 50자리 초정밀 회계 정산 엔진
      * - MonthlySettlement UNLOCKED / MIGRATED 전수 합산
      * - Transaction 입출금 합산 차감/가산
@@ -31,15 +74,16 @@ export class UserController {
         const cleanAddress = walletAddress.trim();
         const addressRegex = new RegExp('^' + cleanAddress + '$', 'i');
 
-        // 1. 유저 조회 및 기존 유저 테스트넷 잔액 자동 시딩 (Auto-Seed 100 Test-BW)
+        // 1. 유저 조회 및 기존 유저 테스트넷 잔액 자동 시딩 (Auto-Seed 100 Test-BW + 원장 기록)
         const user = await User.findOne({ walletAddress: addressRegex });
         const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
-        if (user && (user.testnetAvailableBalance === undefined || user.testnetAvailableBalance === null || user.testnetAvailableBalance === '')) {
+        if (user && !user.isSystemWallet && (user.testnetAvailableBalance === undefined || user.testnetAvailableBalance === null || user.testnetAvailableBalance === '')) {
             await User.updateOne(
                 { _id: user._id },
                 { $set: { testnetAvailableBalance: DEFAULT_TESTNET_BALANCE } }
             );
             user.testnetAvailableBalance = DEFAULT_TESTNET_BALANCE;
+            await this.recordInitialTestnetFaucetTx(user.walletAddress, DEFAULT_TESTNET_BALANCE, 'AUTOSEED');
         }
 
         // 2. 15일 만료 타임락 즉시 점검 (KYC 승인자 한정, 기준일: max(settledAt, kycVerifiedDate))
@@ -264,6 +308,10 @@ export class UserController {
             }
 
             console.log(`[REGISTER] User saved (NEW)`);
+
+            // [공정 1 정합] 신규 지갑 생성 시 기본 지급된 100 Test-BW 내역을 테스트넷 원장에 영구 기록
+            const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
+            await this.recordInitialTestnetFaucetTx(walletAddress, DEFAULT_TESTNET_BALANCE, 'GENESIS');
 
             // 3. 마이닝 상태 초기화 (역시 upsert로 중복 방지)
             await MiningState.findOneAndUpdate(

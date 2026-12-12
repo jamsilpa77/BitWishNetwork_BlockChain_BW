@@ -1,6 +1,11 @@
 import express from 'express';
+import crypto from 'crypto';
+import Decimal from 'decimal.js';
 import { userController } from '../controllers/UserController';
 import User from '../models/User'; // [추가] 추천 코드 DB 저장을 위한 모델 임포트
+import { Transaction } from '../models/Transaction';
+
+Decimal.set({ precision: 50 });
 
 const router = express.Router();
 
@@ -14,10 +19,14 @@ router.post('/login', (req, res) => userController.login(req, res));
 router.get('/status/:walletAddress', (req, res) => userController.getUserStatus(req, res));
 
 /**
- * [공정 3-2] POST /api/user/testnet/faucet
- * 테스트넷 전용 100 Test-BW 무료 리필 Faucet API (메인넷 실자산과 100% 격리)
+ * [공정 3-2 & 공정 1 정합] POST /api/user/testnet/faucet
+ * 테스트넷 전용 100 Test-BW 부족분 보충형 Faucet API (메인넷 실자산과 100% 격리)
+ * - 현재 잔액이 100 미만일 때만 부족분을 보충하여 100.00000000 Test-BW로 채움
+ * - 이미 100 이상 보유 시 역감소/덮어쓰기 차단 및 안내 반환
+ * - 보충 내역을 Transaction 컬렉션(type: 'FAUCET', network: 'TESTNET')에 영구 기록
  */
 router.post('/testnet/faucet', async (req, res) => {
+    const startTime = Date.now();
     try {
         const { walletAddress } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {
@@ -33,16 +42,54 @@ router.post('/testnet/faucet', async (req, res) => {
             return res.status(403).json({ success: false, message: '시스템 금고 지갑에는 Faucet을 사용할 수 없습니다.' });
         }
 
-        const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
-        user.testnetAvailableBalance = DEFAULT_TESTNET_BALANCE;
+        const TARGET_TESTNET_DEC = new Decimal('100');
+        const TARGET_TESTNET_BALANCE = TARGET_TESTNET_DEC.toFixed(50);
+        const currentTestnetDec = new Decimal(user.testnetAvailableBalance || '0');
+
+        // 방식 A (부족분 보충형): 이미 100 Test-BW 이상 보유 시 역감소/덮어쓰기 원천 차단
+        if (currentTestnetDec.gte(TARGET_TESTNET_DEC)) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'TESTNET_BALANCE_SUFFICIENT',
+                message: `이미 테스트넷 가용 금액이 100 Test-BW 이상입니다. (현재 보유: ${currentTestnetDec.toFixed(8)} Test-BW)`,
+                testnetAvailableBalance: currentTestnetDec.toFixed(50)
+            });
+        }
+
+        const refillDec = TARGET_TESTNET_DEC.minus(currentTestnetDec);
+        const refillStr = refillDec.toFixed(50);
+        const zeroFeeStr = '0.00000000000000000000000000000000000000000000000000';
+        const txHash = '0x' + crypto.randomBytes(32).toString('hex');
+        const now = new Date();
+        const executionTimeMs = Math.max(1, Date.now() - startTime);
+
+        user.testnetAvailableBalance = TARGET_TESTNET_BALANCE;
         await user.save();
 
-        console.log(`[Testnet Faucet] 🧪 ${cleanAddress} 테스트넷 잔액 100.00000000 Test-BW 리셋 충전 완료`);
+        await Transaction.create({
+            txHash,
+            senderAddress: 'BITWISH_TESTNET_FAUCET',
+            recipientAddress: user.walletAddress.trim(),
+            amount: parseFloat(refillDec.toFixed(8)),
+            amountStr: refillStr,
+            fee: 0,
+            feeStr: zeroFeeStr,
+            executionTimeMs,
+            type: 'FAUCET',
+            network: 'TESTNET',
+            status: 'SUCCESS',
+            isFeeSplit: false,
+            timestamp: now
+        });
+
+        console.log(`[Testnet Faucet] 🧪 ${cleanAddress} 부족분 +${refillDec.toFixed(8)} Test-BW 보충 완료 (잔액: 100.00000000 Test-BW, txHash=${txHash})`);
 
         return res.status(200).json({
             success: true,
-            message: '테스트넷 잔액이 100.00000000 Test-BW로 충전되었습니다.',
-            testnetAvailableBalance: DEFAULT_TESTNET_BALANCE
+            message: `✅ ${refillDec.toFixed(8)} Test-BW가 보충되었습니다. (현재 잔액: 100.00000000 Test-BW)`,
+            refilledAmount: refillStr,
+            txHash,
+            testnetAvailableBalance: TARGET_TESTNET_BALANCE
         });
     } catch (error: any) {
         console.error('[Testnet Faucet Error]:', error);
