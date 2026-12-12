@@ -4,6 +4,7 @@ import { splitFee64 } from '../utils/decimalUtil';
 import Decimal from 'decimal.js';
 import { feeDistributionEngine } from './FeeDistributionEngine';
 import Transaction from '../models/Transaction';
+import { multiValidatorConsensusService } from './MultiValidatorConsensusService';
 
 export interface BlockMiningResult {
     success: boolean;
@@ -469,13 +470,38 @@ export class BlockMiningService {
             const blockHeight = sealedBlock.header.blockHeight;
             const blockHash = sealedBlock.hash || sealedBlock.calculateHash();
             const merkleRoot = sealedBlock.header.merkleRoot;
+            const expectedPrevHash = lastBlock ? (lastBlock.hash || lastBlock.data?.hash || '0'.repeat(64)) : '0'.repeat(64);
+            const computedMerkle = typeof sealedBlock.calculateMerkleRoot === 'function' ? sealedBlock.calculateMerkleRoot() : merkleRoot;
 
-            // 3. bitwish_network.blocks 컬렉션에 물리 블록 영구 적재
+            // [공정 5] 다중 검증 노드(2/3 BFT) 교차 검증 및 합의 서명 수집
+            const consensus = multiValidatorConsensusService.attestAndFinalizeBlock({
+                blockHeight,
+                blockHash,
+                previousHash: sealedBlock.header.previousHash,
+                expectedPreviousHash: expectedPrevHash,
+                merkleRoot,
+                computedMerkleRoot: computedMerkle,
+                transactions: sealedBlock.transactions || []
+            });
+
+            if (!consensus.quorumMet) {
+                console.error(`❌ [공정 5 합의 거부] 블록 #${blockHeight} 정족수 미달 (${consensus.approvedCount}/${consensus.totalValidators}, 필요: ${consensus.quorumRequired})`, consensus.errors);
+                return;
+            }
+
+            // 3. bitwish_network.blocks 컬렉션에 물리 블록 + 2/3 다중 검증 노드 합의 증명 영구 적재
             await networkDb.collection('blocks').replaceOne(
                 { blockHeight },
                 {
                     blockHeight,
                     data: typeof sealedBlock.toJSON === 'function' ? sealedBlock.toJSON() : sealedBlock,
+                    consensus: {
+                        finalityStatus: consensus.finalityStatus,
+                        quorumRequired: consensus.quorumRequired,
+                        approvedCount: consensus.approvedCount,
+                        totalValidators: consensus.totalValidators,
+                        validatorAttestations: consensus.validatorAttestations
+                    },
                     timestamp: Date.now()
                 },
                 { upsert: true }

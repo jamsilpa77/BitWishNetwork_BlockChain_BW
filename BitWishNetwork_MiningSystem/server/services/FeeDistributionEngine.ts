@@ -11,7 +11,7 @@ import { Transaction, ITransaction, IFeeDistribution } from '../models/Transacti
 import { SYSTEM_TREASURY_WALLETS, isSystemWalletAddress } from '../constants/SystemWallets';
 import { userController } from '../controllers/UserController';
 import User from '../models/User';
-import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy } from '../models/SystemConfig';
+import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy, getNetworkPhasePolicy } from '../models/SystemConfig';
 import { buildCanonicalTransferPayload, verifyPayloadSignature } from '../utils/signingVerifier';
 
 // 50자리 초정밀 연산 강제
@@ -183,8 +183,21 @@ export class FeeDistributionEngine {
             );
         }
 
-        // [공정 5 - 2/3/4단계] MAINNET 전용 보안 관문 강제 집행 (TESTNET은 조건부 면제)
+        // [공정 5 - 2/3/4단계] MAINNET 전용 보안 관문 및 폐쇄형 방화벽(Enclosed Mainnet Guard) 강제 집행
         if (targetNetwork === 'MAINNET') {
+            const networkPhasePolicy = await getNetworkPhasePolicy();
+            if (networkPhasePolicy.networkMode === 'ENCLOSED_MAINNET' && !networkPhasePolicy.allowExternalBridge) {
+                if (!senderUser.isKycVerified || !recipientUser.isKycVerified) {
+                    throw new TransferSecurityError(
+                        !senderUser.isKycVerified ? 'KYC_REQUIRED_SENDER' : 'KYC_REQUIRED_RECIPIENT',
+                        403,
+                        !senderUser.isKycVerified
+                            ? '폐쇄형 메인넷 방화벽 정책: 송신자 KYC 인증이 완료되어야 메인넷 P2P 송금을 이용할 수 있습니다.'
+                            : '폐쇄형 메인넷 방화벽 정책: 수신자 지갑이 KYC 인증을 완료해야 메인넷 P2P 송금을 받을 수 있습니다.'
+                    );
+                }
+            }
+
             // 3단계: 송·수신자 KYC 승인 검증
             if (!senderUser.isKycVerified) {
                 throw new TransferSecurityError(

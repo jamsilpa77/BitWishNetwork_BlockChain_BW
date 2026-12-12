@@ -419,4 +419,67 @@ export async function savePartnerPolicy(
     };
 }
 
+/**
+ * [공정 5] 폐쇄형 메인넷 / 개방형 메인넷 네트워크 위상 및 방화벽 정책
+ */
+export interface INetworkPhasePolicy {
+    networkMode: 'ENCLOSED_MAINNET' | 'OPEN_MAINNET';
+    allowExternalBridge: boolean;      // false: 외부 거래소·비인가 브릿지 출금 전면 차단
+    requireKycForAllTransfers: boolean;
+    updatedAt?: Date;
+    updatedBy?: string;
+}
+
+const NETWORK_PHASE_POLICY_KEY = 'network_phase_policy';
+
+export const DEFAULT_NETWORK_PHASE_POLICY: INetworkPhasePolicy = {
+    networkMode: 'ENCLOSED_MAINNET',
+    allowExternalBridge: false,
+    requireKycForAllTransfers: true
+};
+
+export async function getNetworkPhasePolicy(): Promise<INetworkPhasePolicy> {
+    try {
+        const configDoc = await SystemConfig.findOne({ key: NETWORK_PHASE_POLICY_KEY });
+        if (!configDoc || !configDoc.value) {
+            return { ...DEFAULT_NETWORK_PHASE_POLICY };
+        }
+        return {
+            ...DEFAULT_NETWORK_PHASE_POLICY,
+            ...configDoc.value,
+            updatedAt: configDoc.updatedAt
+        };
+    } catch (err) {
+        console.error('[SystemConfig] 네트워크 위상 정책 조회 실패 (폐쇄형 기본값 적용):', err);
+        return { ...DEFAULT_NETWORK_PHASE_POLICY };
+    }
+}
+
+export async function saveNetworkPhasePolicy(
+    config: Partial<INetworkPhasePolicy>,
+    adminEmail: string = 'salmani1@naver.com'
+): Promise<INetworkPhasePolicy> {
+    const current = await getNetworkPhasePolicy();
+    const updatedValue: INetworkPhasePolicy = {
+        ...current,
+        ...config,
+        updatedBy: adminEmail
+    };
+
+    const doc = await SystemConfig.findOneAndUpdate(
+        { key: NETWORK_PHASE_POLICY_KEY },
+        {
+            key: NETWORK_PHASE_POLICY_KEY,
+            value: updatedValue,
+            updatedAt: new Date()
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return {
+        ...updatedValue,
+        updatedAt: doc.updatedAt
+    };
+}
+
 export default SystemConfig;
