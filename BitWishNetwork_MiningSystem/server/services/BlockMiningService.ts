@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { splitFee64 } from '../utils/decimalUtil';
 import Decimal from 'decimal.js';
 import { feeDistributionEngine } from './FeeDistributionEngine';
+import Transaction from '../models/Transaction';
 
 export interface BlockMiningResult {
     success: boolean;
@@ -34,8 +35,10 @@ export class BlockMiningService {
             const _networkDb = mongoose.connection.useDb('bitwish_network');
             const _miningDb = mongoose.connection.useDb('bitwish_mining');// [원자적 동기화 락] 동시성 가입 폭주 시 중복 syncGlobalBlocks() 난사 원천 차단 Mutex Lock
 
-            // [가드 1] 현재 DB 물리 블록 수 조회
-            const _currentBlockCount = await _networkDb.collection('blocks').countDocuments({});
+            // [가드 1] 현재 DB 물리 블록 수 조회 (P2P/마그 실링 전용 블록 제외 — 채굴 1:1 발행량 가드 보존)
+            const _currentBlockCount = await _networkDb.collection('blocks').countDocuments({
+                'data.header.validator': { $ne: 'BITWISH_P2P_SEALER' }
+            });
 
             // [가드 2] 실시간 참값 총 발행량 산출 (stats.ts / auditAndSyncGlobalBlocks와 동일 공식)
             // 2-1. MiningState 채굴 누적 합계
@@ -407,6 +410,101 @@ export class BlockMiningService {
         } catch (error) {
             console.error('❌ [공정 3] 개인 채굴 증명 기록 저장 중 오류:', error);
             return 0;
+        }
+    }
+
+    private static isSealingRunning: boolean = false;
+
+    /**
+     * [공정 3] 대기 중인 메인넷 P2P·수수료 분할·1:1 마그 에어드롭 트랜잭션을
+     * BitWishBlockchain 코어 블록(blockHeight, blockHash, merkleRoot)에 영구 봉인하고
+     * Transaction.status 를 PENDING -> SUCCESS 로 확정
+     */
+    public static async sealPendingOnChainTransactions(): Promise<void> {
+        if (this.isSealingRunning) return;
+        this.isSealingRunning = true;
+        try {
+            const bwChainCore = (global as any).bwChainCore || require('../index').bwChainCore;
+            if (!bwChainCore || !bwChainCore.isInitialized) return;
+
+            // 1. 서버 재기동 크래시 복구: DB에 PENDING으로 남은 MAINNET 트랜잭션을 코어 큐에 재적재
+            const pendingDocs = await Transaction.find({
+                network: 'MAINNET',
+                status: 'PENDING'
+            }).sort({ timestamp: 1 }).limit(100);
+
+            if (pendingDocs.length === 0 && (!bwChainCore.pendingTransactions || bwChainCore.pendingTransactions.length === 0)) {
+                return;
+            }
+
+            for (const doc of pendingDocs) {
+                bwChainCore.enqueueVerifiedTransaction({
+                    txHash: doc.txHash,
+                    from: doc.senderAddress,
+                    to: doc.recipientAddress,
+                    amount: doc.amountStr || String(doc.amount || '0'),
+                    fee: doc.feeStr || String(doc.fee || '0'),
+                    nonce: typeof doc.nonce === 'number' ? doc.nonce : 0,
+                    signature: doc.signature,
+                    type: doc.type || 'TRANSFER',
+                    timestamp: doc.timestamp ? new Date(doc.timestamp).getTime() : Date.now()
+                });
+            }
+
+            if (!bwChainCore.pendingTransactions || bwChainCore.pendingTransactions.length === 0) {
+                return;
+            }
+
+            // 2. DB 최고 블록 높이 동기화 후 머클 루트 기반 블록 봉인 실행
+            const networkDb = mongoose.connection.useDb('bitwish_network');
+            const lastBlock = await networkDb.collection('blocks').findOne({}, { sort: { blockHeight: -1 } });
+            const maxDbHeight = lastBlock ? (lastBlock.blockHeight || lastBlock.data?.header?.blockHeight || 0) : 0;
+            if (maxDbHeight > (bwChainCore.currentBlockHeight || 0)) {
+                bwChainCore.currentBlockHeight = maxDbHeight;
+            }
+
+            const sealedBlock = await bwChainCore.sealPendingTransactionsBlock('BITWISH_P2P_SEALER');
+            if (!sealedBlock) return;
+
+            const blockHeight = sealedBlock.header.blockHeight;
+            const blockHash = sealedBlock.hash || sealedBlock.calculateHash();
+            const merkleRoot = sealedBlock.header.merkleRoot;
+
+            // 3. bitwish_network.blocks 컬렉션에 물리 블록 영구 적재
+            await networkDb.collection('blocks').replaceOne(
+                { blockHeight },
+                {
+                    blockHeight,
+                    data: typeof sealedBlock.toJSON === 'function' ? sealedBlock.toJSON() : sealedBlock,
+                    timestamp: Date.now()
+                },
+                { upsert: true }
+            );
+
+            // 4. 블록에 포함된 트랜잭션들 일괄 확정 (PENDING -> SUCCESS + blockHeight/blockHash/merkleRoot 각인)
+            const sealedHashes = (sealedBlock.transactions || [])
+                .map((t: any) => t.hash)
+                .filter((h: any): h is string => typeof h === 'string' && h.length > 0);
+
+            if (sealedHashes.length > 0) {
+                await Transaction.updateMany(
+                    { txHash: { $in: sealedHashes }, network: 'MAINNET' },
+                    {
+                        $set: {
+                            status: 'SUCCESS',
+                            blockHeight,
+                            blockHash,
+                            merkleRoot
+                        }
+                    }
+                );
+            }
+
+            console.log(`✅ [공정 3 온체인 확정] 블록 #${blockHeight} 봉인 완료 (${sealedHashes.length}건 SUCCESS 확정, blockHash=${String(blockHash).substring(0, 16)}...)`);
+        } catch (err) {
+            console.error('❌ [공정 3 온체인 블록 실링 오류]:', err);
+        } finally {
+            this.isSealingRunning = false;
         }
     }
 

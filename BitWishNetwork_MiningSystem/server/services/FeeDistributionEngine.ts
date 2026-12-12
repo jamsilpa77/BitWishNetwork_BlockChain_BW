@@ -426,6 +426,8 @@ export class FeeDistributionEngine {
         // 4. 원자적 트랜잭션 레코드 다중 생성 및 저장 (단일 save + 실패 시 보상 롤백 보장)
         const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
 
+        const initialMainnetStatus: 'PENDING' | 'SUCCESS' = (global as any).bwChainCore?.isInitialized ? 'PENDING' : 'SUCCESS';
+
         // 4-1. 메인 P2P 전송 트랜잭션 (송신자 -> 수신자)
         const mainTx = new Transaction({
             txHash,
@@ -437,7 +439,10 @@ export class FeeDistributionEngine {
             feeStr: feeCalculation.totalFee,
             feeDistribution: feeDistributionData,
             executionTimeMs,
-            status: 'SUCCESS',
+            status: initialMainnetStatus,
+            nonce: parsedNonce,
+            signature: cleanSignature,
+            signingPublicKey: senderUser.signingPublicKey,
             network: 'MAINNET',
             timestamp: now
         });
@@ -451,7 +456,8 @@ export class FeeDistributionEngine {
             amountStr: feeCalculation.ecosystemFee,
             fee: 0,
             feeStr: '0.00000000000000000000000000000000000000000000000000',
-            status: 'SUCCESS',
+            status: initialMainnetStatus,
+            nonce: parsedNonce,
             network: 'MAINNET',
             timestamp: now,
             isFeeSplit: true
@@ -466,7 +472,8 @@ export class FeeDistributionEngine {
             amountStr: feeCalculation.devFee,
             fee: 0,
             feeStr: '0.00000000000000000000000000000000000000000000000000',
-            status: 'SUCCESS',
+            status: initialMainnetStatus,
+            nonce: parsedNonce,
             network: 'MAINNET',
             timestamp: now,
             isFeeSplit: true
@@ -525,6 +532,42 @@ export class FeeDistributionEngine {
                 { $set: { txNonce: parsedNonce } }
             ).catch(() => { });
             throw persistErr;
+        }
+
+        // [공정 3] bwChainCore 멤풀(pendingTransactions)에 메인 송금 + 6:4 수수료 분할 3건 동시 적재 (동일 블록 봉인 보장)
+        const bwChainCore = (global as any).bwChainCore;
+        if (bwChainCore && typeof bwChainCore.enqueueVerifiedTransaction === 'function') {
+            bwChainCore.enqueueVerifiedTransaction({
+                txHash,
+                from: cleanSender,
+                to: cleanRecipient,
+                amount: feeCalculation.amount,
+                fee: feeCalculation.totalFee,
+                nonce: parsedNonce,
+                signature: cleanSignature,
+                type: 'TRANSFER',
+                timestamp: now.getTime()
+            });
+            bwChainCore.enqueueVerifiedTransaction({
+                txHash: `${txHash}_FEE_ECO_60`,
+                from: cleanSender,
+                to: ecoWalletAddress,
+                amount: feeCalculation.ecosystemFee,
+                fee: '0',
+                nonce: parsedNonce,
+                type: 'FEE_SPLIT_ECO_60',
+                timestamp: now.getTime()
+            });
+            bwChainCore.enqueueVerifiedTransaction({
+                txHash: `${txHash}_FEE_DEV_40`,
+                from: cleanSender,
+                to: devWalletAddress,
+                amount: feeCalculation.devFee,
+                fee: '0',
+                nonce: parsedNonce,
+                type: 'FEE_SPLIT_DEV_40',
+                timestamp: now.getTime()
+            });
         }
 
         // 5. 거래 후 최종 잔액 실시간 재집계

@@ -32,6 +32,23 @@ export class SettlementWorker {
         this.initializeMonthlyHalvingSchedule();
         this.initializeExtensionBetaPatrol();
         this.initializeGlobalBlockHeartbeat();
+        this.initializeOnChainBlockSealer();
+    }
+
+    /**
+     * [공정 3] 온체인 트랜잭션 블록 봉인 스케줄러 (3초 주기)
+     * - bwChainCore 대기열(PENDING)의 메인넷 P2P·수수료 분할·1:1 마그 에어드롭을
+     *   실제 물리 블록(bitwish_network.blocks)에 머클 루트로 봉인하고 SUCCESS 확정
+     */
+    private initializeOnChainBlockSealer(): void {
+        console.log('⛓️ [SettlementWorker] 온체인 P2P·마그 블록 실링 엔진(3초 주기) 기동 완료');
+        setInterval(async () => {
+            try {
+                await BlockMiningService.sealPendingOnChainTransactions();
+            } catch (error) {
+                console.error('[OnChain Block Sealer Error]:', error);
+            }
+        }, 3000);
     }
 
     /**

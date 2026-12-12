@@ -91,6 +91,9 @@ export class MigrationAirdropService {
             const zeroFeeStr = '0.00000000000000000000000000000000000000000000000000';
             const execMs = Math.max(1, Date.now() - startTime);
 
+            const bwChainCore = (global as any).bwChainCore;
+            const isCoreActive = Boolean(bwChainCore && bwChainCore.isInitialized && typeof bwChainCore.enqueueVerifiedTransaction === 'function');
+
             // 2. Transaction 원장에 65% 커뮤니티 풀 -> 유저 지갑 1:1 에어드롭 영수증 기록
             await Transaction.create({
                 txHash,
@@ -103,10 +106,23 @@ export class MigrationAirdropService {
                 executionTimeMs: execMs,
                 type: 'MIGRATION_AIRDROP',
                 network: 'MAINNET',
-                status: 'SUCCESS',
+                status: isCoreActive ? 'PENDING' : 'SUCCESS',
                 isFeeSplit: false,
                 timestamp: now
             });
+
+            if (isCoreActive) {
+                bwChainCore.enqueueVerifiedTransaction({
+                    txHash,
+                    from: minerPool.walletAddress,
+                    to: lockedDoc.walletAddress.trim(),
+                    amount: amountStr,
+                    fee: zeroFeeStr,
+                    nonce: 0,
+                    type: 'MIGRATION_AIRDROP',
+                    timestamp: now.getTime()
+                });
+            }
 
             // 3. bitwish_network.accounts 의 BitWish-Miner-Pool 잔액 차감 및 유저 계정 1:1 가산
             try {

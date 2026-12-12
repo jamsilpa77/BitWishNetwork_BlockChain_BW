@@ -178,8 +178,9 @@ export class BitWishBlockchain extends EventEmitter {
         throw new Error('블록체인이 초기화되지 않았습니다');
       }
 
-      // 대기 중인 트랜잭션 가져오기
-      const blockTransactions = this.pendingTransactions.slice(0, BITWISH_NETWORK_CONFIG.MAX_TRANSACTIONS_PER_BLOCK);
+      // 대기 중인 트랜잭션 가져오기 (블록 편입 후 큐에서 제거)
+      const maxTxCount = BITWISH_NETWORK_CONFIG.MAX_TRANSACTIONS_PER_BLOCK;
+      const blockTransactions = this.pendingTransactions.splice(0, maxTxCount);
 
       // 마이닝 보상 트랜잭션 추가
       const blockReward = this.calculateBlockReward(this.currentBlockHeight + 1);
@@ -240,6 +241,116 @@ export class BitWishBlockchain extends EventEmitter {
       return newBlock;
     } catch (error) {
       console.error('블록 생성 오류:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * [공정 3] 외부(FeeDistributionEngine / MigrationAirdropService)에서 서명·잔액 검증을 마친
+   * 온체인 트랜잭션을 블록체인 코어 대기열(pendingTransactions)에 편입
+   */
+  enqueueVerifiedTransaction(params: {
+    txHash: string;
+    from: string;
+    to: string;
+    amount: string;
+    fee?: string;
+    nonce?: number;
+    signature?: string;
+    type?: string;
+    timestamp?: number;
+    data?: string;
+  }): { success: boolean; error?: string } {
+    try {
+      if (!params.txHash) {
+        return { success: false, error: 'txHash가 필요합니다.' };
+      }
+      const alreadyQueued = this.pendingTransactions.some(t => t.hash === params.txHash);
+      if (alreadyQueued || this.transactions.has(params.txHash)) {
+        return { success: true };
+      }
+
+      const tx = new BitWishTransaction({
+        from: params.from,
+        to: params.to,
+        amount: params.amount,
+        gasLimit: BITWISH_NETWORK_CONFIG.GAS_LIMIT,
+        gasPrice: BITWISH_NETWORK_CONFIG.GAS_PRICE.toString(),
+        nonce: typeof params.nonce === 'number' ? params.nonce : 0,
+        data: params.data || '',
+        timestamp: params.timestamp || Date.now(),
+        type: params.type || BITWISH_TRANSACTION_CONFIG.TYPES.TRANSFER,
+        signature: params.signature
+      });
+      tx.hash = params.txHash;
+
+      this.pendingTransactions.push(tx);
+      this.emit('transactionAdded', tx);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : '큐 적재 실패' };
+    }
+  }
+
+  /**
+   * [공정 3] 대기 중인 온체인 P2P/마그 트랜잭션들을 머클 루트로 묶어 물리 블록으로 봉인
+   */
+  async sealPendingTransactionsBlock(validatorAddress: string = 'BITWISH_P2P_SEALER'): Promise<BitWishBlock | null> {
+    if (!this.isInitialized || this.pendingTransactions.length === 0) {
+      return null;
+    }
+
+    const maxTxCount = BITWISH_NETWORK_CONFIG.MAX_TRANSACTIONS_PER_BLOCK;
+    const blockTransactions = this.pendingTransactions.splice(0, maxTxCount);
+    if (blockTransactions.length === 0) {
+      return null;
+    }
+
+    try {
+      const nextHeight = this.currentBlockHeight + 1;
+      const newBlock = new BitWishBlock({
+        header: {
+          version: 1,
+          previousHash: this.getCurrentBlock()?.hash || '0'.repeat(64),
+          merkleRoot: '',
+          timestamp: Date.now(),
+          difficulty: this.pow.getCurrentDifficulty(),
+          nonce: 0,
+          networkId: BITWISH_NETWORK_CONFIG.NETWORK_ID,
+          blockHeight: nextHeight,
+          validator: validatorAddress,
+          blockReward: '0.000000000000000000000000000000000000000000000000000'
+        },
+        transactions: blockTransactions
+      });
+
+      newBlock.header.merkleRoot = newBlock.calculateMerkleRoot();
+      const miningResult = await this.pow.mineBlock(newBlock);
+      if (!miningResult.success) {
+        throw new Error(`온체인 트랜잭션 블록 봉인 실패: ${miningResult.error}`);
+      }
+
+      newBlock.hash = miningResult.hash;
+      if (miningResult.nonce !== undefined) {
+        newBlock.header.nonce = miningResult.nonce;
+      }
+
+      const addResult = this.addBlock(newBlock);
+      if (!addResult.success) {
+        this.blocks.set(newBlock.header.blockHeight, newBlock);
+        this.currentBlockHeight = newBlock.header.blockHeight;
+        for (const tx of blockTransactions) {
+          if (tx.hash) this.transactions.set(tx.hash, tx);
+        }
+      }
+      await this.saveToDatabase();
+
+      console.log(`⛓️ [온체인 블록 봉인 완료] 높이 #${newBlock.header.blockHeight} | 포함 TX: ${blockTransactions.length}건 | 머클루트: ${newBlock.header.merkleRoot.substring(0, 16)}...`);
+      this.emit('blockCreated', newBlock);
+      return newBlock;
+    } catch (error) {
+      // 봉인 실패 시 꺼낸 트랜잭션들을 대기열 앞쪽으로 복구
+      this.pendingTransactions.unshift(...blockTransactions);
       throw error;
     }
   }

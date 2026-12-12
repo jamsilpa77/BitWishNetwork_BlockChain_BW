@@ -18,10 +18,15 @@ export interface ITransaction extends Document {
     feeStr?: string;            // 50자리 초정밀 총 수수료 문자열
     executionTimeMs?: number;   // 거래 처리 소요 시간 (밀리초)
     feeDistribution?: IFeeDistribution; // 6:4 원자적 분배 내역
-    type?: string;              // 거래 유형 ('TRANSFER', 'MINTING' 등)
+    type?: string;              // 거래 유형 ('TRANSFER', 'MINTING', 'FAUCET', 'MIGRATION_AIRDROP' 등)
     timestamp: Date;
     status: 'PENDING' | 'SUCCESS' | 'FAILED';
-    blockHeight?: number;
+    nonce?: number;             // [공정 2~3] 송신자 트랜잭션 순번
+    signature?: string;         // [공정 2~3] ECDSA(secp256k1) 전자서명
+    signingPublicKey?: string;  // [공정 2~3] 송신자 압축 공개키
+    blockHeight?: number;       // [공정 3] 온체인 봉인 블록 높이
+    blockHash?: string;         // [공정 3] 온체인 봉인 블록 해시
+    merkleRoot?: string;        // [공정 3] 온체인 블록 머클 루트
     isFeeSplit?: boolean;       // 6:4 수수료 분할 입금 트랜잭션 여부 (송신자 이중 차감 방지 플래그)
     network?: 'MAINNET' | 'TESTNET'; // [공정 3-1] 메인넷/테스트넷 원장 격리 인덱스
 }
@@ -45,7 +50,12 @@ const transactionSchema = new Schema({
     timestamp: { type: Date, default: Date.now, index: true },
     status: { type: String, enum: ['PENDING', 'SUCCESS', 'FAILED'], default: 'SUCCESS' },
     type: { type: String, default: 'TRANSFER' },
-    blockHeight: { type: Number },
+    nonce: { type: Number },
+    signature: { type: String },
+    signingPublicKey: { type: String },
+    blockHeight: { type: Number, index: true },
+    blockHash: { type: String },
+    merkleRoot: { type: String },
     isFeeSplit: { type: Boolean, default: false, index: true },
     network: { type: String, enum: ['MAINNET', 'TESTNET'], default: 'MAINNET', index: true }
 }, {
