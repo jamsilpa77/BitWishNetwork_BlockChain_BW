@@ -39,7 +39,7 @@ router.post('/calculate-fee', (req, res) => {
 router.post('/transfer', async (req, res) => {
     const requestStartTime = Date.now();
     try {
-        const { senderAddress, recipientAddress, amount, otpCode, network } = req.body;
+        const { senderAddress, recipientAddress, amount, otpCode, network, signature, nonce, timestamp } = req.body;
         const targetNetwork = network === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 
         if (!senderAddress || !recipientAddress || amount === undefined) {
@@ -56,6 +56,9 @@ router.post('/transfer', async (req, res) => {
             amount,
             otpCode,
             network: targetNetwork,
+            signature,
+            nonce,
+            timestamp,
             executionTimeMs: Date.now() - requestStartTime
         });
 

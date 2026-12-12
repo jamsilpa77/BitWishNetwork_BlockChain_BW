@@ -4,6 +4,7 @@ import Decimal from 'decimal.js';
 import { userController } from '../controllers/UserController';
 import User from '../models/User'; // [추가] 추천 코드 DB 저장을 위한 모델 임포트
 import { Transaction } from '../models/Transaction';
+import { COMPRESSED_PUBKEY_REGEX, buildBindingProofPayload, verifyPayloadSignature } from '../utils/signingVerifier';
 
 Decimal.set({ precision: 50 });
 
@@ -94,6 +95,81 @@ router.post('/testnet/faucet', async (req, res) => {
     } catch (error: any) {
         console.error('[Testnet Faucet Error]:', error);
         return res.status(500).json({ success: false, message: '테스트넷 Faucet 충전 중 오류가 발생했습니다.' });
+    }
+});
+
+/**
+ * [공정 2] POST /api/user/signing-key
+ * 기존/신규 지갑의 ECDSA(secp256k1) 압축 공개키(signingPublicKey) 1회성 안전 바인딩 API
+ * - proofSignature 소유권 증명 검증 필수
+ * - 이미 다른 signingPublicKey가 등록된 지갑은 덮어쓰기 403 차단
+ */
+router.post('/signing-key', async (req, res) => {
+    try {
+        const { walletAddress, signingPublicKey, proofSignature } = req.body;
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
+        }
+        if (!signingPublicKey || typeof signingPublicKey !== 'string' || !COMPRESSED_PUBKEY_REGEX.test(signingPublicKey.trim())) {
+            return res.status(400).json({ success: false, message: '유효한 ECDSA(secp256k1) 압축 공개키 형식이 아닙니다.' });
+        }
+        if (!proofSignature || typeof proofSignature !== 'string') {
+            return res.status(400).json({ success: false, message: '공개키 소유권 증명 서명(proofSignature)이 필요합니다.' });
+        }
+
+        const cleanAddress = walletAddress.trim();
+        const cleanPubKey = signingPublicKey.trim();
+        const cleanSig = proofSignature.trim();
+
+        const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
+        if (!user) {
+            return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
+        }
+        if (user.isSystemWallet) {
+            return res.status(403).json({ success: false, message: '시스템 금고 지갑에는 서명 공개키를 바인딩할 수 없습니다.' });
+        }
+
+        const proofPayload = buildBindingProofPayload(cleanAddress);
+        const isValidProof = verifyPayloadSignature(proofPayload, cleanSig, cleanPubKey);
+        if (!isValidProof) {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'INVALID_BINDING_SIGNATURE',
+                message: '공개키 소유권 증명 서명 검증에 실패했습니다.'
+            });
+        }
+
+        if (user.signingPublicKey && user.signingPublicKey.trim() !== '') {
+            if (user.signingPublicKey.toLowerCase() === cleanPubKey.toLowerCase()) {
+                return res.status(200).json({
+                    success: true,
+                    alreadyBound: true,
+                    signingPublicKey: user.signingPublicKey,
+                    txNonce: user.txNonce ?? 0,
+                    message: '이미 동일한 서명 공개키가 등록되어 있습니다.'
+                });
+            }
+            return res.status(403).json({
+                success: false,
+                errorCode: 'SIGNING_KEY_IMMUTABLE',
+                message: '이미 다른 서명 공개키가 영구 바인딩되어 있어 변경할 수 없습니다.'
+            });
+        }
+
+        user.signingPublicKey = cleanPubKey;
+        if (typeof user.txNonce !== 'number') user.txNonce = 0;
+        await user.save();
+
+        console.log(`[Signing Key] 🔐 ${cleanAddress} ECDSA(secp256k1) 서명 공개키 바인딩 완료`);
+        return res.status(200).json({
+            success: true,
+            signingPublicKey: cleanPubKey,
+            txNonce: user.txNonce ?? 0,
+            message: '지갑 ECDSA(secp256k1) 서명 공개키가 안전하게 바인딩되었습니다.'
+        });
+    } catch (error: any) {
+        console.error('[Signing Key Bind Error]:', error);
+        return res.status(500).json({ success: false, message: '서명 공개키 바인딩 중 오류가 발생했습니다.' });
     }
 });
 

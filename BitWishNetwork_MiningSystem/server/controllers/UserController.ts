@@ -233,6 +233,8 @@ export class UserController {
                     ...safeUser,
                     availableBalance: accounting.availableBalance,
                     testnetAvailableBalance: accounting.testnetAvailableBalance,
+                    signingPublicKey: safeUser.signingPublicKey || null,
+                    txNonce: typeof safeUser.txNonce === 'number' ? safeUser.txNonce : 0,
                     totalSettledAmount: accounting.totalSettledAmount,
                     unlockedSettledAmount: accounting.unlockedSettledAmount,
                     totalSent: accounting.totalSent,

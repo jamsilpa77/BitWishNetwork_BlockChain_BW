@@ -12,6 +12,7 @@ import { SYSTEM_TREASURY_WALLETS, isSystemWalletAddress } from '../constants/Sys
 import { userController } from '../controllers/UserController';
 import User from '../models/User';
 import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy } from '../models/SystemConfig';
+import { buildCanonicalTransferPayload, verifyPayloadSignature } from '../utils/signingVerifier';
 
 // 50자리 초정밀 연산 강제
 Decimal.set({ precision: 50 });
@@ -47,6 +48,9 @@ export interface ITransferExecutionParams {
     customFeeRate?: number;     // 레거시 호환용 (건당 고정 0.01 BW 정책 우선)
     executionTimeMs?: number;
     network?: 'MAINNET' | 'TESTNET'; // [공정 3-2] 메인넷 / 테스트넷 분기
+    signature?: string;         // [공정 2] ECDSA(secp256k1) 전자서명 (DER Hex)
+    nonce?: number;             // [공정 2] 리플레이 방어용 송신자 트랜잭션 순번
+    timestamp?: number;         // [공정 2] 서명 생성 시각 (ms, ±5분 유효성 검증)
 }
 
 export interface ITransferExecutionResult {
@@ -327,6 +331,67 @@ export class FeeDistributionEngine {
         // ══════════════════════════════════════════════════════════════════════════
         // MAINNET 파이프라인
         // ══════════════════════════════════════════════════════════════════════════
+        // [공정 2] ECDSA(secp256k1) 전자서명 및 Nonce 리플레이 방어 검증
+        const currentNonce = typeof senderUser.txNonce === 'number' ? senderUser.txNonce : 0;
+        if (!senderUser.signingPublicKey || senderUser.signingPublicKey.trim() === '') {
+            throw new TransferSecurityError(
+                'SIGNING_KEY_REQUIRED',
+                403,
+                '지갑 전자서명 공개키가 아직 등록되지 않았습니다. 2차 비밀번호로 지갑 서명 키를 먼저 등록해 주십시오.'
+            );
+        }
+
+        const parsedNonce = typeof params.nonce === 'number' ? params.nonce : Number(params.nonce);
+        if (!Number.isInteger(parsedNonce) || parsedNonce < 0 || parsedNonce !== currentNonce) {
+            throw new TransferSecurityError(
+                'INVALID_NONCE',
+                409,
+                `유효하지 않은 트랜잭션 순번(nonce)입니다. (요청: ${String(params.nonce)}, 현재: ${currentNonce})`
+            );
+        }
+
+        const cleanSignature = String(params.signature || '').trim();
+        if (!cleanSignature) {
+            throw new TransferSecurityError(
+                'SIGNATURE_REQUIRED',
+                400,
+                '메인넷 P2P 송금을 위해 지갑 개인키 전자서명(signature)이 필요합니다.'
+            );
+        }
+
+        const parsedTimestamp = typeof params.timestamp === 'number' ? params.timestamp : Number(params.timestamp);
+        const MAX_SIG_SKEW_MS = 5 * 60 * 1000;
+        if (!Number.isFinite(parsedTimestamp) || Math.abs(Date.now() - parsedTimestamp) > MAX_SIG_SKEW_MS) {
+            throw new TransferSecurityError(
+                'SIGNATURE_EXPIRED',
+                400,
+                '전자서명 유효 시간(5분)이 만료되었습니다. 다시 시도해 주십시오.'
+            );
+        }
+
+        const canonicalPayload = buildCanonicalTransferPayload({
+            senderAddress: cleanSender,
+            recipientAddress: cleanRecipient,
+            amountFixed50: feeCalculation.amount,
+            feeFixed50: feeCalculation.totalFee,
+            network: targetNetwork,
+            nonce: parsedNonce,
+            timestamp: parsedTimestamp
+        });
+
+        const isSignatureValid = verifyPayloadSignature(
+            canonicalPayload,
+            cleanSignature,
+            senderUser.signingPublicKey
+        );
+        if (!isSignatureValid) {
+            throw new TransferSecurityError(
+                'INVALID_SIGNATURE',
+                403,
+                '지갑 전자서명 검증에 실패했습니다. 위변조되었거나 본인 지갑의 서명이 아닙니다.'
+            );
+        }
+
         // 3. 송신자 잔액 확인 (사용 가능 금액 availableBalance >= Amount + Fee)
         const senderAccounting = await userController.calculateWalletAccounting(cleanSender);
         const senderAvailableDec = new Decimal(senderAccounting.availableBalance);
@@ -336,6 +401,25 @@ export class FeeDistributionEngine {
                 'INSUFFICIENT_BALANCE',
                 400,
                 `사용 가능 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} BW, 보유: ${senderAccounting.availableBalance} BW)`
+            );
+        }
+
+        // [공정 2] 원자적 Nonce 선점(조건부 증가) — 동시 따닥/이중 지불 요청 원천 차단
+        const nonceLockResult = await User.updateOne(
+            {
+                _id: senderUser._id,
+                $or: [
+                    { txNonce: parsedNonce },
+                    ...(parsedNonce === 0 ? [{ txNonce: { $exists: false } }] : [])
+                ]
+            },
+            { $set: { txNonce: parsedNonce + 1 } }
+        );
+        if (nonceLockResult.modifiedCount !== 1) {
+            throw new TransferSecurityError(
+                'INVALID_NONCE',
+                409,
+                '동일한 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다. 잠시 후 다시 시도해 주십시오.'
             );
         }
 
@@ -419,19 +503,28 @@ export class FeeDistributionEngine {
             }
         }
 
-        if (!usedSessionTx) {
-            const savedIds: any[] = [];
-            try {
-                for (const doc of txDocs) {
-                    const saved = await doc.save();
-                    savedIds.push(saved._id);
+        try {
+            if (!usedSessionTx) {
+                const savedIds: any[] = [];
+                try {
+                    for (const doc of txDocs) {
+                        const saved = await doc.save();
+                        savedIds.push(saved._id);
+                    }
+                } catch (saveErr) {
+                    if (savedIds.length > 0) {
+                        await Transaction.deleteMany({ _id: { $in: savedIds } }).catch(() => { });
+                    }
+                    throw saveErr;
                 }
-            } catch (saveErr) {
-                if (savedIds.length > 0) {
-                    await Transaction.deleteMany({ _id: { $in: savedIds } }).catch(() => { });
-                }
-                throw saveErr;
             }
+        } catch (persistErr) {
+            // [공정 2] 트랜잭션 저장 실패 시 선점한 txNonce 보상 롤백
+            await User.updateOne(
+                { _id: senderUser._id, txNonce: parsedNonce + 1 },
+                { $set: { txNonce: parsedNonce } }
+            ).catch(() => { });
+            throw persistErr;
         }
 
         // 5. 거래 후 최종 잔액 실시간 재집계

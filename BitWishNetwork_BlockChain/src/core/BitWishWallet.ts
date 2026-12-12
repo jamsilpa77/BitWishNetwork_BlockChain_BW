@@ -23,7 +23,7 @@
  * ====================================================================================
  */
 
-import { createHash, randomBytes, pbkdf2Sync, createCipher, createDecipher } from 'crypto';
+import { createHash, createECDH, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, randomBytes, pbkdf2Sync, createCipher, createDecipher } from 'crypto';
 import Decimal from 'decimal.js';
 import { BITWISH_ADDRESS_CONFIG, BITWISH_WALLET_CONFIG } from '../config/BitWishConfig';
 
@@ -92,6 +92,64 @@ export class BitWishWallet {
       };
     } catch (error) {
       throw new Error(`키페어 생성 오류: ${error}`);
+    }
+  }
+
+  /**
+   * [공정 2] 마스터 시드(Hex)로부터 표준 ECDSA(secp256k1) 비대칭 서명 키쌍 결정론적 파생
+   * - 기존 BW + 40자리 16진수 주소 체계(generateAddress)는 100% 하위 호환 유지
+   * - 반환 signingPublicKey: SEC1 압축 공개키 (66자 Hex, 02/03 시작)
+   */
+  static deriveSigningKeyPairFromSeed(seedHex: string): { signingPrivateKey: string; signingPublicKey: string } {
+    const cleanSeed = String(seedHex || '').trim();
+    if (!cleanSeed) {
+      throw new Error('서명 키쌍 파생용 시드가 비어 있습니다.');
+    }
+    const signingPrivateKey = createHash('sha256')
+      .update(`BITWISH_SECP256K1_SIGNING_V1:${cleanSeed}`)
+      .digest('hex');
+
+    const ecdh = createECDH('secp256k1');
+    ecdh.setPrivateKey(Buffer.from(signingPrivateKey, 'hex'));
+    const signingPublicKey = ecdh.getPublicKey('hex', 'compressed');
+
+    return { signingPrivateKey, signingPublicKey };
+  }
+
+  /**
+   * [공정 2] secp256k1 개인키로 정규화 페이로드 SHA-256 ECDSA DER 서명 생성
+   */
+  static signPayload(payload: string, signingPrivateKeyHex: string): string {
+    const privBuf = Buffer.from(signingPrivateKeyHex, 'hex');
+    const ecdh = createECDH('secp256k1');
+    ecdh.setPrivateKey(privBuf);
+    const pubUncompressed = ecdh.getPublicKey();
+
+    // SEC1 ECPrivateKey ASN.1 DER (secp256k1 OID: 1.3.132.0.10)
+    const derPrefix = Buffer.from('30740201010420', 'hex');
+    const derMid = Buffer.from('a00706052b8104000aa144034200', 'hex');
+    const privateKeyDer = Buffer.concat([derPrefix, privBuf, derMid, pubUncompressed]);
+
+    const keyObject = createPrivateKey({ key: privateKeyDer, format: 'der', type: 'sec1' });
+    const sig = cryptoSign('sha256', Buffer.from(payload, 'utf8'), keyObject);
+    return sig.toString('hex');
+  }
+
+  /**
+   * [공정 2] secp256k1 공개키로 정규화 페이로드 ECDSA DER 서명 수학적 검증
+   */
+  static verifyPayloadSignature(payload: string, signatureHex: string, signingPublicKeyHex: string): boolean {
+    try {
+      const pubBuf = Buffer.from(signingPublicKeyHex, 'hex');
+      const sigBuf = Buffer.from(signatureHex, 'hex');
+      const spkiHeader = pubBuf.length === 33
+        ? Buffer.from('3036301006072a8648ce3d020106052b8104000a032200', 'hex')
+        : Buffer.from('3056301006072a8648ce3d020106052b8104000a034200', 'hex');
+      const publicKeyDer = Buffer.concat([spkiHeader, pubBuf]);
+      const keyObject = createPublicKey({ key: publicKeyDer, format: 'der', type: 'spki' });
+      return cryptoVerify('sha256', Buffer.from(payload, 'utf8'), keyObject, sigBuf);
+    } catch {
+      return false;
     }
   }
 
