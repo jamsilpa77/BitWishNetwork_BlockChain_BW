@@ -17,6 +17,7 @@ import BonusRecord from '../models/BonusRecord';
 import SystemConfig, { getExtensionPolicy, saveExtensionPolicy } from '../models/SystemConfig';
 
 import { BlockMiningService } from '../services/BlockMiningService';
+import { testnetRehearsalService } from '../services/TestnetRehearsalService';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
 import { migrationAirdropService } from '../services/MigrationAirdropService';
 
@@ -45,6 +46,7 @@ export class SettlementWorker {
         setInterval(async () => {
             try {
                 await BlockMiningService.sealPendingOnChainTransactions();
+                await testnetRehearsalService.sealPendingTestnetTransactions();
             } catch (error) {
                 console.error('[OnChain Block Sealer Error]:', error);
             }

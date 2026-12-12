@@ -6,6 +6,7 @@ import BonusRecord from '../models/BonusRecord';
 import MonthlySettlement from '../models/MonthlySettlement';
 import Decimal from 'decimal.js';
 import { systemWalletService } from '../services/SystemWalletService';
+import Transaction from '../models/Transaction';
 
 const router = express.Router();
 
@@ -209,6 +210,72 @@ router.get('/blocks', async (req, res) => {
     } catch (error) {
         console.error('Explorer Blocks API Error:', error);
         res.status(500).json({ success: false, message: '블록 데이터를 불러오는 데 실패했습니다.' });
+    }
+});
+
+/**
+ * [공정 4] GET /api/stats/block/:height
+ * 특정 블록 높이(#height)의 온체인 증명 상세 정보(이전 해시, 머클 루트, 포함 트랜잭션) 조회
+ * - ?network=MAINNET (bitwish_network.blocks) | TESTNET (bitwish_network.testnet_blocks)
+ */
+router.get('/block/:height', async (req, res) => {
+    try {
+        const heightNum = parseInt(req.params.height, 10);
+        if (isNaN(heightNum) || heightNum < 0) {
+            return res.status(400).json({ success: false, message: '유효한 블록 높이를 입력해 주십시오.' });
+        }
+
+        const targetNetwork = ((req.query.network as string) || 'MAINNET').toUpperCase() === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+        const collectionName = targetNetwork === 'TESTNET' ? 'testnet_blocks' : 'blocks';
+
+        const networkDb = mongoose.connection.useDb('bitwish_network');
+        const blocksCol = networkDb.collection(collectionName);
+        const rawBlock = await blocksCol.findOne({
+            $or: [
+                { blockHeight: heightNum },
+                { 'data.header.blockHeight': heightNum },
+                { 'header.blockHeight': heightNum }
+            ]
+        });
+
+        if (!rawBlock) {
+            return res.status(404).json({ success: false, message: `#${heightNum} 블록을 찾을 수 없습니다.` });
+        }
+
+        const header = rawBlock.data?.header || rawBlock.header || {};
+        const blockHash = rawBlock.hash || rawBlock.data?.hash || '';
+        const blockTxs = rawBlock.data?.transactions || rawBlock.transactions || [];
+
+        const dbTxs = await Transaction.find({
+            blockHeight: heightNum,
+            network: targetNetwork === 'TESTNET' ? 'TESTNET' : { $ne: 'TESTNET' },
+            isFeeSplit: { $ne: true }
+        })
+            .sort({ timestamp: 1 })
+            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr type status nonce timestamp -_id')
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            network: targetNetwork,
+            data: {
+                blockHeight: rawBlock.blockHeight ?? header.blockHeight ?? heightNum,
+                hash: blockHash,
+                previousHash: header.previousHash || '0'.repeat(64),
+                merkleRoot: header.merkleRoot || '0'.repeat(64),
+                timestamp: rawBlock.timestamp ?? header.timestamp ?? Date.now(),
+                validator: header.validator || header.miner || 'BitWish-Foundation',
+                blockReward: header.blockReward || '0',
+                difficulty: header.difficulty ?? 1,
+                nonce: header.nonce ?? 0,
+                networkId: header.networkId || (targetNetwork === 'TESTNET' ? 'BitWish-Testnet-Rehearsal-v1.0' : 'BitWish-Mainnet-v1.0'),
+                txCount: dbTxs.length > 0 ? dbTxs.length : blockTxs.length,
+                transactions: dbTxs.length > 0 ? dbTxs : blockTxs
+            }
+        });
+    } catch (error) {
+        console.error('Block Detail API Error:', error);
+        return res.status(500).json({ success: false, message: '블록 상세 정보를 불러오는 데 실패했습니다.' });
     }
 });
 

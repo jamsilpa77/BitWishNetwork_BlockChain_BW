@@ -291,7 +291,7 @@ export class FeeDistributionEngine {
                 feeStr: feeCalculation.totalFee,
                 feeDistribution: feeDistributionData,
                 executionTimeMs,
-                status: 'SUCCESS',
+                status: 'PENDING',
                 type: 'TRANSFER',
                 network: 'TESTNET',
                 isFeeSplit: false,

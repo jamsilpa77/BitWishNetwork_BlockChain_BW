@@ -146,7 +146,7 @@ router.get('/latest', async (req, res) => {
         const transactions = await Transaction.find(filter)
             .sort({ timestamp: -1 })
             .limit(50)
-            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs network timestamp status type -_id');
+            .select('txHash senderAddress recipientAddress amount amountStr fee feeStr feeDistribution executionTimeMs network timestamp status type blockHeight blockHash merkleRoot nonce -_id');
 
         return res.status(200).json({
             success: true,
@@ -200,7 +200,7 @@ router.get('/history/:walletAddress', async (req, res) => {
                 .sort({ timestamp: -1 })
                 .skip(skip)
                 .limit(limit)
-                .select('txHash senderAddress recipientAddress amount amountStr fee feeStr executionTimeMs network timestamp status type -_id')
+                .select('txHash senderAddress recipientAddress amount amountStr fee feeStr executionTimeMs network timestamp status type blockHeight blockHash merkleRoot nonce -_id')
                 .lean(),
             Transaction.countDocuments(baseFilter)
         ]);
@@ -222,6 +222,10 @@ router.get('/history/:walletAddress', async (req, res) => {
                 network: tx.network || 'MAINNET',
                 status: tx.status || 'SUCCESS',
                 type: tx.type || 'TRANSFER',
+                blockHeight: tx.blockHeight ?? null,
+                blockHash: tx.blockHash || null,
+                merkleRoot: tx.merkleRoot || null,
+                nonce: tx.nonce ?? null,
                 timestamp: tx.timestamp
             };
         });

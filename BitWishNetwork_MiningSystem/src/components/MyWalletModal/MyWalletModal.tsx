@@ -158,6 +158,22 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     const [txHistoryPage, setTxHistoryPage] = useState(1);
     const [txHistoryTotalPages, setTxHistoryTotalPages] = useState(1);
     const [txHistoryTotalCount, setTxHistoryTotalCount] = useState(0);
+    const [blockDetailModal, setBlockDetailModal] = useState<any>(null);
+
+    const openWalletBlockDetail = async (height: number, network: 'MAINNET' | 'TESTNET') => {
+        setBlockDetailModal({ blockHeight: height, network, loading: true });
+        try {
+            const resp = await fetch(`/api/stats/block/${height}?network=${network}`);
+            const json = await resp.json();
+            if (json.success && json.data) {
+                setBlockDetailModal({ ...json.data, network });
+            } else {
+                setBlockDetailModal({ blockHeight: height, network, error: json.message || '블록 정보를 찾을 수 없습니다.' });
+            }
+        } catch {
+            setBlockDetailModal({ blockHeight: height, network, error: '블록 정보 조회 중 오류가 발생했습니다.' });
+        }
+    };
 
     const txHistoryDict: Record<string, Record<string, string>> = {
         title: { ko: 'P2P · 테스트넷 거래 내역', en: 'P2P & Testnet History', ja: 'P2P・テストネット取引履歴', zh: 'P2P 与测试网交易记录' },
@@ -180,6 +196,8 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
         receivedBadge: { ko: '↓ 수신', en: '↓ RECEIVED', ja: '↓ 受取', zh: '↓ 转入' },
         faucetBadge: { ko: '🎁 Faucet 지급', en: '🎁 Faucet', ja: '🎁 Faucet 支給', zh: '🎁 Faucet 发放' },
         faucetSender: { ko: 'BitWish Testnet Faucet', en: 'BitWish Testnet Faucet', ja: 'BitWish Testnet Faucet', zh: 'BitWish Testnet Faucet' },
+        blockProof: { ko: '블록 확정', en: 'Block Proof', ja: 'ブロック確定', zh: '区块确认' },
+        pendingBlock: { ko: '⏳ 블록 대기중', en: '⏳ PENDING', ja: '⏳ 保留中', zh: '⏳ 等待出块' },
         totalUnit: { ko: '건', en: 'records', ja: '件', zh: '条' }
     };
     const htt = (key: string) => txHistoryDict[key]?.[currentLanguage] || txHistoryDict[key]?.['en'] || key;
@@ -198,6 +216,17 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                 setTxHistoryPage(resp.currentPage || targetPage);
                 setTxHistoryTotalPages(resp.totalPages || 1);
                 setTxHistoryTotalCount(resp.totalCount || 0);
+                if ((resp.data || []).some((item: any) => item.status === 'PENDING')) {
+                    setTimeout(() => {
+                        apiService.getWalletTransactionHistory(walletAddress, targetNet, targetDir, targetPage, 15)
+                            .then((refreshed) => {
+                                if (refreshed.success) {
+                                    setTxHistoryList(refreshed.data || []);
+                                }
+                            })
+                            .catch(() => { });
+                    }, 3500);
+                }
             } else {
                 setTxHistoryList([]);
             }
@@ -1001,12 +1030,13 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                             <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap', textAlign: 'right' }}>{htt('amount')}</th>
                                             <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap', textAlign: 'right' }}>{htt('fee')}</th>
                                             <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('speed')}</th>
+                                            <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('blockProof')}</th>
                                             <th style={{ padding: '11px 8px', color: '#334155', whiteSpace: 'nowrap' }}>{htt('txHash')}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {txHistoryLoading ? (
-                                            <tr><td colSpan={7} style={{ padding: '36px', color: '#64748B' }}>{htt('loading')}</td></tr>
+                                            <tr><td colSpan={8} style={{ padding: '36px', color: '#64748B' }}>{htt('loading')}</td></tr>
                                         ) : txHistoryList.length > 0 ? (
                                             txHistoryList.map((tx: any, idx: number) => {
                                                 const isFaucet = tx.type === 'FAUCET' || tx.senderAddress === 'BITWISH_TESTNET_FAUCET';
@@ -1056,6 +1086,33 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                                         <td style={{ padding: '10px 8px', color: '#0284C7', fontWeight: 600, whiteSpace: 'nowrap' }}>
                                                             ⚡ {tx.executionTimeMs || 0}ms
                                                         </td>
+                                                        <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
+                                                            {tx.status === 'PENDING' ? (
+                                                                <span style={{ fontSize: '11px', padding: '3px 7px', borderRadius: '6px', fontWeight: 700, backgroundColor: '#FEF3C7', color: '#B45309' }}>
+                                                                    {htt('pendingBlock')}
+                                                                </span>
+                                                            ) : (tx.blockHeight !== null && tx.blockHeight !== undefined) ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openWalletBlockDetail(tx.blockHeight, activeNetwork)}
+                                                                    style={{
+                                                                        fontSize: '11px',
+                                                                        padding: '3px 8px',
+                                                                        borderRadius: '6px',
+                                                                        fontWeight: 700,
+                                                                        backgroundColor: activeNetwork === 'TESTNET' ? '#EDE9FE' : '#DCFCE7',
+                                                                        color: activeNetwork === 'TESTNET' ? '#6D28D9' : '#15803D',
+                                                                        border: `1px solid ${activeNetwork === 'TESTNET' ? '#C4B5FD' : '#86EFAC'}`,
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                    title="블록 상세 증명 조회"
+                                                                >
+                                                                    ⛓️ #{tx.blockHeight}
+                                                                </button>
+                                                            ) : (
+                                                                <span style={{ fontSize: '11px', color: '#16A34A', fontWeight: 600 }}>✅ SUCCESS</span>
+                                                            )}
+                                                        </td>
                                                         <td style={{ padding: '10px 8px', whiteSpace: 'nowrap', fontFamily: 'monospace', color: '#64748B' }}>
                                                             <span>{shortHash}</span>
                                                             {tx.txHash && (
@@ -1071,7 +1128,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                                 );
                                             })
                                         ) : (
-                                            <tr><td colSpan={7} style={{ padding: '36px', color: '#94A3B8' }}>{htt('empty')}</td></tr>
+                                            <tr><td colSpan={8} style={{ padding: '36px', color: '#94A3B8' }}>{htt('empty')}</td></tr>
                                         )}
                                     </tbody>
                                 </table>
@@ -1726,6 +1783,41 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                     fetchWalletTxHistory(1, txHistoryDirection, activeNetwork);
                 }}
             />
+
+            {/* [공정 4] 지갑 내 블록 온체인 증명 상세 팝업 */}
+            {blockDetailModal && (
+                <div
+                    onClick={() => setBlockDetailModal(null)}
+                    style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.72)', zIndex: 12000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', maxWidth: '560px', width: '100%', maxHeight: '80vh', overflowY: 'auto', padding: '20px', boxShadow: '0 20px 50px rgba(0,0,0,0.28)', color: '#1E293B' }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #E2E8F0', paddingBottom: '10px', marginBottom: '14px' }}>
+                            <strong style={{ fontSize: '15px', color: '#0F172A' }}>
+                                ⛓️ {blockDetailModal.network === 'TESTNET' ? 'TESTNET ' : 'MAINNET '}블록 #{blockDetailModal.blockHeight} 온체인 증명
+                            </strong>
+                            <button type="button" onClick={() => setBlockDetailModal(null)} style={{ background: 'none', border: 'none', fontSize: '16px', cursor: 'pointer', color: '#64748B' }}>✕</button>
+                        </div>
+                        {blockDetailModal.loading ? (
+                            <div style={{ padding: '24px', textAlign: 'center', color: '#64748B' }}>블록 데이터를 조회하는 중...</div>
+                        ) : blockDetailModal.error ? (
+                            <div style={{ padding: '20px', textAlign: 'center', color: '#DC2626' }}>{blockDetailModal.error}</div>
+                        ) : (
+                            <div style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                <div style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '10px', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                                    <div><strong>Block Hash:</strong> {blockDetailModal.hash}</div>
+                                    <div style={{ marginTop: '4px' }}><strong>Previous Hash:</strong> {blockDetailModal.previousHash}</div>
+                                    <div style={{ marginTop: '4px' }}><strong>Merkle Root:</strong> {blockDetailModal.merkleRoot}</div>
+                                    <div style={{ marginTop: '4px' }}><strong>Validator:</strong> {blockDetailModal.validator} | <strong>Nonce:</strong> {blockDetailModal.nonce}</div>
+                                    <div style={{ marginTop: '4px' }}><strong>포함 트랜잭션:</strong> {(blockDetailModal.transactions || []).length}건</div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
         </div >
     );
 };

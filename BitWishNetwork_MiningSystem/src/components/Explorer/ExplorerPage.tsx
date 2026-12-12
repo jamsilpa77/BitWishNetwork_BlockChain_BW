@@ -24,6 +24,11 @@ interface TransactionRecord {
     executionTimeMs?: number;
     timestamp: Date;
     status: string;
+    type?: string;
+    blockHeight?: number | null;
+    blockHash?: string | null;
+    merkleRoot?: string | null;
+    nonce?: number | null;
 }
 
 interface Block {
@@ -63,6 +68,32 @@ const ExplorerPage: React.FC = () => {
     const [blocksPage, setBlocksPage] = useState<number>(1);
     const [blocksTotalPages, setBlocksTotalPages] = useState<number>(1);
     const [blocksLoading, setBlocksLoading] = useState<boolean>(false);
+    const [selectedBlockDetail, setSelectedBlockDetail] = useState<any>(null);
+    const [blockDetailLoading, setBlockDetailLoading] = useState<boolean>(false);
+
+    const openBlockDetailModal = async (height: number, network: 'MAINNET' | 'TESTNET' = 'MAINNET') => {
+        setBlockDetailLoading(true);
+        setSelectedBlockDetail({ blockHeight: height, network, loading: true });
+        try {
+            const apiBase = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
+                ? ''
+                : ((process.env as any).REACT_APP_API_URL || 'https://bitwishnetworkblockchainbw-production.up.railway.app');
+            const resp = await axios.get(`${apiBase}/api/stats/block/${height}?network=${network}`);
+            if (resp.data?.success && resp.data?.data) {
+                setSelectedBlockDetail({ ...resp.data.data, network });
+            } else {
+                setSelectedBlockDetail({ blockHeight: height, network, error: '블록 상세 정보를 찾을 수 없습니다.' });
+            }
+        } catch (err: any) {
+            setSelectedBlockDetail({
+                blockHeight: height,
+                network,
+                error: err?.response?.data?.message || '블록 상세 정보를 불러오지 못했습니다.'
+            });
+        } finally {
+            setBlockDetailLoading(false);
+        }
+    };
     const [currentTime, setCurrentTime] = useState(new Date()); // [3단계] 실시간 타이머 기준 시간
     const [migrationStats, setMigrationStats] = useState({
         totalPaid: '0',
@@ -715,6 +746,32 @@ const ExplorerPage: React.FC = () => {
                                                 </div>
                                                 <div className="tx-action-area">
                                                     <div className="tx-time-ago">{formatTimestamp(new Date(tx.timestamp).getTime())}</div>
+                                                    {tx.status === 'PENDING' ? (
+                                                        <span style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '999px', backgroundColor: '#FEF3C7', color: '#B45309', fontWeight: 700 }}>
+                                                            ⏳ PENDING (블록 대기중)
+                                                        </span>
+                                                    ) : (tx.blockHeight !== null && tx.blockHeight !== undefined) ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                openBlockDetailModal(tx.blockHeight as number, isTxTestnet ? 'TESTNET' : 'MAINNET');
+                                                            }}
+                                                            style={{
+                                                                fontSize: '11px',
+                                                                padding: '3px 9px',
+                                                                borderRadius: '999px',
+                                                                backgroundColor: isTxTestnet ? '#EDE9FE' : '#DCFCE7',
+                                                                color: isTxTestnet ? '#6D28D9' : '#15803D',
+                                                                border: `1px solid ${isTxTestnet ? '#C4B5FD' : '#86EFAC'}`,
+                                                                fontWeight: 700,
+                                                                cursor: 'pointer'
+                                                            }}
+                                                            title="블록 상세 증명 조회"
+                                                        >
+                                                            ⛓️ 블록 #{tx.blockHeight} 확정
+                                                        </button>
+                                                    ) : null}
                                                     <button className="tx-expand-btn">
                                                         {expandedTx === tx.txHash ? t('explorer.txDetail') : t('explorer.txShowDetail')}
                                                     </button>
@@ -727,7 +784,7 @@ const ExplorerPage: React.FC = () => {
                                                 </div>
                                                 <div className="tx-detail-row">
                                                     <span className="detail-label">{t('explorer.txType')}</span>
-                                                    <span className="detail-value">{isTxTestnet ? 'TESTNET P2P TRANSFER' : 'MAINNET P2P TRANSFER'}</span>
+                                                    <span className="detail-value">{tx.type === 'FAUCET' ? 'TESTNET FAUCET' : (isTxTestnet ? 'TESTNET P2P TRANSFER' : 'MAINNET P2P TRANSFER')}</span>
                                                 </div>
                                                 <div className="tx-detail-row">
                                                     <span className="detail-label">{t('explorer.txFee')}</span>
@@ -735,8 +792,46 @@ const ExplorerPage: React.FC = () => {
                                                 </div>
                                                 <div className="tx-detail-row">
                                                     <span className="detail-label">Status</span>
-                                                    <span className="detail-value status-success">{tx.status}</span>
+                                                    <span className="detail-value status-success">
+                                                        {tx.status === 'PENDING'
+                                                            ? 'PENDING (블록 대기중)'
+                                                            : (tx.blockHeight !== null && tx.blockHeight !== undefined ? `SUCCESS (블록 #${tx.blockHeight} 확정)` : tx.status)}
+                                                    </span>
                                                 </div>
+                                                {(tx.blockHeight !== null && tx.blockHeight !== undefined) && (
+                                                    <>
+                                                        <div className="tx-detail-row">
+                                                            <span className="detail-label">Block Height</span>
+                                                            <span className="detail-value">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openBlockDetailModal(tx.blockHeight as number, isTxTestnet ? 'TESTNET' : 'MAINNET')}
+                                                                    style={{ background: 'none', border: 'none', color: '#38bdf8', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                                                                >
+                                                                    #{tx.blockHeight} (상세 보기)
+                                                                </button>
+                                                            </span>
+                                                        </div>
+                                                        {tx.blockHash && (
+                                                            <div className="tx-detail-row">
+                                                                <span className="detail-label">Block Hash</span>
+                                                                <span className="detail-value tx-hash-full">{tx.blockHash}</span>
+                                                            </div>
+                                                        )}
+                                                        {tx.merkleRoot && (
+                                                            <div className="tx-detail-row">
+                                                                <span className="detail-label">Merkle Root</span>
+                                                                <span className="detail-value tx-hash-full">{tx.merkleRoot}</span>
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                )}
+                                                {tx.nonce !== null && tx.nonce !== undefined && (
+                                                    <div className="tx-detail-row">
+                                                        <span className="detail-label">Nonce</span>
+                                                        <span className="detail-value">{tx.nonce}</span>
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                         );
@@ -1018,6 +1113,68 @@ const ExplorerPage: React.FC = () => {
                             <span className="page-indicator">{blocksPage} / {blocksTotalPages}</span>
                             <button className="page-btn" disabled={blocksPage >= blocksTotalPages} onClick={() => fetchAllBlocks(blocksPage + 1)}>NEXT 20</button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* [공정 4] 온체인 블록 증명 상세 조회 모달 */}
+            {selectedBlockDetail && (
+                <div
+                    className="audit-modal-overlay"
+                    onClick={() => setSelectedBlockDetail(null)}
+                    style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}
+                >
+                    <div
+                        className="audit-modal-content"
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '14px', maxWidth: '720px', width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: '22px', color: '#e2e8f0' }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid #1e293b', paddingBottom: '12px' }}>
+                            <h3 style={{ margin: 0, color: '#38bdf8' }}>
+                                ⛓️ {selectedBlockDetail.network === 'TESTNET' ? 'TESTNET ' : 'MAINNET '}블록 #{selectedBlockDetail.blockHeight} 온체인 증명 상세
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setSelectedBlockDetail(null)}
+                                style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '18px', cursor: 'pointer' }}
+                            >✕</button>
+                        </div>
+
+                        {blockDetailLoading || selectedBlockDetail.loading ? (
+                            <div style={{ padding: '28px', textAlign: 'center', color: '#94a3b8' }}>블록 데이터를 조회하는 중입니다...</div>
+                        ) : selectedBlockDetail.error ? (
+                            <div style={{ padding: '24px', textAlign: 'center', color: '#f87171' }}>{selectedBlockDetail.error}</div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px' }}>
+                                <div style={{ background: '#1e293b', padding: '12px', borderRadius: '10px', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                                    <div><strong style={{ color: '#94a3b8' }}>Block Hash:</strong> {selectedBlockDetail.hash}</div>
+                                    <div style={{ marginTop: '6px' }}><strong style={{ color: '#94a3b8' }}>Previous Hash:</strong> {selectedBlockDetail.previousHash}</div>
+                                    <div style={{ marginTop: '6px' }}><strong style={{ color: '#94a3b8' }}>Merkle Root:</strong> {selectedBlockDetail.merkleRoot}</div>
+                                    <div style={{ marginTop: '6px' }}><strong style={{ color: '#94a3b8' }}>Validator:</strong> {selectedBlockDetail.validator} | <strong>Nonce:</strong> {selectedBlockDetail.nonce}</div>
+                                    <div style={{ marginTop: '6px' }}><strong style={{ color: '#94a3b8' }}>Timestamp:</strong> {new Date(selectedBlockDetail.timestamp).toLocaleString()}</div>
+                                </div>
+
+                                <div style={{ marginTop: '6px', fontWeight: 700, color: '#cbd5e1' }}>
+                                    📦 포함 트랜잭션 목록 ({(selectedBlockDetail.transactions || []).length}건)
+                                </div>
+                                {(selectedBlockDetail.transactions || []).length > 0 ? (
+                                    (selectedBlockDetail.transactions || []).map((btx: any, i: number) => (
+                                        <div key={btx.txHash || btx.hash || i} style={{ background: '#1e293b', padding: '10px 12px', borderRadius: '8px', border: '1px solid #334155', fontSize: '12px' }}>
+                                            <div style={{ fontFamily: 'monospace', color: '#38bdf8', wordBreak: 'break-all' }}>
+                                                {btx.txHash || btx.hash}
+                                            </div>
+                                            <div style={{ marginTop: '4px', color: '#cbd5e1' }}>
+                                                {formatAddress(btx.senderAddress || btx.from)} ➡️ {formatAddress(btx.recipientAddress || btx.to)} | <strong>{Number(btx.amountStr || btx.amount || 0).toFixed(8)} {selectedBlockDetail.network === 'TESTNET' ? 'Test-BW' : 'BW'}</strong>
+                                            </div>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <div style={{ padding: '14px', color: '#94a3b8', background: '#1e293b', borderRadius: '8px' }}>
+                                        포함된 트랜잭션이 없습니다. (제네시스 또는 채굴 증명 블록)
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
