@@ -478,8 +478,8 @@ export class BlockMiningService {
             const merkleRoot = sealedBlock.header.merkleRoot;
             const computedMerkle = typeof sealedBlock.calculateMerkleRoot === 'function' ? sealedBlock.calculateMerkleRoot() : merkleRoot;
 
-            // [공정 5] 다중 검증 노드(2/3 BFT) 교차 검증 및 합의 서명 수집
-            const consensus = multiValidatorConsensusService.attestAndFinalizeBlock({
+            // [공정 5 & 공정 3-20261213] 다중 검증 노드(분산 HTTP 또는 개발 폴백) 2/3 BFT 교차 검증
+            const consensus = await multiValidatorConsensusService.attestAndFinalizeBlockAsync({
                 blockHeight,
                 blockHash,
                 previousHash: sealedBlock.header.previousHash,

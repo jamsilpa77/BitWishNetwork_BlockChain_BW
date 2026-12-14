@@ -29,6 +29,7 @@ export interface IValidatorAttestation {
 
 export interface IConsensusResult {
     finalityStatus: 'FINALIZED' | 'REJECTED';
+    consensusMode?: 'DISTRIBUTED_HTTP' | 'IN_PROCESS_DEV';
     quorumMet: boolean;
     totalValidators: number;
     quorumRequired: number;
@@ -151,6 +152,113 @@ class MultiValidatorConsensusService {
         const quorumMet = attestations.length >= quorumRequired;
         return {
             finalityStatus: quorumMet ? 'FINALIZED' : 'REJECTED',
+            consensusMode: 'IN_PROCESS_DEV',
+            quorumMet,
+            totalValidators,
+            quorumRequired,
+            approvedCount: attestations.length,
+            validatorAttestations: attestations,
+            errors
+        };
+    }
+
+    /**
+     * [공정 3-20261213] 분산 독립 검증 노드 네트워크(VALIDATOR_ENDPOINTS) 기반 2/3 BFT 합의 수집
+     * - VALIDATOR_ENDPOINTS 설정 시: 실제 독립 HTTP 검증 노드들에 병렬 요청(2초 타임아웃 + HMAC 인증)
+     * - 5대 중 1대 장애 -> 4/5(>=4) FINALIZED, 2대 이상 장애 -> 3/5 이하 REJECTED (Split-Brain 차단)
+     * - VALIDATOR_ENDPOINTS 미설정 시: 로컬 단일 프로세스 개발 모드(IN_PROCESS_DEV) 폴백
+     */
+    public async attestAndFinalizeBlockAsync(params: {
+        blockHeight: number;
+        blockHash: string;
+        previousHash: string;
+        expectedPreviousHash: string;
+        merkleRoot: string;
+        computedMerkleRoot: string;
+        transactions: any[];
+        overrideEndpoints?: string[];
+    }): Promise<IConsensusResult> {
+        const rawEndpoints = params.overrideEndpoints
+            ?? (process.env.VALIDATOR_ENDPOINTS
+                ? process.env.VALIDATOR_ENDPOINTS.split(',').map(s => s.trim()).filter(Boolean)
+                : []);
+
+        if (rawEndpoints.length === 0) {
+            return this.attestAndFinalizeBlock(params);
+        }
+
+        const totalValidators = rawEndpoints.length;
+        const quorumRequired = Math.ceil((totalValidators * 2) / 3);
+        const hmacSecret = process.env.VALIDATOR_HMAC_SECRET || 'BITWISH_VALIDATOR_HMAC_V1';
+        const payloadBody = {
+            blockHeight: params.blockHeight,
+            blockHash: params.blockHash,
+            previousHash: params.previousHash,
+            expectedPreviousHash: params.expectedPreviousHash,
+            merkleRoot: params.merkleRoot,
+            transactions: params.transactions
+        };
+        const rawBody = JSON.stringify(payloadBody);
+
+        const attestationPayload = this.buildBlockAttestationPayload(params.blockHeight, params.blockHash, params.merkleRoot);
+        const msgHash = crypto.createHash('sha256').update(attestationPayload, 'utf8').digest('hex');
+
+        const errors: string[] = [];
+        const attestations: IValidatorAttestation[] = [];
+
+        const responses = await Promise.all(
+            rawEndpoints.map(async (endpoint) => {
+                const reqTs = Date.now();
+                const reqHmac = crypto
+                    .createHmac('sha256', hmacSecret)
+                    .update(`${reqTs}:${rawBody}`)
+                    .digest('hex');
+                try {
+                    const resp = await fetch(`${endpoint.replace(/\/+$/, '')}/validator/validate-and-sign`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'x-validator-hmac': reqHmac,
+                            'x-validator-timestamp': String(reqTs)
+                        },
+                        body: rawBody,
+                        signal: AbortSignal.timeout(2000)
+                    });
+                    const json: any = await resp.json().catch(() => ({}));
+                    return { endpoint, status: resp.status, json };
+                } catch (err: any) {
+                    return { endpoint, status: 0, json: { approved: false, error: err?.message || '연결 타임아웃/실패' } };
+                }
+            })
+        );
+
+        const seenNodeIds = new Set<string>();
+        for (const item of responses) {
+            if (item.status !== 200 || !item.json?.approved || !item.json?.attestation) {
+                errors.push(`[${item.endpoint}] ${item.json?.error || `HTTP ${item.status}`}`);
+                continue;
+            }
+            const att: IValidatorAttestation = item.json.attestation;
+            if (!att.nodeId || seenNodeIds.has(att.nodeId)) continue;
+            seenNodeIds.add(att.nodeId);
+
+            // 제안 노드 측 2차 ECDSA 서명 진위 검증
+            try {
+                const key = secp256k1.keyFromPublic(att.publicKey, 'hex');
+                if (key.verify(msgHash, att.signature)) {
+                    attestations.push(att);
+                } else {
+                    errors.push(`[${att.nodeId}] 반환 서명 검증 실패`);
+                }
+            } catch {
+                errors.push(`[${att.nodeId}] 공개키/서명 포맷 오류`);
+            }
+        }
+
+        const quorumMet = attestations.length >= quorumRequired;
+        return {
+            finalityStatus: quorumMet ? 'FINALIZED' : 'REJECTED',
+            consensusMode: 'DISTRIBUTED_HTTP',
             quorumMet,
             totalValidators,
             quorumRequired,

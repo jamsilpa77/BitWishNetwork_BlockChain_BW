@@ -115,8 +115,8 @@ export class TestnetRehearsalService {
             };
             const blockHash = crypto.createHash('sha256').update(JSON.stringify(header)).digest('hex');
 
-            // [공정 1-20261213] 테스트넷 블록도 메인넷과 동일하게 5대 다중 검증 노드(2/3 BFT) 교차 검증 및 합의 서명 수집
-            const consensus = multiValidatorConsensusService.attestAndFinalizeBlock({
+            // [공정 1-20261213 & 공정 3-20261213] 테스트넷 블록도 분산 다중 검증 노드(2/3 BFT) 교차 검증
+            const consensus = await multiValidatorConsensusService.attestAndFinalizeBlockAsync({
                 blockHeight: nextHeight,
                 blockHash,
                 previousHash: prevHash,
