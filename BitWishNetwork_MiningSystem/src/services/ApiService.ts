@@ -50,6 +50,36 @@ class ApiService {
                 return Promise.reject(error);
             }
         );
+        // [공정 2-20261213] 모든 컴포넌트의 fetch('/api/...') 호출에 JWT Bearer 토큰 자동 첨부
+        this.installGlobalFetchAuthInterceptor();
+    }
+
+    private installGlobalFetchAuthInterceptor(): void {
+        if (typeof window === 'undefined' || (window as any).__bwFetchAuthInstalled) return;
+        (window as any).__bwFetchAuthInstalled = true;
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            try {
+                const urlStr = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : input.url);
+                const isInternalApi = urlStr.startsWith('/api') || urlStr.includes('/api/');
+                if (isInternalApi) {
+                    const isAdminEndpoint = urlStr.includes('/api/admin') || urlStr.includes('/api/partner/admin');
+                    const token = isAdminEndpoint
+                        ? (localStorage.getItem('bw_community_access_token') || localStorage.getItem('bw_auth_token'))
+                        : (localStorage.getItem('bw_auth_token') || localStorage.getItem('bw_community_access_token'));
+                    if (token) {
+                        const nextHeaders = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+                        if (!nextHeaders.has('Authorization')) {
+                            nextHeaders.set('Authorization', `Bearer ${token}`);
+                        }
+                        return originalFetch(input, { ...init, headers: nextHeaders });
+                    }
+                }
+            } catch {
+                // fallback to originalFetch
+            }
+            return originalFetch(input, init);
+        };
     }
 
     /**
@@ -107,6 +137,9 @@ class ApiService {
     public async registerUser(userData: any): Promise<any> {
         try {
             const response = await this.client.post('/user/register', userData);
+            if (response.data?.token && typeof window !== 'undefined') {
+                localStorage.setItem('bw_auth_token', response.data.token);
+            }
             return response.data;
         } catch (error) {
             console.error('Failed to register user:', error);

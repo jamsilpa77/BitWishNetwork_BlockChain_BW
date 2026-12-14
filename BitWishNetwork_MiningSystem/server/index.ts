@@ -4,6 +4,8 @@
  */
 
 import express from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import bodyParser from 'body-parser';
@@ -383,6 +385,11 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 // [보안] Express 프레임워크 정보 노출 차단 (해커에게 서버 기술 스택 은닉)
 app.disable('x-powered-by');
+// [공정 2-20261213] Helmet HTTP 보안 헤더 일괄 적용 (XSS·Clickjacking·MIME 스니핑 방어)
+app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false
+}));
 
 // Middleware
 // [보안 & 공정 6] CORS 도메인 제한 - 프로덕션에서는 bitwishnetwork.com 및 크롬 확장프로그램만 API 호출 허용
@@ -420,6 +427,30 @@ app.use((req, res, next) => {
 
     next();
 });
+
+// [공정 2-20261213] 민감 엔드포인트 속도 제한 (무차별 대입/DDoS 어뷰징 방어)
+const authRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, errorCode: 'RATE_LIMIT_EXCEEDED', message: '요청이 너무 많습니다. 1분 후 다시 시도해 주십시오.' }
+});
+const sensitiveActionLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, errorCode: 'RATE_LIMIT_EXCEEDED', message: '단시간 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주십시오.' }
+});
+
+app.use('/api/user/login', authRateLimiter);
+app.use('/api/user/register', authRateLimiter);
+app.use('/api/user/auth', authRateLimiter);
+app.use('/api/user/testnet/faucet', sensitiveActionLimiter);
+app.use('/api/transactions/transfer', sensitiveActionLimiter);
+app.use('/api/kyc', sensitiveActionLimiter);
+app.use('/api/admin', sensitiveActionLimiter);
 
 // Routes
 app.use('/api/mining', miningRoutes);

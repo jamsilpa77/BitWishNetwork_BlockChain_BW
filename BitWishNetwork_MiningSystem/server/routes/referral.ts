@@ -9,6 +9,7 @@
  */
 
 import express from 'express';
+import { requireWalletAuth } from '../middleware/authWallet';
 import BonusRecord from '../models/BonusRecord';
 import MiningState from '../models/MiningState';
 import User from '../models/User';
@@ -23,7 +24,7 @@ Decimal.set({ precision: 50 });
  * GET /api/referral/list/:walletAddress
  * 가입자 목록 조회
  */
-router.get('/list/:walletAddress', async (req, res) => {
+router.get('/list/:walletAddress', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress } = req.params;
         const addr = walletAddress.toLowerCase();
@@ -228,7 +229,7 @@ router.get('/list/:walletAddress', async (req, res) => {
  * GET /api/referral/stats/:walletAddress
  * 추천 통계 조회 (완전한 버전 - 프론트엔드용)
  */
-router.get('/stats/:walletAddress', async (req, res) => {
+router.get('/stats/:walletAddress', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress } = req.params;
         const addr = walletAddress.toLowerCase();
@@ -418,7 +419,7 @@ router.get('/stats/:walletAddress', async (req, res) => {
  * 가입 시 추천인/가입자 양방향 1BW 실시간 DB 적립 (무결성 보장)
  * 50자리 정밀 연산을 사용하여 어떠한 데이터 오차도 허용하지 않음
  */
-router.post('/register-reward', async (req, res) => {
+router.post('/register-reward', requireWalletAuth, async (req, res) => {
     const { referralCode, referredWallet } = req.body;
 
     try {

@@ -3,11 +3,12 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { BWCommunityUser, BWCommunityPost, BWCommunityComment, BWCommunityReaction, BWBannedWord } from '../models/bwCommunityModels';
+import { getJwtSecret } from '../utils/jwtSecret';
 
 const router = express.Router();
 
-// 커뮤니티 전용 안전 격리 JWT 시크릿 키
-const JWT_SECRET = process.env.JWT_SECRET || 'bw-community-isolated-secret-v5';
+// 중앙 JWT 시크릿 관리 모듈 사용 (하드코딩 시크릿 제거)
+const JWT_SECRET = getJwtSecret();
 
 // 관리자 권한 검증 미들웨어
 const verifyCommunityAdmin = async (req: express.Request, res: express.Response, next: express.NextFunction) => {

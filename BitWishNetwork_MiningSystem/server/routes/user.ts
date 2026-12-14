@@ -5,6 +5,7 @@ import { userController } from '../controllers/UserController';
 import User from '../models/User'; // [추가] 추천 코드 DB 저장을 위한 모델 임포트
 import { Transaction } from '../models/Transaction';
 import { COMPRESSED_PUBKEY_REGEX, buildBindingProofPayload, verifyPayloadSignature } from '../utils/signingVerifier';
+import { requireWalletAuth, signWalletJwt } from '../middleware/authWallet';
 
 Decimal.set({ precision: 50 });
 
@@ -19,6 +20,88 @@ router.post('/login', (req, res) => userController.login(req, res));
 // [공정 1 수복] 사용자 상태 및 50자리 사용 가능 잔액(availableBalance) 조회
 router.get('/status/:walletAddress', (req, res) => userController.getUserStatus(req, res));
 
+// [공정 2-20261213] 1회성 지갑 서명 인증 챌린지 저장소 (5분 TTL)
+const authChallengeStore = new Map<string, { challenge: string; expiresAt: number }>();
+
+/**
+ * [공정 2-20261213] POST /api/user/auth/challenge
+ * 지갑 소유권 서명 기반 JWT 발급용 1회성 난수 챌린지 발급
+ */
+router.post('/auth/challenge', async (req, res) => {
+    try {
+        const { walletAddress } = req.body;
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
+        }
+        const cleanAddress = walletAddress.trim();
+        const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
+        if (!user) {
+            return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
+        }
+
+        const nonceHex = crypto.randomBytes(16).toString('hex');
+        const challenge = `BITWISH_AUTH_CHALLENGE:${cleanAddress.toUpperCase()}:${nonceHex}`;
+        authChallengeStore.set(cleanAddress.toLowerCase(), {
+            challenge,
+            expiresAt: Date.now() + 5 * 60 * 1000
+        });
+
+        return res.status(200).json({ success: true, challenge, expiresInSeconds: 300 });
+    } catch (error) {
+        console.error('[Auth Challenge Error]:', error);
+        return res.status(500).json({ success: false, message: '인증 챌린지 생성 중 오류가 발생했습니다.' });
+    }
+});
+
+/**
+ * [공정 2-20261213] POST /api/user/auth/verify
+ * ECDSA 서명(signature) 또는 2차 비밀번호 해시(secondPasswordHash) 검증 후 JWT 세션 토큰 발급
+ */
+router.post('/auth/verify', async (req, res) => {
+    try {
+        const { walletAddress, signature, secondPasswordHash } = req.body;
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
+        }
+        const cleanAddress = walletAddress.trim();
+        const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
+        if (!user) {
+            return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
+        }
+
+        if (signature && typeof signature === 'string') {
+            const entry = authChallengeStore.get(cleanAddress.toLowerCase());
+            if (!entry || Date.now() > entry.expiresAt) {
+                authChallengeStore.delete(cleanAddress.toLowerCase());
+                return res.status(401).json({ success: false, errorCode: 'CHALLENGE_EXPIRED', message: '인증 챌린지가 만료되었거나 존재하지 않습니다.' });
+            }
+            if (!user.signingPublicKey) {
+                return res.status(403).json({ success: false, errorCode: 'SIGNING_KEY_REQUIRED', message: '서명 공개키가 등록되지 않은 지갑입니다.' });
+            }
+            const isValid = verifyPayloadSignature(entry.challenge, signature.trim(), user.signingPublicKey);
+            if (!isValid) {
+                return res.status(401).json({ success: false, errorCode: 'INVALID_SIGNATURE', message: '지갑 서명 검증에 실패했습니다.' });
+            }
+            authChallengeStore.delete(cleanAddress.toLowerCase());
+            const token = signWalletJwt(user.walletAddress, 'USER');
+            return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
+        }
+
+        if (secondPasswordHash && typeof secondPasswordHash === 'string') {
+            if (user.secondPasswordHash !== secondPasswordHash) {
+                return res.status(401).json({ success: false, message: '2차 비밀번호가 일치하지 않습니다.' });
+            }
+            const token = signWalletJwt(user.walletAddress, 'USER');
+            return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
+        }
+
+        return res.status(400).json({ success: false, message: '서명(signature) 또는 2차 비밀번호 해시가 필요합니다.' });
+    } catch (error) {
+        console.error('[Auth Verify Error]:', error);
+        return res.status(500).json({ success: false, message: '인증 검증 중 오류가 발생했습니다.' });
+    }
+});
+
 /**
  * [공정 3-2 & 공정 1 정합] POST /api/user/testnet/faucet
  * 테스트넷 전용 100 Test-BW 부족분 보충형 Faucet API (메인넷 실자산과 100% 격리)
@@ -26,7 +109,7 @@ router.get('/status/:walletAddress', (req, res) => userController.getUserStatus(
  * - 이미 100 이상 보유 시 역감소/덮어쓰기 차단 및 안내 반환
  * - 보충 내역을 Transaction 컬렉션(type: 'FAUCET', network: 'TESTNET')에 영구 기록
  */
-router.post('/testnet/faucet', async (req, res) => {
+router.post('/testnet/faucet', requireWalletAuth, async (req, res) => {
     const startTime = Date.now();
     try {
         const { walletAddress } = req.body;
@@ -104,7 +187,7 @@ router.post('/testnet/faucet', async (req, res) => {
  * - proofSignature 소유권 증명 검증 필수
  * - 이미 다른 signingPublicKey가 등록된 지갑은 덮어쓰기 403 차단
  */
-router.post('/signing-key', async (req, res) => {
+router.post('/signing-key', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress, signingPublicKey, proofSignature } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {
@@ -177,7 +260,7 @@ router.post('/signing-key', async (req, res) => {
  * POST /api/user/code
  * 추천인 코드를 서버 DB(User 컬렉션)에 영구 저장 (Step 2 작업)
  */
-router.post('/code', async (req, res) => {
+router.post('/code', requireWalletAuth, async (req, res) => {
     const { walletAddress, myReferralCode } = req.body;
     try {
         console.log(`[User] Syncing referral code for ${walletAddress}: ${myReferralCode}`);

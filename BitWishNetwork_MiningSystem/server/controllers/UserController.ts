@@ -19,6 +19,7 @@ import SystemConfig from '../models/SystemConfig';
 import Decimal from 'decimal.js';
 import { BlockMiningService } from '../services/BlockMiningService';
 import { migrationAirdropService } from '../services/MigrationAirdropService';
+import { signWalletJwt } from '../middleware/authWallet';
 
 export class UserController {
 
@@ -235,6 +236,7 @@ export class UserController {
                     testnetAvailableBalance: accounting.testnetAvailableBalance,
                     signingPublicKey: safeUser.signingPublicKey || null,
                     txNonce: typeof safeUser.txNonce === 'number' ? safeUser.txNonce : 0,
+                    testnetNonce: typeof safeUser.testnetNonce === 'number' ? safeUser.testnetNonce : 0,
                     totalSettledAmount: accounting.totalSettledAmount,
                     unlockedSettledAmount: accounting.unlockedSettledAmount,
                     totalSent: accounting.totalSent,
@@ -305,7 +307,7 @@ export class UserController {
             if (isExistingUser) {
                 console.log(`[REGISTER] User already exists, skipping duplicate: ${walletAddress}`);
                 // 이미 존재해도 200 OK로 반환 (프론트엔드 setSecondPassword 호환성 보존)
-                res.status(200).json({ success: true, data: result.value, duplicate: true });
+                res.status(200).json({ success: true, data: result.value, duplicate: true, token: signWalletJwt(walletAddress, 'USER') });
                 return;
             }
 
@@ -353,7 +355,7 @@ export class UserController {
                 await this.processReferral(cleanCode, walletAddress);
             }
 
-            res.status(201).json({ success: true, data: result.value });
+            res.status(201).json({ success: true, data: result.value, token: signWalletJwt(walletAddress, 'USER') });
         } catch (error: any) {
             console.error('[REGISTER] Error:', error);
             console.error('[REGISTER] Error message:', error.message);
@@ -393,7 +395,7 @@ export class UserController {
             delete (safeUser as any).otpSecret;
             delete (safeUser as any).otpTempSecret;
 
-            res.status(200).json({ success: true, data: safeUser });
+            res.status(200).json({ success: true, data: safeUser, token: signWalletJwt(user.walletAddress, 'USER') });
         } catch (error) {
             console.error('Login error:', error);
             res.status(500).json({ success: false, message: 'Internal server error' });

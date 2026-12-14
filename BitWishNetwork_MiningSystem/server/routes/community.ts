@@ -4,9 +4,10 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { CommunityUser } from '../models/CommunityUser';
 import { CommunityPost, CommunityComment, CommunityReaction } from '../models/CommunityPost';
+import { getJwtSecret } from '../utils/jwtSecret';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'bw-community-secret-key-129847120';
+const JWT_SECRET = getJwtSecret();
 
 // [어드민 검증 미들웨어]
 const verifyAdmin = async (req: express.Request, res: express.Response, next: express.NextFunction) => {

@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireWalletAuth } from '../middleware/authWallet';
 import speakeasy from 'speakeasy';
 import User from '../models/User';
 
@@ -8,7 +9,7 @@ const router = express.Router();
  * [공정 4] POST /api/otp/generate
  * Google OTP 고유 비밀키(Base32) 및 otpauth:// URI 동적 발급 API
  */
-router.post('/generate', async (req, res) => {
+router.post('/generate', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress, currentOtpCode, secondPasswordHash } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {
@@ -84,7 +85,7 @@ router.post('/generate', async (req, res) => {
  * [공정 4] POST /api/otp/verify-and-enable
  * 스마트폰 Google Authenticator 6자리 코드 TOTP 수학적 검증 및 영구 활성화 API
  */
-router.post('/verify-and-enable', async (req, res) => {
+router.post('/verify-and-enable', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress, token } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {

@@ -269,6 +269,7 @@ router.get('/block/:height', async (req, res) => {
                 difficulty: header.difficulty ?? 1,
                 nonce: header.nonce ?? 0,
                 networkId: header.networkId || (targetNetwork === 'TESTNET' ? 'BitWish-Testnet-Rehearsal-v1.0' : 'BitWish-Mainnet-v1.0'),
+                consensus: rawBlock.consensus || null,
                 txCount: dbTxs.length > 0 ? dbTxs.length : blockTxs.length,
                 transactions: dbTxs.length > 0 ? dbTxs : blockTxs
             }

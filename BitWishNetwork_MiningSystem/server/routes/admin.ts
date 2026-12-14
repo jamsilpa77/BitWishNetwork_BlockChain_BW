@@ -22,8 +22,10 @@ import {
 import { settlementWorker } from '../cron/SettlementWorker';
 import { systemWalletService } from '../services/SystemWalletService';
 import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
+import { requireAdminAuth } from '../middleware/authAdmin';
 
 const router = express.Router();
+router.use(requireAdminAuth);
 
 // 유틸리티: 날짜 범위 포맷팅 (YYYY년 MM월 DD일 am00:00:00~pm23:59:59)
 function formatDateRange(dateString: string | Date): string {

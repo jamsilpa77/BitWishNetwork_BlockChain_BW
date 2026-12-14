@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { Transaction } from '../models/Transaction';
 import { feeDistributionEngine } from '../services/FeeDistributionEngine';
 import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
+import { requireWalletAuth } from '../middleware/authWallet';
 
 const router = express.Router();
 
@@ -36,7 +37,7 @@ router.post('/calculate-fee', (req, res) => {
  * @route POST /api/transactions/transfer
  * @desc [공정 1-2 & 공정 5] 보안 5단계 검증 후 초고속 P2P 송금 및 6:4 수수료 원자적 자동 분배 API
  */
-router.post('/transfer', async (req, res) => {
+router.post('/transfer', requireWalletAuth, async (req, res) => {
     const requestStartTime = Date.now();
     try {
         const { senderAddress, recipientAddress, amount, otpCode, network, signature, nonce, timestamp } = req.body;
@@ -163,7 +164,7 @@ router.get('/latest', async (req, res) => {
  * @route GET /api/transactions/history/:walletAddress
  * @desc [공정 3] 개인 지갑 송금/수신 거래 내역 조회 (MAINNET vs TESTNET & ALL/SENT/RECEIVED 분리)
  */
-router.get('/history/:walletAddress', async (req, res) => {
+router.get('/history/:walletAddress', requireWalletAuth, async (req, res) => {
     try {
         const walletAddress = (req.params.walletAddress || '').trim();
         if (!walletAddress) {

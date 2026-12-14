@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireWalletAuth } from '../middleware/authWallet';
 import SystemConfig, { getKycNoticePolicy, evaluateKycPeriod } from '../models/SystemConfig';
 import User from '../models/User';
 
@@ -25,7 +26,7 @@ async function getGovernanceState() {
  * - 대소문자 무시(case-insensitive) 지갑 주소 조회 적용
  * POST /api/kyc/submit
  */
-router.post('/submit', async (req, res) => {
+router.post('/submit', requireWalletAuth, async (req, res) => {
     try {
         const {
             walletAddress,
@@ -110,7 +111,7 @@ router.post('/submit', async (req, res) => {
  * [공정 6] 유저 본인 KYC 신청 현황 및 사유 조회
  * GET /api/kyc/status/:walletAddress
  */
-router.get('/status/:walletAddress', async (req, res) => {
+router.get('/status/:walletAddress', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress } = req.params;
         if (!walletAddress) {
@@ -160,7 +161,7 @@ router.get('/status/:walletAddress', async (req, res) => {
  * [공정 6] 유저 본인 KYC 신청 철회 (PENDING / HOLD 상태에서만 철회 허용)
  * POST /api/kyc/withdraw
  */
-router.post('/withdraw', async (req, res) => {
+router.post('/withdraw', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {

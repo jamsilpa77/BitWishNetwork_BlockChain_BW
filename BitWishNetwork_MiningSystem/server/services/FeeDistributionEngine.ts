@@ -272,9 +272,70 @@ export class FeeDistributionEngine {
         };
 
         // ══════════════════════════════════════════════════════════════════════════
-        // [공정 3-2] TESTNET 분기 — Google OTP/KYC 조건부 면제 & 메인넷 실자산/금고 100% 격리
+        // [공정 3-2 & 공정 1-20261213] TESTNET 분기
+        // - KYC·15일 타임락·OTP만 체험용 면제, 나머지 ECDSA 서명·testnetNonce·6:4 수수료 분할은 MAINNET과 100% 동일
         // ══════════════════════════════════════════════════════════════════════════
         if (targetNetwork === 'TESTNET') {
+            const currentTestnetNonce = typeof senderUser.testnetNonce === 'number' ? senderUser.testnetNonce : 0;
+            if (!senderUser.signingPublicKey || senderUser.signingPublicKey.trim() === '') {
+                throw new TransferSecurityError(
+                    'SIGNING_KEY_REQUIRED',
+                    403,
+                    '지갑 전자서명 공개키가 아직 등록되지 않았습니다. 2차 비밀번호로 지갑 서명 키를 먼저 등록해 주십시오.'
+                );
+            }
+
+            const parsedTestNonce = typeof params.nonce === 'number' ? params.nonce : Number(params.nonce);
+            if (!Number.isInteger(parsedTestNonce) || parsedTestNonce < 0 || parsedTestNonce !== currentTestnetNonce) {
+                throw new TransferSecurityError(
+                    'INVALID_NONCE',
+                    409,
+                    `유효하지 않은 테스트넷 트랜잭션 순번(nonce)입니다. (요청: ${String(params.nonce)}, 현재: ${currentTestnetNonce})`
+                );
+            }
+
+            const cleanTestSignature = String(params.signature || '').trim();
+            if (!cleanTestSignature) {
+                throw new TransferSecurityError(
+                    'SIGNATURE_REQUIRED',
+                    400,
+                    '테스트넷 P2P 송금에도 메인넷과 동일하게 지갑 개인키 전자서명(signature)이 필요합니다.'
+                );
+            }
+
+            const parsedTestTimestamp = typeof params.timestamp === 'number' ? params.timestamp : Number(params.timestamp);
+            const MAX_TEST_SIG_SKEW_MS = 5 * 60 * 1000;
+            if (!Number.isFinite(parsedTestTimestamp) || Math.abs(Date.now() - parsedTestTimestamp) > MAX_TEST_SIG_SKEW_MS) {
+                throw new TransferSecurityError(
+                    'SIGNATURE_EXPIRED',
+                    400,
+                    '전자서명 유효 시간(5분)이 만료되었습니다. 다시 시도해 주십시오.'
+                );
+            }
+
+            const testCanonicalPayload = buildCanonicalTransferPayload({
+                senderAddress: cleanSender,
+                recipientAddress: cleanRecipient,
+                amountFixed50: feeCalculation.amount,
+                feeFixed50: feeCalculation.totalFee,
+                network: 'TESTNET',
+                nonce: parsedTestNonce,
+                timestamp: parsedTestTimestamp
+            });
+
+            const isTestSigValid = verifyPayloadSignature(
+                testCanonicalPayload,
+                cleanTestSignature,
+                senderUser.signingPublicKey
+            );
+            if (!isTestSigValid) {
+                throw new TransferSecurityError(
+                    'INVALID_SIGNATURE',
+                    403,
+                    '지갑 전자서명 검증에 실패했습니다. 위변조되었거나 본인 지갑의 서명이 아닙니다.'
+                );
+            }
+
             const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
             const prevSenderStr = senderUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
             const prevRecipientStr = recipientUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
@@ -287,6 +348,25 @@ export class FeeDistributionEngine {
                     'INSUFFICIENT_BALANCE',
                     400,
                     `테스트넷 가용 잔액이 부족합니다. (필요: ${feeCalculation.totalDeduction} Test-BW, 보유: ${senderTestnetDec.toFixed(8)} Test-BW)`
+                );
+            }
+
+            // 원자적 testnetNonce 선점 — 동시 따닥/이중 지불 요청 원천 차단
+            const testNonceLock = await User.updateOne(
+                {
+                    _id: senderUser._id,
+                    $or: [
+                        { testnetNonce: parsedTestNonce },
+                        ...(parsedTestNonce === 0 ? [{ testnetNonce: { $exists: false } }] : [])
+                    ]
+                },
+                { $set: { testnetNonce: parsedTestNonce + 1 } }
+            );
+            if (testNonceLock.modifiedCount !== 1) {
+                throw new TransferSecurityError(
+                    'INVALID_NONCE',
+                    409,
+                    '동일한 테스트넷 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다. 잠시 후 다시 시도해 주십시오.'
                 );
             }
 
@@ -306,24 +386,66 @@ export class FeeDistributionEngine {
                 executionTimeMs,
                 status: 'PENDING',
                 type: 'TRANSFER',
+                nonce: parsedTestNonce,
+                signature: cleanTestSignature,
+                signingPublicKey: senderUser.signingPublicKey,
                 network: 'TESTNET',
                 isFeeSplit: false,
                 timestamp: now
             });
 
-            // 잔액 차감/가산 + TESTNET 원장 저장 (실패 시 원상복구)
+            // 테스트넷 6:4 수수료 분할 트랜잭션 2건 동일 생성 (메인넷 금고와 network: 'TESTNET'으로 100% 격리)
+            const testnetEcoFeeTx = new Transaction({
+                txHash: `${txHash}_FEE_ECO_60`,
+                senderAddress: cleanSender,
+                recipientAddress: ecoWalletAddress,
+                amount: parseFloat(new Decimal(feeCalculation.ecosystemFee).toFixed(8)),
+                amountStr: feeCalculation.ecosystemFee,
+                fee: 0,
+                feeStr: '0.00000000000000000000000000000000000000000000000000',
+                status: 'PENDING',
+                nonce: parsedTestNonce,
+                network: 'TESTNET',
+                timestamp: now,
+                isFeeSplit: true
+            });
+
+            const testnetDevFeeTx = new Transaction({
+                txHash: `${txHash}_FEE_DEV_40`,
+                senderAddress: cleanSender,
+                recipientAddress: devWalletAddress,
+                amount: parseFloat(new Decimal(feeCalculation.devFee).toFixed(8)),
+                amountStr: feeCalculation.devFee,
+                fee: 0,
+                feeStr: '0.00000000000000000000000000000000000000000000000000',
+                status: 'PENDING',
+                nonce: parsedTestNonce,
+                network: 'TESTNET',
+                timestamp: now,
+                isFeeSplit: true
+            });
+
+            // 잔액 차감/가산 + TESTNET 3건 원장 저장 (실패 시 잔액 및 testnetNonce 보상 원상복구)
             await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: newSenderTestnetStr } });
+            const savedTestIds: any[] = [];
             try {
                 await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: newRecipientTestnetStr } });
-                await testnetMainTx.save();
+                for (const doc of [testnetMainTx, testnetEcoFeeTx, testnetDevFeeTx]) {
+                    const saved = await doc.save();
+                    savedTestIds.push(saved._id);
+                }
             } catch (err) {
+                if (savedTestIds.length > 0) {
+                    await Transaction.deleteMany({ _id: { $in: savedTestIds } }).catch(() => { });
+                }
                 await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: prevSenderStr } }).catch(() => { });
                 await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: prevRecipientStr } }).catch(() => { });
+                await User.updateOne({ _id: senderUser._id, testnetNonce: parsedTestNonce + 1 }, { $set: { testnetNonce: parsedTestNonce } }).catch(() => { });
                 throw err;
             }
 
-            console.log(`[FeeDistributionEngine] 🧪 테스트넷 초고속 P2P 송금 완료 (${executionTimeMs}ms)`);
-            console.log(`   - 송신자: ${cleanSender} (-${feeCalculation.totalDeduction} Test-BW)`);
+            console.log(`[FeeDistributionEngine] 🧪 테스트넷 P2P 송금(ECDSA 서명·6:4 분할) 접수 완료 (${executionTimeMs}ms)`);
+            console.log(`   - 송신자: ${cleanSender} (-${feeCalculation.totalDeduction} Test-BW, nonce=${parsedTestNonce})`);
             console.log(`   - 수신자: ${cleanRecipient} (+${feeCalculation.amount} Test-BW)`);
 
             return {

@@ -26,7 +26,8 @@ export interface IUser extends Document {
     otpSecret?: string | null;   // [공정 4] Google OTP 영구 비밀키 (Base32, API 외부 노출 엄금)
     otpTempSecret?: string | null; // [공정 4] Google OTP 등록 검증 전 임시 비밀키 (Base32)
     signingPublicKey?: string | null; // [공정 2] ECDSA secp256k1 압축 공개키 (66자 Hex)
-    txNonce?: number;            // [공정 2] 송금 순번 카운터 (리플레이 공격 및 이중 지불 방어)
+    txNonce?: number;            // [공정 2] 메인넷 송금 순번 카운터 (리플레이 공격 및 이중 지불 방어)
+    testnetNonce?: number;       // [공정 1-20261213] 테스트넷 송금 순번 카운터 (메인넷 txNonce와 독립 격리)
     isSystemWallet?: boolean;    // 재단 시스템 공식 지갑 여부
     systemWalletIdentifier?: string; // 시스템 지갑 식별자 (ECOSYSTEM_FEE_60, DEV_FEE_40 등)
     testnetAvailableBalance?: string; // [공정 3-1] 테스트넷 전용 가용 잔액 (50자리 정밀도, 기본 100 Test-BW)
@@ -87,7 +88,8 @@ const UserSchema: Schema = new Schema({
     otpSecret: { type: String, default: null }, // [공정 4] Google OTP 영구 비밀키 (Base32)
     otpTempSecret: { type: String, default: null }, // [공정 4] Google OTP 검증 대기 임시 비밀키 (Base32)
     signingPublicKey: { type: String, default: null }, // [공정 2] ECDSA secp256k1 압축 공개키 (66자 Hex)
-    txNonce: { type: Number, default: 0 }, // [공정 2] 송금 순번 카운터 (리플레이 공격 방어)
+    txNonce: { type: Number, default: 0 }, // [공정 2] 메인넷 송금 순번 카운터 (리플레이 공격 방어)
+    testnetNonce: { type: Number, default: 0 }, // [공정 1-20261213] 테스트넷 송금 순번 카운터 (메인넷과 격리)
     isSystemWallet: { type: Boolean, default: false }, // 재단 시스템 공식 지갑 여부
     systemWalletIdentifier: { type: String, default: null }, // 시스템 지갑 식별자
     testnetAvailableBalance: {

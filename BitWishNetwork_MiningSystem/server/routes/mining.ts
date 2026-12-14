@@ -1,6 +1,7 @@
 import MiningState from '../models/MiningState';
 import User from '../models/User';
 import express from 'express';
+import { requireWalletAuth } from '../middleware/authWallet';
 import { miningController } from '../controllers/MiningController';
 import * as bip39 from 'bip39';
 import * as crypto from 'crypto';
@@ -8,20 +9,20 @@ import * as crypto from 'crypto';
 const router = express.Router();
 
 // 마이닝 시작
-router.post('/start', (req, res) => miningController.startMining(req, res));
+router.post('/start', requireWalletAuth, (req, res) => miningController.startMining(req, res));
 
 // 마이닝 정지
-router.post('/stop', (req, res) => miningController.stopMining(req, res));
+router.post('/stop', requireWalletAuth, (req, res) => miningController.stopMining(req, res));
 
 // 마이닝 데이터 동기화 (30초 주기)
-router.post('/sync', (req, res) => miningController.syncMiningData(req, res));
+router.post('/sync', requireWalletAuth, (req, res) => miningController.syncMiningData(req, res));
 
 // [공정 3단계] 월별 정산 이력 조회 API
-router.get('/history/:walletAddress', (req, res) => miningController.getMiningHistory(req, res));
+router.get('/history/:walletAddress', requireWalletAuth, (req, res) => miningController.getMiningHistory(req, res));
 
 // 사용자 상태 조회 (초기 접속 시)
 // 사용자 상태 조회 (초기 접속 시) - [실시간 시간 및 KYC 날짜 무결성 보정 패치]
-router.get('/status/:walletAddress', async (req, res) => {
+router.get('/status/:walletAddress', requireWalletAuth, async (req, res) => {
     const { walletAddress } = req.params;
 
     // 기존 Express의 res.json 전송 함수를 임시 가로챕니다.
@@ -366,7 +367,7 @@ router.get('/extension-policy', async (req, res) => {
 });
 
 // [공정 2 어뷰징 방어 가드] 크롬 확장프로그램 보너스 업데이트 API (PC 1대 상한 고정 & 멱등성 보장)
-router.post('/extension-bonus', async (req, res) => {
+router.post('/extension-bonus', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress, bonusRate, isActive } = req.body;
         if (!walletAddress) {
@@ -452,7 +453,7 @@ router.post('/extension-bonus', async (req, res) => {
 });
 
 // 크롬 확장프로그램 니모닉 검증 API
-router.post('/verify-mnemonic', async (req, res) => {
+router.post('/verify-mnemonic', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress, mnemonic } = req.body;
         if (!mnemonic) {

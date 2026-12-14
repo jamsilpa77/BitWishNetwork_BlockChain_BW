@@ -6,6 +6,7 @@
  */
 
 import express from 'express';
+import { requireWalletAuth } from '../middleware/authWallet';
 import BonusRecord from '../models/BonusRecord';
 import MiningState from '../models/MiningState';
 import Decimal from 'decimal.js';
@@ -17,7 +18,7 @@ const router = express.Router();
  * POST /api/attendance/check
  * 출석 체크 및 MongoDB 저장
  */
-router.post('/check', async (req, res) => {
+router.post('/check', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress } = req.body;
 
@@ -182,7 +183,7 @@ router.post('/check', async (req, res) => {
  * [추가] 특정 사용자의 모든 출석 기록 조회 API
  * GET /api/attendance/history/:walletAddress
  */
-router.get('/history/:walletAddress', async (req, res) => {
+router.get('/history/:walletAddress', requireWalletAuth, async (req, res) => {
     try {
         const { walletAddress } = req.params;
         if (!walletAddress) {

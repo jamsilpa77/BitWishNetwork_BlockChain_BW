@@ -16,14 +16,16 @@ import { multiValidatorConsensusService } from '../services/MultiValidatorConsen
 const router = express.Router();
 
 /**
- * GET /api/chain/status
+ * GET /api/chain/status (?network=MAINNET|TESTNET)
  */
-router.get('/status', async (_req, res) => {
+router.get('/status', async (req, res) => {
     try {
+        const targetNetwork = ((req.query.network as string) || 'MAINNET').toUpperCase() === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+        const collectionName = targetNetwork === 'TESTNET' ? 'testnet_blocks' : 'blocks';
         const phasePolicy = await getNetworkPhasePolicy();
         const roster = multiValidatorConsensusService.getValidatorRoster();
         const networkDb = mongoose.connection.useDb('bitwish_network');
-        const blocksCol = networkDb.collection('blocks');
+        const blocksCol = networkDb.collection(collectionName);
 
         const [totalBlocks, latestBlock] = await Promise.all([
             blocksCol.countDocuments({}),
@@ -35,11 +37,12 @@ router.get('/status', async (_req, res) => {
 
         return res.status(200).json({
             success: true,
+            network: targetNetwork,
             networkMode: phasePolicy.networkMode,
             allowExternalBridge: phasePolicy.allowExternalBridge,
             requireKycForAllTransfers: phasePolicy.requireKycForAllTransfers,
             chain: {
-                networkId: 'BitWish-Mainnet-v1.0',
+                networkId: targetNetwork === 'TESTNET' ? 'BitWish-Testnet-Rehearsal-v1.0' : 'BitWish-Mainnet-v1.0',
                 latestBlockHeight: latestHeight,
                 latestBlockHash: latestHash,
                 totalBlocks
@@ -53,15 +56,17 @@ router.get('/status', async (_req, res) => {
 });
 
 /**
- * GET /api/chain/blocks?from=0&limit=50
+ * GET /api/chain/blocks?from=0&limit=50&network=MAINNET|TESTNET
  */
 router.get('/blocks', async (req, res) => {
     try {
+        const targetNetwork = ((req.query.network as string) || 'MAINNET').toUpperCase() === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+        const collectionName = targetNetwork === 'TESTNET' ? 'testnet_blocks' : 'blocks';
         const fromHeight = Math.max(0, parseInt(req.query.from as string, 10) || 0);
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
 
         const networkDb = mongoose.connection.useDb('bitwish_network');
-        const blocks = await networkDb.collection('blocks')
+        const blocks = await networkDb.collection(collectionName)
             .find({ blockHeight: { $gte: fromHeight } })
             .sort({ blockHeight: 1 })
             .limit(limit)
@@ -69,6 +74,7 @@ router.get('/blocks', async (req, res) => {
 
         return res.status(200).json({
             success: true,
+            network: targetNetwork,
             fromHeight,
             count: blocks.length,
             data: blocks.map((b: any) => ({
@@ -87,17 +93,19 @@ router.get('/blocks', async (req, res) => {
 });
 
 /**
- * GET /api/chain/blocks/:height
+ * GET /api/chain/blocks/:height?network=MAINNET|TESTNET
  */
 router.get('/blocks/:height', async (req, res) => {
     try {
+        const targetNetwork = ((req.query.network as string) || 'MAINNET').toUpperCase() === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+        const collectionName = targetNetwork === 'TESTNET' ? 'testnet_blocks' : 'blocks';
         const height = parseInt(req.params.height, 10);
         if (isNaN(height) || height < 0) {
             return res.status(400).json({ success: false, message: '유효한 블록 높이를 입력해 주십시오.' });
         }
 
         const networkDb = mongoose.connection.useDb('bitwish_network');
-        const block = await networkDb.collection('blocks').findOne({
+        const block = await networkDb.collection(collectionName).findOne({
             $or: [
                 { blockHeight: height },
                 { 'data.header.blockHeight': height }
@@ -110,6 +118,7 @@ router.get('/blocks/:height', async (req, res) => {
 
         return res.status(200).json({
             success: true,
+            network: targetNetwork,
             data: {
                 blockHeight: block.blockHeight ?? block.data?.header?.blockHeight ?? height,
                 hash: block.hash || block.data?.hash,

@@ -456,12 +456,18 @@ export class BlockMiningService {
                 return;
             }
 
-            // 2. DB 최고 블록 높이 동기화 후 머클 루트 기반 블록 봉인 실행
+            // 2. DB 최고 블록 높이 및 직전 블록 해시 동기화 후 머클 루트 기반 블록 봉인 실행
             const networkDb = mongoose.connection.useDb('bitwish_network');
             const lastBlock = await networkDb.collection('blocks').findOne({}, { sort: { blockHeight: -1 } });
-            const maxDbHeight = lastBlock ? (lastBlock.blockHeight || lastBlock.data?.header?.blockHeight || 0) : 0;
-            if (maxDbHeight > (bwChainCore.currentBlockHeight || 0)) {
-                bwChainCore.currentBlockHeight = maxDbHeight;
+            const maxDbHeight = lastBlock ? (lastBlock.blockHeight ?? lastBlock.data?.header?.blockHeight ?? 0) : 0;
+            const expectedPrevHash = lastBlock ? (lastBlock.hash || lastBlock.data?.hash || '0'.repeat(64)) : '0'.repeat(64);
+            bwChainCore.currentBlockHeight = maxDbHeight;
+            if (bwChainCore.blocks && typeof bwChainCore.blocks.set === 'function') {
+                bwChainCore.blocks.set(maxDbHeight, {
+                    hash: expectedPrevHash,
+                    header: lastBlock?.data?.header || { blockHeight: maxDbHeight },
+                    toJSON: () => lastBlock?.data || { header: { blockHeight: maxDbHeight }, hash: expectedPrevHash }
+                });
             }
 
             const sealedBlock = await bwChainCore.sealPendingTransactionsBlock('BITWISH_P2P_SEALER');
@@ -470,7 +476,6 @@ export class BlockMiningService {
             const blockHeight = sealedBlock.header.blockHeight;
             const blockHash = sealedBlock.hash || sealedBlock.calculateHash();
             const merkleRoot = sealedBlock.header.merkleRoot;
-            const expectedPrevHash = lastBlock ? (lastBlock.hash || lastBlock.data?.hash || '0'.repeat(64)) : '0'.repeat(64);
             const computedMerkle = typeof sealedBlock.calculateMerkleRoot === 'function' ? sealedBlock.calculateMerkleRoot() : merkleRoot;
 
             // [공정 5] 다중 검증 노드(2/3 BFT) 교차 검증 및 합의 서명 수집

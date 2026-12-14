@@ -386,7 +386,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
             return;
         }
 
-        if (!isTestnet && !secondPassword.trim()) {
+        if (!secondPassword.trim()) {
             setAlertModal({
                 isOpen: true,
                 message: tLocal({
@@ -438,95 +438,91 @@ const TransferModal: React.FC<TransferModalProps> = ({
             const feeFixed50 = fixedFeeDec.toFixed(50);
             const targetNetwork: 'MAINNET' | 'TESTNET' = isTestnet ? 'TESTNET' : 'MAINNET';
 
-            let signature: string | undefined;
-            let nonce: number | undefined;
-            let timestamp: number | undefined;
-
-            // [공정 2] MAINNET 송금 시 브라우저 로컬 ECDSA(secp256k1) 전자서명 생성 및 공개키 1회성 바인딩
-            if (!isTestnet) {
-                const localWallet = walletService.getWalletFromStorage();
-                if (!localWallet?.encryptedMnemonic) {
-                    throw new Error(tLocal({
-                        ko: '로컬 지갑 암호화 키를 찾을 수 없습니다. 다시 로그인해 주십시오.',
-                        en: 'Encrypted wallet data not found. Please log in again.',
-                        ja: '暗号化ウォレットデータが見つかりません。再ログインしてください。',
-                        zh: '未找到本地加密钱包数据，请重新登录。'
-                    }));
-                }
-
-                let decryptedMnemonic = '';
-                try {
-                    decryptedMnemonic = walletService.decryptMnemonic(localWallet.encryptedMnemonic, secondPassword.trim());
-                } catch {
-                    throw new Error(tLocal({
-                        ko: '2차 비밀번호가 올바르지 않아 전자서명 개인키를 복호화할 수 없습니다.',
-                        en: 'Invalid second password. Unable to decrypt signing key.',
-                        ja: '第2パスワードが正しくありません。',
-                        zh: '二级密码错误，无法解密签名私钥。'
-                    }));
-                }
-
-                if (!decryptedMnemonic || decryptedMnemonic.split(/\s+/).length < 12) {
-                    throw new Error(tLocal({
-                        ko: '2차 비밀번호가 올바르지 않아 전자서명 개인키를 복호화할 수 없습니다.',
-                        en: 'Invalid second password. Unable to decrypt signing key.',
-                        ja: '第2パスワードが正しくありません。',
-                        zh: '二级密码错误，无法解密签名私钥。'
-                    }));
-                }
-
-                const { signingPrivateKey, signingPublicKey } = await signingService.deriveKeyPairFromMnemonic(decryptedMnemonic);
-
-                const statusResp = await fetch(`/api/user/status/${encodeURIComponent(walletAddress.trim())}`);
-                const statusJson = await statusResp.json();
-                if (!statusResp.ok || !statusJson.success || !statusJson.user) {
-                    throw new Error(tLocal({
-                        ko: '서버에서 최신 트랜잭션 순번(nonce)을 조회하지 못했습니다.',
-                        en: 'Failed to fetch latest transaction nonce from server.',
-                        ja: '最新Nonceの取得に失敗しました。',
-                        zh: '获取最新交易序号(nonce)失败。'
-                    }));
-                }
-
-                const serverUser = statusJson.user;
-                let resolvedNonce: number = typeof serverUser.txNonce === 'number' ? serverUser.txNonce : 0;
-
-                // 기존 가입 유저 1회성 공개키 자동 안전 바인딩
-                if (!serverUser.signingPublicKey) {
-                    const proofSignature = signingService.signBindingProof(cleanSender, signingPrivateKey);
-                    const bindResp = await fetch('/api/user/signing-key', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            walletAddress: cleanSender,
-                            signingPublicKey,
-                            proofSignature
-                        })
-                    });
-                    const bindJson = await bindResp.json();
-                    if (!bindResp.ok || !bindJson.success) {
-                        throw new Error(bindJson.message || translateTransferError(bindJson.errorCode));
-                    }
-                    if (typeof bindJson.txNonce === 'number') {
-                        resolvedNonce = bindJson.txNonce;
-                    }
-                } else if (serverUser.signingPublicKey.toLowerCase() !== signingPublicKey.toLowerCase()) {
-                    throw new Error(translateTransferError('INVALID_SIGNATURE'));
-                }
-
-                nonce = resolvedNonce;
-                timestamp = Date.now();
-                const canonicalPayload = signingService.buildCanonicalTransferPayload({
-                    senderAddress: cleanSender,
-                    recipientAddress: cleanRecipient,
-                    amountFixed50,
-                    feeFixed50,
-                    network: targetNetwork,
-                    nonce: resolvedNonce,
-                    timestamp
-                });
-                signature = signingService.signPayload(canonicalPayload, signingPrivateKey);
+            // [공정 2 & 공정 1-20261213] MAINNET · TESTNET 모두 동일하게 브라우저 로컬 ECDSA(secp256k1) 전자서명 생성 및 공개키 1회성 바인딩
+            const localWallet = walletService.getWalletFromStorage();
+            if (!localWallet?.encryptedMnemonic) {
+                throw new Error(tLocal({
+                    ko: '로컬 지갑 암호화 키를 찾을 수 없습니다. 다시 로그인해 주십시오.',
+                    en: 'Encrypted wallet data not found. Please log in again.',
+                    ja: '暗号化ウォレットデータが見つかりません。再ログインしてください。',
+                    zh: '未找到本地加密钱包数据，请重新登录。'
+                }));
             }
+
+            let decryptedMnemonic = '';
+            try {
+                decryptedMnemonic = walletService.decryptMnemonic(localWallet.encryptedMnemonic, secondPassword.trim());
+            } catch {
+                throw new Error(tLocal({
+                    ko: '2차 비밀번호가 올바르지 않아 전자서명 개인키를 복호화할 수 없습니다.',
+                    en: 'Invalid second password. Unable to decrypt signing key.',
+                    ja: '第2パスワードが正しくありません。',
+                    zh: '二级密码错误，无法解密签名私钥。'
+                }));
+            }
+
+            if (!decryptedMnemonic || decryptedMnemonic.split(/\s+/).length < 12) {
+                throw new Error(tLocal({
+                    ko: '2차 비밀번호가 올바르지 않아 전자서명 개인키를 복호화할 수 없습니다.',
+                    en: 'Invalid second password. Unable to decrypt signing key.',
+                    ja: '第2パスワードが正しくありません。',
+                    zh: '二级密码错误，无法解密签名私钥。'
+                }));
+            }
+
+            const { signingPrivateKey, signingPublicKey } = await signingService.deriveKeyPairFromMnemonic(decryptedMnemonic);
+
+            const statusResp = await fetch(`/api/user/status/${encodeURIComponent(walletAddress.trim())}`);
+            const statusJson = await statusResp.json();
+            if (!statusResp.ok || !statusJson.success || !statusJson.user) {
+                throw new Error(tLocal({
+                    ko: '서버에서 최신 트랜잭션 순번(nonce)을 조회하지 못했습니다.',
+                    en: 'Failed to fetch latest transaction nonce from server.',
+                    ja: '最新Nonceの取得に失敗しました。',
+                    zh: '获取最新交易序号(nonce)失败。'
+                }));
+            }
+
+            const serverUser = statusJson.user;
+            let resolvedNonce: number = isTestnet
+                ? (typeof serverUser.testnetNonce === 'number' ? serverUser.testnetNonce : 0)
+                : (typeof serverUser.txNonce === 'number' ? serverUser.txNonce : 0);
+
+            // 기존 가입 유저 1회성 공개키 자동 안전 바인딩
+            if (!serverUser.signingPublicKey) {
+                const proofSignature = signingService.signBindingProof(cleanSender, signingPrivateKey);
+                const bindResp = await fetch('/api/user/signing-key', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        walletAddress: cleanSender,
+                        signingPublicKey,
+                        proofSignature
+                    })
+                });
+                const bindJson = await bindResp.json();
+                if (!bindResp.ok || !bindJson.success) {
+                    throw new Error(bindJson.message || translateTransferError(bindJson.errorCode));
+                }
+                if (!isTestnet && typeof bindJson.txNonce === 'number') {
+                    resolvedNonce = bindJson.txNonce;
+                }
+            } else if (serverUser.signingPublicKey.toLowerCase() !== signingPublicKey.toLowerCase()) {
+                throw new Error(translateTransferError('INVALID_SIGNATURE'));
+            }
+
+            const nonce = resolvedNonce;
+            const timestamp = Date.now();
+            const canonicalPayload = signingService.buildCanonicalTransferPayload({
+                senderAddress: cleanSender,
+                recipientAddress: cleanRecipient,
+                amountFixed50,
+                feeFixed50,
+                network: targetNetwork,
+                nonce,
+                timestamp
+            });
+            const signature = signingService.signPayload(canonicalPayload, signingPrivateKey);
 
             const res = await fetch('/api/transactions/transfer', {
                 method: 'POST',
@@ -537,7 +533,9 @@ const TransferModal: React.FC<TransferModalProps> = ({
                     amount: amountFixed50,
                     otpCode: otpCode.trim(),
                     network: targetNetwork,
-                    ...(signature !== undefined ? { signature, nonce, timestamp } : {})
+                    signature,
+                    nonce,
+                    timestamp
                 })
             });
 
@@ -1089,31 +1087,29 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                     onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                                 />
                             </div>
-                            {!isTestnet && (
-                                <div style={styles.inputGroup}>
-                                    <label style={styles.label}>
-                                        {tLocal({
-                                            ko: '🔐 2차 비밀번호 (로컬 ECDSA 전자서명용)',
-                                            en: '🔐 Second Password (Local ECDSA Signing)',
-                                            ja: '🔐 第2パスワード (ローカル電子署名用)',
-                                            zh: '🔐 二级密码 (本地ECDSA电子签名)'
-                                        })}
-                                    </label>
-                                    <input
-                                        style={styles.input}
-                                        type="password"
-                                        autoComplete="off"
-                                        placeholder={tLocal({
-                                            ko: '서버로 전송되지 않으며 내 기기에서만 서명합니다',
-                                            en: 'Never sent to server; signed locally on device',
-                                            ja: 'サーバーに送信されず端末内でのみ署名します',
-                                            zh: '不会发送至服务器，仅在本机完成签名'
-                                        })}
-                                        value={secondPassword}
-                                        onChange={e => setSecondPassword(e.target.value)}
-                                    />
-                                </div>
-                            )}
+                            <div style={styles.inputGroup}>
+                                <label style={styles.label}>
+                                    {tLocal({
+                                        ko: '🔐 2차 비밀번호 (로컬 ECDSA 전자서명용)',
+                                        en: '🔐 Second Password (Local ECDSA Signing)',
+                                        ja: '🔐 第2パスワード (ローカル電子署名用)',
+                                        zh: '🔐 二级密码 (本地ECDSA电子签名)'
+                                    })}
+                                </label>
+                                <input
+                                    style={styles.input}
+                                    type="password"
+                                    autoComplete="off"
+                                    placeholder={tLocal({
+                                        ko: '서버로 전송되지 않으며 내 기기에서만 서명합니다',
+                                        en: 'Never sent to server; signed locally on device',
+                                        ja: 'サーバーに送信されず端末内でのみ署名します',
+                                        zh: '不会发送至服务器，仅在本机完成签名'
+                                    })}
+                                    value={secondPassword}
+                                    onChange={e => setSecondPassword(e.target.value)}
+                                />
+                            </div>
                             <div style={styles.cautionBox}>
                                 <span style={styles.cautionTitle}>{p2p.send.cautionTitle}</span>
                                 <p style={{ margin: 0, whiteSpace: 'pre-line', color: 'rgba(255, 255, 255, 0.7)', lineHeight: '1.4' }}>

@@ -11,6 +11,8 @@
  */
 
 import express from 'express';
+import { requireWalletAuth } from '../middleware/authWallet';
+import { requireAdminAuth } from '../middleware/authAdmin';
 import path from 'path';
 import fs from 'fs';
 import mongoose from 'mongoose';
@@ -141,7 +143,7 @@ if (multer) {
 // [3-A] POST /api/partner/upload — 단일 이미지 파일 업로드
 // 반환: { success: true, fileUrl: string }
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/upload', upload.single('file'), async (req: any, res: any) => {
+router.post('/upload', requireWalletAuth, upload.single('file'), async (req: any, res: any) => {
     try {
         const uploadedFile = req.file;
         if (!uploadedFile) {
@@ -178,7 +180,7 @@ router.post('/upload', upload.single('file'), async (req: any, res: any) => {
 //   3. 신청 즉시 1BW 보너스 지급 (1회만) → MiningState.accumulatedReward += 1BW
 //   4. registrationBonusPaid = true 설정
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/apply', async (req: any, res: any) => {
+router.post('/apply', requireWalletAuth, async (req: any, res: any) => {
     try {
         const {
             walletAddress,
@@ -300,7 +302,7 @@ router.post('/apply', async (req: any, res: any) => {
 // [3-E] GET /api/partner/status?walletAddress=xxx — 현재 사용자 신청 현황 조회
 // 반환: 현재 사용자의 PartnerApplication 최신 1건
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/status', async (req: any, res: any) => {
+router.get('/status', requireWalletAuth, async (req: any, res: any) => {
     try {
         const { walletAddress } = req.query as { walletAddress: string };
 
@@ -346,7 +348,7 @@ router.get('/status', async (req: any, res: any) => {
 // [3-E] GET /api/partner/admin/list — 관리자: 신청 목록 조회 (페이지네이션)
 // Query: status=PENDING|APPROVED|REJECTED|ALL, page=1, limit=20
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/admin/list', async (req: any, res: any) => {
+router.get('/admin/list', requireAdminAuth, async (req: any, res: any) => {
     try {
         const { status, page = '1', limit = '20' } = req.query as {
             status?: string;
@@ -410,7 +412,7 @@ router.get('/admin/list', async (req: any, res: any) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // [3-E] GET /api/partner/admin/detail/:applicationId — 관리자: 신청 상세 조회
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/admin/detail/:applicationId', async (req: any, res: any) => {
+router.get('/admin/detail/:applicationId', requireAdminAuth, async (req: any, res: any) => {
     try {
         const { applicationId } = req.params;
 
@@ -440,7 +442,7 @@ router.get('/admin/detail/:applicationId', async (req: any, res: any) => {
 //   5. 승인 완료 3BW 즉시 지급 (1회만) → accumulatedReward += 3
 //   6. approvalBonusPaid = true 설정
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/admin/approve/:applicationId', async (req: any, res: any) => {
+router.post('/admin/approve/:applicationId', requireAdminAuth, async (req: any, res: any) => {
     try {
         const { applicationId } = req.params;
         const { adminWalletAddress } = req.body; // 처리한 관리자 지갑 주소
@@ -528,7 +530,7 @@ router.post('/admin/approve/:applicationId', async (req: any, res: any) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // [공정 5] POST /api/partner/admin/hold/:applicationId — 관리자: 가맹점 보류(HOLD)
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/admin/hold/:applicationId', async (req: any, res: any) => {
+router.post('/admin/hold/:applicationId', requireAdminAuth, async (req: any, res: any) => {
     try {
         const { applicationId } = req.params;
         const { adminNote, adminWalletAddress } = req.body;
@@ -581,7 +583,7 @@ router.post('/admin/hold/:applicationId', async (req: any, res: any) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // [3-D & 공정 5] POST /api/partner/admin/reject/:applicationId — 관리자: 가맹점 반려
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/admin/reject/:applicationId', async (req: any, res: any) => {
+router.post('/admin/reject/:applicationId', requireAdminAuth, async (req: any, res: any) => {
     try {
         const { applicationId } = req.params;
         const { adminNote, adminWalletAddress } = req.body;

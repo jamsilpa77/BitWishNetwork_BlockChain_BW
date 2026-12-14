@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import Transaction from '../models/Transaction';
+import { multiValidatorConsensusService } from './MultiValidatorConsensusService';
 
 export class TestnetRehearsalService {
     private static instance: TestnetRehearsalService;
@@ -114,12 +115,35 @@ export class TestnetRehearsalService {
             };
             const blockHash = crypto.createHash('sha256').update(JSON.stringify(header)).digest('hex');
 
+            // [공정 1-20261213] 테스트넷 블록도 메인넷과 동일하게 5대 다중 검증 노드(2/3 BFT) 교차 검증 및 합의 서명 수집
+            const consensus = multiValidatorConsensusService.attestAndFinalizeBlock({
+                blockHeight: nextHeight,
+                blockHash,
+                previousHash: prevHash,
+                expectedPreviousHash: prevHash,
+                merkleRoot,
+                computedMerkleRoot: merkleRoot,
+                transactions: txEntries
+            });
+
+            if (!consensus.quorumMet) {
+                console.error(`❌ [테스트넷 합의 거부] testnet_blocks #${nextHeight} 정족수 미달 (${consensus.approvedCount}/${consensus.totalValidators})`, consensus.errors);
+                return;
+            }
+
             await testnetBlocksCol.replaceOne(
                 { blockHeight: nextHeight },
                 {
                     blockHeight: nextHeight,
                     hash: blockHash,
                     data: { header, transactions: txEntries, hash: blockHash },
+                    consensus: {
+                        finalityStatus: consensus.finalityStatus,
+                        quorumRequired: consensus.quorumRequired,
+                        approvedCount: consensus.approvedCount,
+                        totalValidators: consensus.totalValidators,
+                        validatorAttestations: consensus.validatorAttestations
+                    },
                     timestamp: nowMs
                 },
                 { upsert: true }
