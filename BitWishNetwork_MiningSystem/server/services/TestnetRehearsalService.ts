@@ -26,12 +26,13 @@ export class TestnetRehearsalService {
         if (hashes.length === 0) {
             return '0'.repeat(64);
         }
-        let level = [...hashes];
+        let level = hashes.map(h => crypto.createHash('sha256').update(h).digest('hex'));
+        if (level.length === 1) return level[0];
         while (level.length > 1) {
             const next: string[] = [];
             for (let i = 0; i < level.length; i += 2) {
                 const left = level[i];
-                const right = i + 1 < level.length ? level[i + 1] : left;
+                const right = level[i + 1] || left;
                 next.push(crypto.createHash('sha256').update(left + right).digest('hex'));
             }
             level = next;
