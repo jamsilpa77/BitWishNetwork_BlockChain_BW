@@ -35,6 +35,7 @@ import BonusRecord from './models/BonusRecord';
 import { BlockMiningService } from './services/BlockMiningService';
 import { HalvingPolicyEngine } from './services/HalvingPolicyEngine';
 import { systemWalletService } from './services/SystemWalletService';
+import { verifyDatabaseTopologyOnStartup } from './utils/dbHealthCheck';
 import Decimal from 'decimal.js';
 
 // 백엔드 프로세스 내부에 전역(Singleton) 코어 엔진을 결합 구동
@@ -535,6 +536,7 @@ async function seedAdminUser() {
 mongoose.connect(MONGODB_URI)
     .then(async () => {
         console.log('✅ Connected to MongoDB Hybrid Storage');
+        await verifyDatabaseTopologyOnStartup();
 
         // [1공정 수복] 0.1초 만에 웹 서버 포트를 즉시 최우선 개방 (502 Bad Gateway 원천 차단)
         app.listen(Number(PORT), isProduction ? '127.0.0.1' : '0.0.0.0', async () => {

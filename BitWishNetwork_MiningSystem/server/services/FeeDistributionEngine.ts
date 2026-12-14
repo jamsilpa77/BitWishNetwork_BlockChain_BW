@@ -13,6 +13,7 @@ import { userController } from '../controllers/UserController';
 import User from '../models/User';
 import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy, getNetworkPhasePolicy } from '../models/SystemConfig';
 import { buildCanonicalTransferPayload, verifyPayloadSignature } from '../utils/signingVerifier';
+import { runWithAcidSession } from '../utils/dbHealthCheck';
 
 // 50자리 초정밀 연산 강제
 Decimal.set({ precision: 50 });
@@ -351,25 +352,6 @@ export class FeeDistributionEngine {
                 );
             }
 
-            // 원자적 testnetNonce 선점 — 동시 따닥/이중 지불 요청 원천 차단
-            const testNonceLock = await User.updateOne(
-                {
-                    _id: senderUser._id,
-                    $or: [
-                        { testnetNonce: parsedTestNonce },
-                        ...(parsedTestNonce === 0 ? [{ testnetNonce: { $exists: false } }] : [])
-                    ]
-                },
-                { $set: { testnetNonce: parsedTestNonce + 1 } }
-            );
-            if (testNonceLock.modifiedCount !== 1) {
-                throw new TransferSecurityError(
-                    'INVALID_NONCE',
-                    409,
-                    '동일한 테스트넷 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다. 잠시 후 다시 시도해 주십시오.'
-                );
-            }
-
             const newSenderTestnetStr = senderTestnetDec.minus(totalDeductionDec).toFixed(50);
             const newRecipientTestnetStr = recipientTestnetDec.plus(amountDec).toFixed(50);
             const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
@@ -425,24 +407,55 @@ export class FeeDistributionEngine {
                 isFeeSplit: true
             });
 
-            // 잔액 차감/가산 + TESTNET 3건 원장 저장 (실패 시 잔액 및 testnetNonce 보상 원상복구)
-            await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: newSenderTestnetStr } });
-            const savedTestIds: any[] = [];
-            try {
-                await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: newRecipientTestnetStr } });
-                for (const doc of [testnetMainTx, testnetEcoFeeTx, testnetDevFeeTx]) {
-                    const saved = await doc.save();
-                    savedTestIds.push(saved._id);
+            const testTxDocs = [testnetMainTx, testnetEcoFeeTx, testnetDevFeeTx];
+            const testNonceFilter = {
+                _id: senderUser._id,
+                $or: [
+                    { testnetNonce: parsedTestNonce },
+                    ...(parsedTestNonce === 0 ? [{ testnetNonce: { $exists: false } }] : [])
+                ]
+            };
+
+            // [공정 4-20261213] Replica Set 단일 ACID 세션 우선 실행, Standalone 개발 환경 보상 롤백 폴백
+            await runWithAcidSession(
+                async (session) => {
+                    const lockRes = await User.updateOne(
+                        testNonceFilter,
+                        { $set: { testnetNonce: parsedTestNonce + 1, testnetAvailableBalance: newSenderTestnetStr } },
+                        { session }
+                    );
+                    if (lockRes.modifiedCount !== 1) {
+                        throw new TransferSecurityError('INVALID_NONCE', 409, '동일한 테스트넷 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다.');
+                    }
+                    await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: newRecipientTestnetStr } }, { session });
+                    await Transaction.insertMany(testTxDocs.map(d => d.toObject()), { session });
+                },
+                async () => {
+                    const lockRes = await User.updateOne(
+                        testNonceFilter,
+                        { $set: { testnetNonce: parsedTestNonce + 1, testnetAvailableBalance: newSenderTestnetStr } }
+                    );
+                    if (lockRes.modifiedCount !== 1) {
+                        throw new TransferSecurityError('INVALID_NONCE', 409, '동일한 테스트넷 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다.');
+                    }
+                    const savedTestIds: any[] = [];
+                    try {
+                        await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: newRecipientTestnetStr } });
+                        for (const doc of testTxDocs) {
+                            const saved = await doc.save();
+                            savedTestIds.push(saved._id);
+                        }
+                    } catch (err) {
+                        if (savedTestIds.length > 0) {
+                            await Transaction.deleteMany({ _id: { $in: savedTestIds } }).catch(() => { });
+                        }
+                        await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: prevSenderStr } }).catch(() => { });
+                        await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: prevRecipientStr } }).catch(() => { });
+                        await User.updateOne({ _id: senderUser._id, testnetNonce: parsedTestNonce + 1 }, { $set: { testnetNonce: parsedTestNonce } }).catch(() => { });
+                        throw err;
+                    }
                 }
-            } catch (err) {
-                if (savedTestIds.length > 0) {
-                    await Transaction.deleteMany({ _id: { $in: savedTestIds } }).catch(() => { });
-                }
-                await User.updateOne({ _id: senderUser._id }, { $set: { testnetAvailableBalance: prevSenderStr } }).catch(() => { });
-                await User.updateOne({ _id: recipientUser._id }, { $set: { testnetAvailableBalance: prevRecipientStr } }).catch(() => { });
-                await User.updateOne({ _id: senderUser._id, testnetNonce: parsedTestNonce + 1 }, { $set: { testnetNonce: parsedTestNonce } }).catch(() => { });
-                throw err;
-            }
+            );
 
             console.log(`[FeeDistributionEngine] 🧪 테스트넷 P2P 송금(ECDSA 서명·6:4 분할) 접수 완료 (${executionTimeMs}ms)`);
             console.log(`   - 송신자: ${cleanSender} (-${feeCalculation.totalDeduction} Test-BW, nonce=${parsedTestNonce})`);
@@ -539,26 +552,6 @@ export class FeeDistributionEngine {
             );
         }
 
-        // [공정 2] 원자적 Nonce 선점(조건부 증가) — 동시 따닥/이중 지불 요청 원천 차단
-        const nonceLockResult = await User.updateOne(
-            {
-                _id: senderUser._id,
-                $or: [
-                    { txNonce: parsedNonce },
-                    ...(parsedNonce === 0 ? [{ txNonce: { $exists: false } }] : [])
-                ]
-            },
-            { $set: { txNonce: parsedNonce + 1 } }
-        );
-        if (nonceLockResult.modifiedCount !== 1) {
-            throw new TransferSecurityError(
-                'INVALID_NONCE',
-                409,
-                '동일한 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다. 잠시 후 다시 시도해 주십시오.'
-            );
-        }
-
-        // 4. 원자적 트랜잭션 레코드 다중 생성 및 저장 (단일 save + 실패 시 보상 롤백 보장)
         const executionTimeMs = params.executionTimeMs || (Date.now() - startTime);
 
         const initialMainnetStatus: 'PENDING' | 'SUCCESS' = (global as any).bwChainCore?.isInitialized ? 'PENDING' : 'SUCCESS';
@@ -614,39 +607,44 @@ export class FeeDistributionEngine {
             isFeeSplit: true
         });
 
-        // MongoDB Replica Set 세션 우선 시도, Standalone 환경에서는 보상 삭제(Rollback Compensation) 가드로 원자성 보장
+        // [공정 4-20261213] User.txNonce 선점 + mainTx/ecoFeeTx/devFeeTx 저장을 단일 ACID 세션으로 통합 (Standalone 폴백 지원)
         const txDocs = [mainTx, ecoFeeTx, devFeeTx];
-        let session: mongoose.ClientSession | null = null;
-        let usedSessionTx = false;
+        const mainnetNonceFilter = {
+            _id: senderUser._id,
+            $or: [
+                { txNonce: parsedNonce },
+                ...(parsedNonce === 0 ? [{ txNonce: { $exists: false } }] : [])
+            ]
+        };
 
-        try {
-            session = await mongoose.startSession();
-            session.startTransaction();
-            await Transaction.insertMany(txDocs.map(d => d.toObject()), { session });
-            await session.commitTransaction();
-            usedSessionTx = true;
-        } catch (sessionErr: any) {
-            if (session) {
-                try { await session.abortTransaction(); } catch { }
-            }
-            const errMsg = String(sessionErr?.message || '');
-            const isStandaloneUnsupported =
-                errMsg.includes('replica set') ||
-                errMsg.includes('Transaction numbers are only allowed') ||
-                sessionErr?.code === 20 ||
-                sessionErr?.codeName === 'IllegalOperation';
-
-            if (!isStandaloneUnsupported) {
-                throw sessionErr;
-            }
-        } finally {
-            if (session) {
-                await session.endSession();
-            }
-        }
-
-        try {
-            if (!usedSessionTx) {
+        await runWithAcidSession(
+            async (session) => {
+                const nonceLockResult = await User.updateOne(
+                    mainnetNonceFilter,
+                    { $set: { txNonce: parsedNonce + 1 } },
+                    { session }
+                );
+                if (nonceLockResult.modifiedCount !== 1) {
+                    throw new TransferSecurityError(
+                        'INVALID_NONCE',
+                        409,
+                        '동일한 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다. 잠시 후 다시 시도해 주십시오.'
+                    );
+                }
+                await Transaction.insertMany(txDocs.map(d => d.toObject()), { session });
+            },
+            async () => {
+                const nonceLockResult = await User.updateOne(
+                    mainnetNonceFilter,
+                    { $set: { txNonce: parsedNonce + 1 } }
+                );
+                if (nonceLockResult.modifiedCount !== 1) {
+                    throw new TransferSecurityError(
+                        'INVALID_NONCE',
+                        409,
+                        '동일한 트랜잭션 순번으로 이미 처리 중인 요청이 있습니다. 잠시 후 다시 시도해 주십시오.'
+                    );
+                }
                 const savedIds: any[] = [];
                 try {
                     for (const doc of txDocs) {
@@ -657,17 +655,14 @@ export class FeeDistributionEngine {
                     if (savedIds.length > 0) {
                         await Transaction.deleteMany({ _id: { $in: savedIds } }).catch(() => { });
                     }
+                    await User.updateOne(
+                        { _id: senderUser._id, txNonce: parsedNonce + 1 },
+                        { $set: { txNonce: parsedNonce } }
+                    ).catch(() => { });
                     throw saveErr;
                 }
             }
-        } catch (persistErr) {
-            // [공정 2] 트랜잭션 저장 실패 시 선점한 txNonce 보상 롤백
-            await User.updateOne(
-                { _id: senderUser._id, txNonce: parsedNonce + 1 },
-                { $set: { txNonce: parsedNonce } }
-            ).catch(() => { });
-            throw persistErr;
-        }
+        );
 
         // [공정 3] bwChainCore 멤풀(pendingTransactions)에 메인 송금 + 6:4 수수료 분할 3건 동시 적재 (동일 블록 봉인 보장)
         const bwChainCore = (global as any).bwChainCore;

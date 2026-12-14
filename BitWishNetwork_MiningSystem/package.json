@@ -23,6 +23,8 @@
     "dev": "concurrently \"npm run frontend\" \"npm run backend\"",
     "p2p:test": "ts-node --project server/tsconfig.json server/scripts/test-p2p-protocol-e2e.ts TEST",
     "p2p:rollback": "ts-node --project server/tsconfig.json server/scripts/test-p2p-protocol-e2e.ts ROLLBACK",
+    "db:backup": "ts-node --project server/tsconfig.json server/scripts/backup-mongodb.ts",
+    "db:restore-rehearsal": "ts-node --project server/tsconfig.json server/scripts/restore-mongodb-rehearsal.ts",
     "lint": "eslint src/**/*.ts",
     "lint:fix": "eslint src/**/*.ts --fix"
   },

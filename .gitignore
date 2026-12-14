@@ -69,3 +69,9 @@ audit_final.txt
 output.txt
 server_log.txt
 .aider.tags.cache.v4
+
+# DB Backups & Validator Local Ledgers (보안상 Git 업로드 영구 차단)
+backups/
+**/backups/
+.validator-ledger/
+**/.validator-ledger/
