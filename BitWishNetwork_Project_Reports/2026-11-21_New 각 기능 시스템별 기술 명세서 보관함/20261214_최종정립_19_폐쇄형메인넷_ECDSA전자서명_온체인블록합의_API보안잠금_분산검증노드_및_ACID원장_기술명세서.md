@@ -1,10 +1,12 @@
 # 🛡️ [기술 명세서 19] 폐쇄형 메인넷 ECDSA 전자서명 · 온체인 블록 합의 · API 보안 잠금 · 분산 검증 노드 및 ACID 원장 아키텍처
 
-> **문서 번호**: `BW-SPEC-19-ENCLOSED-MAINNET-CORE` (Rev 1.0)  
-> **최종 정립일**: 2026-12-14  
+> **문서 번호**: `BW-SPEC-19-ENCLOSED-MAINNET-CORE` (Rev 1.1)  
+> **최종 정립일**: 2026-12-15  
 > **근거 공정계획서**:  
 > - [20261212_a_테스트넷정합_전자서명검증_온체인블록연동_폐쇄형메인넷_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261212_a_테스트넷정합_전자서명검증_온체인블록연동_폐쇄형메인넷_초정밀_작업공정계획서.md) (`BW-PLAN-MAINNET-ONCHAIN-20261212-A1`)  
 > - [20261213_a_테스트넷메인넷동일화_API보안잠금_분산검증노드_실전폐쇄형메인넷출범_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261213_a_테스트넷메인넷동일화_API보안잠금_분산검증노드_실전폐쇄형메인넷출범_초정밀_작업공정계획서.md) (`BW-PLAN-ENCLOSED-LAUNCH-20261213-A1`)  
+> - [20261215_a_관리자페이지_KYC거버넌스_403권한인증연동_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261215_a_관리자페이지_KYC거버넌스_403권한인증연동_초정밀_작업공정계획서.md) (`BW-PLAN-ADMIN-RESTORE-20261215-A1`)  
+> **연계 운영 매뉴얼 (동일 보관함)**: [MongoDB_내 PC_백업 및 실전 원상복구 표준 매뉴얼.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB_내%20PC_백업%20및%20실전%20원상복구%20표준%20매뉴얼.md) · [MongoDB 초기화 및 리셋 표준 지침서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB%20초기화%20및%20리셋%20표준%20지침서.md)  
 > **기준 헌장**: `[BitWish Network] 1차 백서 (Whitepaper v1.0)` (총 발행량 `21,000,000,000 BW`, 5대 시스템 지갑, 50자리 소수점 정밀도)
 
 ---
@@ -166,8 +168,10 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
   - `POST /api/user/auth/challenge`: 지갑별 1회성 난수(`BITWISH_AUTH_CHALLENGE:...`, 5분 TTL) 발급.
   - `POST /api/user/auth/verify`: ECDSA 서명 또는 2차 비밀번호 해시 검증 후 `signWalletJwt(walletAddress, 'USER')` (24시간 TTL) 발급.
   - `UserController.register` / `login` 응답에도 `token` 자동 포함.
-- **프론트엔드 자동 연동 ([ApiService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/ApiService.ts))**:
-  - `installGlobalFetchAuthInterceptor()`가 모든 `/api/*` 요청에 `/api/admin`·`/api/partner/admin`은 `bw_community_access_token`을, 일반 유저 API는 `bw_auth_token`을 `Authorization: Bearer` 헤더로 자동 첨부.
+- **프론트엔드 자동 연동 ([ApiService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/ApiService.ts), [AdminPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/AdminPage/AdminPage.tsx))**:
+  - `installGlobalFetchAuthInterceptor()` 및 **Axios 요청 인터셉터**가 모두 `/admin`·`/partner/admin` 경로에 `bw_community_access_token`(`ADMIN` JWT)을 최우선 첨부하고, 일반 유저 API에는 `bw_auth_token`을 첨부하도록 단일 규격으로 통일. (`KYCManager.tsx`, `HalvingManager.tsx` `403 Forbidden` 원천 해소)
+  - **Axios 응답 인터셉터**: `/admin` API 호출 중 `401`/`403` 수신 시 `bw:admin-auth-expired` 이벤트를 전파.
+  - **`AdminPage.tsx` JWT 유효성 게이트**: `hasValidAdminToken()`으로 `bw_community_access_token`의 `role === 'ADMIN'` 및 만료 시각(`exp`)을 직접 검증하고, `bw:admin-auth-expired` 수신 시 저장 토큰·세션을 정리하고 재로그인 화면으로 자동 전환.
 - **전 구간 라우트 잠금 및 보안 헤더/속도 제한 ([server/index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts))**:
   - `helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false })` 활성화.
   - `authRateLimiter` (분당 30회: `/api/user/login`, `/api/user/register`, `/api/user/auth`) & `sensitiveActionLimiter` (분당 60회: `/api/user/testnet/faucet`, `/api/transactions/transfer`, `/api/kyc`, `/api/admin`).
@@ -182,11 +186,17 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 - **기동 시 토폴로지 검증**: `server/index.ts`에서 DB 연결 직후 `verifyDatabaseTopologyOnStartup()`을 호출해 `hello: 1` 명령으로 Replica Set(`setName`) 여부를 판별하며, **`NODE_ENV === 'production'`에서 Standalone DB 연결 시 즉시 기동을 차단**합니다. (`ALLOW_STANDALONE_IN_PROD=true` 시 예외)
 - **단일 ACID 세션 (`runWithAcidSession`)**: `FeeDistributionEngine.ts`의 `MAINNET`·`TESTNET` 분기 모두에서 `User.txNonce`/`testnetNonce` 선점(및 테스트넷 잔액 변경) + `[mainTx, ecoFeeTx, devFeeTx]` 3건 저장을 **하나의 `session.withTransaction()` ACID 블록 내부**로 통합했습니다. *(로컬 Standalone 개발 환경에서는 자동 보상 롤백 경로로 폴백)*
 
-### 6-2. 자동 백업(30일 보존) & SHA-256 복구 리허설 파이프라인
+### 6-2. 자동 백업(30일 보존) · 무결성 리허설 · 실전 원상복구(`db:restore`) 파이프라인
 
 - **[backup-mongodb.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/backup-mongodb.ts)** (`npm run db:backup`): `mongodump` 또는 드라이버 JSON 스냅샷(`bitwish_mining` + `bitwish_network`)과 컬렉션별 문서 수·**SHA-256 해시**가 담긴 `manifest.json` 생성, **30일 초과 백업 자동 정리**.
 - **[restore-mongodb-rehearsal.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/restore-mongodb-rehearsal.ts)** (`npm run db:restore-rehearsal`): 최신 백업의 전 파일 SHA-256 해시 검증 후 임시 DB(`bitwish_restore_rehearsal`)에 실제 복원·문서 수 대조 검증 및 정리.
+- **[restore-mongodb.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/restore-mongodb.ts)** (`npm run db:restore`):
+  - `--snapshot <폴더명>` / `--latest` 선택, 복원 전 **전 파일 `SHA-256` 해시·문서 수 선검증**(1바이트 불일치 시 즉시 `exit code 1` 중단).
+  - **2중 안전 가드**: `--confirm` 미지정 시 **Dry-Run 미리보기**만 출력하고 운영 DB 무변경.
+  - **복원 직전 긴급 안전 백업**: `--confirm` 실행 직전 현재 DB를 `backups/bw_pre_restore_<timestamp>`로 자동 1회 백업(`--skip-pre-backup` 생략 가능).
+  - **정밀 타입 복원 & `mongorestore` 연동**: `driver_json_snapshot` 방식은 `_id`(`ObjectId`) 및 `createdAt`/`updatedAt`/`timestamp` 등 ISO 날짜(`Date`) 타입을 정밀 복원 후 `countDocuments()` 100% 대조 검증; `mongodump` 방식은 `mongorestore --drop` 자동 실행. (`--db-prefix` 격리 테스트 지원)
 - **[mongo-rs-init.js](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/mongo-rs-init.js)**: `mongosh`용 Replica Set(`rs0`) 표준 초기화 스크립트.
+- **운영자 비상 매뉴얼**: [MongoDB_내 PC_백업 및 실전 원상복구 표준 매뉴얼.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB_내%20PC_백업%20및%20실전%20원상복구%20표준%20매뉴얼.md)
 
 ### 6-3. 폐쇄형 방화벽 · 비상 정지 스위치 · 개방형 전환 API & UI 증명
 
@@ -211,6 +221,8 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 | **TypeScript 컴파일 3종** | `server`, `src`, `BitWishNetwork_BlockChain` (`tsc --noEmit`) | ✅ 오류 0건 |
 | **프로덕션 Webpack 빌드** | `npm run build` (`dist/`) | ✅ `exit code 0` (`9.43s`) |
 | **DB 백업 & 복구 리허설** | `npm run db:backup` & `npm run db:restore-rehearsal` | ✅ SHA-256 · 문서 수 100% 일치 |
+| **실전 DB 원상복구 & 변조 차단** | `npm run db:restore` (`Dry-Run` · `--db-prefix` · 1바이트 변조) | ✅ 17개 컬렉션 SHA-256 통과 · `ObjectId`/`Date` 복원 일치 · 변조 시 `exit 1` 즉시 차단 |
+| **관리자 페이지(`KYC`) 인증 연동** | 무토큰/유저/ADMIN 검증 (`ApiService` · `AdminPage`) | ✅ 무토큰 `401` · 유저 `403` 차단 유지 · `ADMIN` 전 경로 `200 OK` |
 | **테스트넷 = 메인넷 동일화 E2E** | [test-phase5-production-readiness.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-phase5-production-readiness.ts) | ✅ 위조 서명 `403`, 동시 10건 `1성공/9차단(409)`, 6:4 동일 블록 `#1`, `5/5` 합의 |
 | **API 보안 잠금 실측** | 동일 스크립트 (Helmet · JWT · Rate-Limit) | ✅ 무인증 `401`, 사칭/권한위반 `403`, 연속호출 `429` |
 | **5대 노드 장애 내성(Chaos)** | 동일 스크립트 / `test-validator-chaos.ts` | ✅ `5/5 FINALIZED`, `4/5 FINALIZED`, `3/5 REJECTED(PENDING)`, 재기동 동기화 |
