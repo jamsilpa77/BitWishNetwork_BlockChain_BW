@@ -37,16 +37,33 @@ class ApiService {
             },
         });
 
-        // 요청 인터셉터: 인증 헤더 추가
+        // 요청 인터셉터: 인증 헤더 추가 (관리자 엔드포인트는 ADMIN JWT 우선 첨부)
         this.client.interceptors.request.use(
             (config) => {
-                const token = localStorage.getItem('bw_auth_token');
+                const reqUrl = String(config.url || '');
+                const isAdminEndpoint = reqUrl.includes('/admin');
+                const token = isAdminEndpoint
+                    ? (localStorage.getItem('bw_community_access_token') || localStorage.getItem('bw_auth_token'))
+                    : (localStorage.getItem('bw_auth_token') || localStorage.getItem('bw_community_access_token'));
                 if (token) {
                     config.headers['Authorization'] = `Bearer ${token}`;
                 }
                 return config;
             },
             (error) => {
+                return Promise.reject(error);
+            }
+        );
+
+        // 응답 인터셉터: 관리자 API 401/403 수신 시 관리자 세션 만료 이벤트 전파
+        this.client.interceptors.response.use(
+            (response) => response,
+            (error) => {
+                const reqUrl = String(error?.config?.url || '');
+                const status = error?.response?.status;
+                if (typeof window !== 'undefined' && reqUrl.includes('/admin') && (status === 401 || status === 403)) {
+                    window.dispatchEvent(new CustomEvent('bw:admin-auth-expired', { detail: { status } }));
+                }
                 return Promise.reject(error);
             }
         );

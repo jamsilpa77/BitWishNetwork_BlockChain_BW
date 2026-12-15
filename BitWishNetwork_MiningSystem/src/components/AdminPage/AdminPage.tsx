@@ -290,8 +290,26 @@ const AdminPage: React.FC = () => {
     }, [referralData]);
 
     // --- [어드민 페이지 전체 로그인 및 커뮤니티 토큰 상태] ---
+    const hasValidAdminToken = (rawToken: string | null): boolean => {
+        if (!rawToken) return false;
+        try {
+            const parts = rawToken.split('.');
+            const payloadPart = parts[1];
+            if (parts.length !== 3 || !payloadPart) return false;
+            const base64 = payloadPart.replace(/-/g, '+').replace(/_/g, '/');
+            const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+            const payload = JSON.parse(atob(padded));
+            if (String(payload?.role || '').toUpperCase() !== 'ADMIN') return false;
+            if (typeof payload?.exp === 'number' && payload.exp * 1000 <= Date.now()) return false;
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
     const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-        return sessionStorage.getItem('bw_admin_authenticated') === 'true';
+        const savedToken = localStorage.getItem('bw_community_access_token');
+        return sessionStorage.getItem('bw_admin_authenticated') === 'true' && hasValidAdminToken(savedToken);
     });
     const [adminEmail, setAdminEmail] = useState('salmani1@naver.com');
     const [adminPassword, setAdminPassword] = useState('');
@@ -367,6 +385,21 @@ const AdminPage: React.FC = () => {
         setCommunityUser(null);
         setIsAdminLoggedIn(false);
     };
+
+    // [공정 1-20261215] 관리자 토큰 만료/401/403 감지 시 로그인 화면으로 안전 전환
+    React.useEffect(() => {
+        const onAdminAuthExpired = () => {
+            localStorage.removeItem('bw_community_access_token');
+            localStorage.removeItem('bw_community_user');
+            sessionStorage.removeItem('bw_admin_authenticated');
+            setCommunityToken(null);
+            setCommunityUser(null);
+            setIsAdminLoggedIn(false);
+            setAdminLoginError('관리자 세션이 만료되었거나 권한이 유효하지 않습니다. 다시 로그인해 주세요.');
+        };
+        window.addEventListener('bw:admin-auth-expired', onAdminAuthExpired);
+        return () => window.removeEventListener('bw:admin-auth-expired', onAdminAuthExpired);
+    }, []);
 
     // 공지사항 패치
     const fetchAdminNotices = async (page = 1) => {
