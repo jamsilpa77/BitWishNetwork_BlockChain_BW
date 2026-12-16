@@ -304,6 +304,7 @@ export class LanguageManager {
             messages: {
               otpRequired: 'OTP 설정을 먼저 완료해주세요.',
               kycNotPeriod: 'KYC신청 기간이 아닙니다.',
+              kycPendingForOtp: '현재 KYC 승인 전입니다. KYC 신청 및 관리자 승인 완료 후 Google OTP를 설정할 수 있습니다.',
               kycApprovedCongrats: 'KYC승인을 축하 드립니다. OTP설정으로 이동합니다.'
             },
             otpSetup: {
@@ -972,6 +973,7 @@ export class LanguageManager {
             messages: {
               otpRequired: 'Please complete OTP setup first.',
               kycNotPeriod: 'It is not a KYC application period.',
+              kycPendingForOtp: 'KYC approval is pending. You can set up Google OTP after your KYC application is approved.',
               kycApprovedCongrats: 'Congratulations on KYC approval. Moving to OTP setup.'
             },
             otpSetup: {
@@ -1558,6 +1560,7 @@ export class LanguageManager {
             messages: {
               otpRequired: 'まずOTP設定を完了してください。',
               kycNotPeriod: 'KYC申請期間ではありません。',
+              kycPendingForOtp: '現在KYC承認前です。KYC申請および承認完了後にGoogle OTPを設定できます。',
               kycApprovedCongrats: 'KYC承認おめでとうございます。OTP設定に移動します。'
             },
             otpSetup: {
@@ -2159,6 +2162,7 @@ export class LanguageManager {
             messages: {
               otpRequired: '请先完成OTP设置。',
               kycNotPeriod: '当前不是KYC申请期。',
+              kycPendingForOtp: '当前尚未通过KYC认证。请在提交KYC申请并获得批准后设置Google OTP。',
               kycApprovedCongrats: '恭喜通过KYC认证。正在前往OTP设置。'
             },
             otpSetup: {

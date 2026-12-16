@@ -80,7 +80,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     const [viewMode, setViewMode] = useState<'dashboard' | 'otpSetup'>('dashboard');
     const [messageModal, setMessageModal] = useState<{
         isOpen: boolean;
-        type: 'kycNotPeriod' | 'kycCongrats' | '';
+        type: 'kycNotPeriod' | 'kycPendingForOtp' | 'kycCongrats' | '';
     }>({ isOpen: false, type: '' });
     const [isRotating, setIsRotating] = useState(false);
     const [isKYCModalOpen, setIsKYCModalOpen] = useState(false);
@@ -945,7 +945,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     className="action-btn otp-btn purple-btn"
                                     onClick={() => {
                                         if (!walletData.isKycVerified) {
-                                            setMessageModal({ isOpen: true, type: 'kycNotPeriod' });
+                                            setMessageModal({ isOpen: true, type: 'kycPendingForOtp' });
                                         } else if (walletData.isOTPEnabled) {
                                             resetOtpTempState();
                                             setOtpSuccessMsg('');
@@ -1831,12 +1831,14 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                     <div className="premium-message-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10250, pointerEvents: 'auto' }}>
                         <div className="premium-message-box" style={{ width: '320px', backgroundColor: 'white', borderRadius: '16px', padding: '24px', textAlign: 'center', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
                             <div style={{ fontSize: '40px', marginBottom: '15px' }}>
-                                {messageModal.type === 'kycNotPeriod' ? '⚠️' : '🎉'}
+                                {messageModal.type === 'kycNotPeriod' || messageModal.type === 'kycPendingForOtp' ? '⚠️' : '🎉'}
                             </div>
                             <p style={{ fontSize: '15px', color: '#1F2937', fontWeight: '600', lineHeight: '1.5', marginBottom: '20px' }}>
-                                {messageModal.type === 'kycNotPeriod'
-                                    ? getTranslation('wallet.dashboard.actions.messages.kycNotPeriod')
-                                    : getTranslation('wallet.dashboard.actions.messages.kycApprovedCongrats')}
+                                {messageModal.type === 'kycPendingForOtp'
+                                    ? getTranslation('wallet.dashboard.actions.messages.kycPendingForOtp')
+                                    : messageModal.type === 'kycNotPeriod'
+                                        ? getTranslation('wallet.dashboard.actions.messages.kycNotPeriod')
+                                        : getTranslation('wallet.dashboard.actions.messages.kycApprovedCongrats')}
                             </p>
                             <button
                                 style={{ width: '100%', padding: '12px', backgroundColor: '#111827', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}

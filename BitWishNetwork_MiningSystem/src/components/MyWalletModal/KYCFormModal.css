@@ -233,23 +233,27 @@
 
 .kyc-btn-submit {
     padding: 14px;
-    background: var(--color-primary-gradient);
-    border: none;
-    color: var(--color-surface);
+    background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+    border: 1px solid rgba(96, 165, 250, 0.55);
+    color: #ffffff;
     border-radius: 14px;
     font-weight: 700;
     cursor: pointer;
     transition: all 0.3s ease;
-    box-shadow: var(--shadow-primary);
+    box-shadow: 0 10px 20px -5px rgba(37, 99, 235, 0.45);
 }
 
-.kyc-btn-submit:hover {
+.kyc-btn-submit:hover:not(:disabled) {
     transform: translateY(-2px);
-    box-shadow: 0 15px 25px -5px rgba(255, 165, 0, 0.5);
+    box-shadow: 0 15px 25px -5px rgba(59, 130, 246, 0.55);
 }
 
 .kyc-btn-submit:disabled {
-    opacity: 0.5;
+    background: #334155;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #cbd5e1;
+    box-shadow: none;
+    opacity: 0.85;
     cursor: not-allowed;
     transform: none;
 }
