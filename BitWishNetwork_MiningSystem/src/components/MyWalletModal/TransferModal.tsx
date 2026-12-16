@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { LanguageManager } from '../../utils/LanguageManager/LanguageManager';
-import { walletService } from '../../services/BlockchainService/WalletService';
+import { walletService, validateSecondPasswordStrength } from '../../services/BlockchainService/WalletService';
 import { signingService } from '../../services/BlockchainService/SigningService';
 import { apiService } from '../../services/ApiService';
 import { Decimal } from 'decimal.js';
@@ -78,6 +78,14 @@ const TransferModal: React.FC<TransferModalProps> = ({
     const [otpCode, setOtpCode] = useState('');
     const [secondPassword, setSecondPassword] = useState('');
     const [fee, setFee] = useState<Decimal>(new Decimal('0.01'));
+
+    // [공정 1-1-20261216] 송금 모달 내 24단어 인증 2차 비밀번호 재발급 모달 상태
+    const [resetPwModalOpen, setResetPwModalOpen] = useState(false);
+    const [resetMnemonic, setResetMnemonic] = useState('');
+    const [resetNewPw, setResetNewPw] = useState('');
+    const [resetConfirmPw, setResetConfirmPw] = useState('');
+    const [resetPwError, setResetPwError] = useState('');
+    const [resetPwLoading, setResetPwLoading] = useState(false);
 
     // [중요 수복] 누락되었던 송금 진행 상태 스위치(isProcessing) 추가 정의
     const [isProcessing, setIsProcessing] = useState(false);
@@ -451,9 +459,13 @@ const TransferModal: React.FC<TransferModalProps> = ({
 
             let decryptedMnemonic = '';
             try {
-                decryptedMnemonic = walletService.decryptMnemonic(localWallet.encryptedMnemonic, secondPassword.trim());
-            } catch {
-                throw new Error(tLocal({
+                decryptedMnemonic = await walletService.verifyAndDecryptMnemonicForTransfer(
+                    localWallet,
+                    walletAddress,
+                    secondPassword.trim()
+                );
+            } catch (pwErr: any) {
+                throw new Error(pwErr?.message || tLocal({
                     ko: '2차 비밀번호가 올바르지 않아 전자서명 개인키를 복호화할 수 없습니다.',
                     en: 'Invalid second password. Unable to decrypt signing key.',
                     ja: '第2パスワードが正しくありません。',
@@ -1109,6 +1121,41 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                     value={secondPassword}
                                     onChange={e => setSecondPassword(e.target.value)}
                                 />
+                                <div style={{ textAlign: 'right', marginTop: '6px' }}>
+                                    <span
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => {
+                                            setResetMnemonic('');
+                                            setResetNewPw('');
+                                            setResetConfirmPw('');
+                                            setResetPwError('');
+                                            setResetPwModalOpen(true);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                                setResetMnemonic('');
+                                                setResetNewPw('');
+                                                setResetConfirmPw('');
+                                                setResetPwError('');
+                                                setResetPwModalOpen(true);
+                                            }
+                                        }}
+                                        style={{
+                                            color: '#60a5fa',
+                                            fontSize: '12px',
+                                            cursor: 'pointer',
+                                            textDecoration: 'underline'
+                                        }}
+                                    >
+                                        {tLocal({
+                                            ko: '2차 비밀번호 재설정',
+                                            en: 'Reset 2nd Password',
+                                            ja: '第2パスワード再設定',
+                                            zh: '重置二级密码'
+                                        })}
+                                    </span>
+                                </div>
                             </div>
                             <div style={styles.cautionBox}>
                                 <span style={styles.cautionTitle}>{p2p.send.cautionTitle}</span>
@@ -1286,6 +1333,170 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                         }}
                                     >
                                         {tLocal({ ko: '확인 및 닫기', en: 'Confirm & Close', ja: '確認して閉じる', zh: '确认并关闭' })}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+
+                {/* [공정 1-1-20261216] 송금하기 → '2차 비밀번호 재설정' 클릭 시 열리는 24단어 인증 재발급 모달 */}
+                {resetPwModalOpen && (() => {
+                    const strength = validateSecondPasswordStrength(resetNewPw);
+                    const matches = resetNewPw.length > 0 && resetNewPw === resetConfirmPw;
+                    const handleSubmitReset = async () => {
+                        setResetPwError('');
+                        if (!strength.valid) {
+                            setResetPwError(tLocal({
+                                ko: '새 2차 비밀번호는 8자 이상이며 영문 대문자·소문자·숫자·특수문자를 모두 포함해야 합니다.',
+                                en: 'New password must be 8+ chars with upper/lower/number/special.',
+                                ja: '新パスワードは8文字以上で大小英字・数字・記号が必須です。',
+                                zh: '新密码需8位以上并包含大小写字母、数字和特殊字符。'
+                            }));
+                            return;
+                        }
+                        if (!matches) {
+                            setResetPwError(tLocal({
+                                ko: '새 2차 비밀번호와 확인 입력이 일치하지 않습니다.',
+                                en: 'Passwords do not match.',
+                                ja: 'パスワードが一致しません。',
+                                zh: '两次输入的密码不一致。'
+                            }));
+                            return;
+                        }
+                        setResetPwLoading(true);
+                        try {
+                            const res = await walletService.resetSecondPasswordWithMnemonic(resetMnemonic, resetNewPw);
+                            if (res.walletAddress.toLowerCase() !== walletAddress.trim().toLowerCase()) {
+                                setResetPwError(tLocal({
+                                    ko: '입력한 24단어 시드 구문이 현재 로그인된 지갑과 일치하지 않습니다.',
+                                    en: 'The 24-word phrase does not match the current wallet.',
+                                    ja: '入力した24単語が現在のウォレットと一致しません。',
+                                    zh: '输入的24词助记词与当前钱包不匹配。'
+                                }));
+                                return;
+                            }
+                            setSecondPassword('');
+                            setResetMnemonic('');
+                            setResetNewPw('');
+                            setResetConfirmPw('');
+                            setResetPwModalOpen(false);
+                            setAlertModal({
+                                isOpen: true,
+                                message: tLocal({
+                                    ko: '✅ 2차 비밀번호가 안전하게 재발급되었습니다. 새 2차 비밀번호로 송금을 진행해 주세요.',
+                                    en: '✅ Second password reset complete. Please use your new password to send.',
+                                    ja: '✅ 第2パスワードが再発行されました。新しいパスワードで送金してください。',
+                                    zh: '✅ 二级密码重置成功，请使用新密码进行转账。'
+                                })
+                            });
+                        } catch (err: any) {
+                            setResetPwError(err?.message || '2차 비밀번호 재발급에 실패했습니다.');
+                        } finally {
+                            setResetPwLoading(false);
+                        }
+                    };
+
+                    return (
+                        <div style={{
+                            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                            backgroundColor: 'rgba(2, 6, 23, 0.85)',
+                            backdropFilter: 'blur(8px)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            zIndex: 10600, padding: '16px'
+                        }}>
+                            <div style={{
+                                width: '100%', maxWidth: '420px',
+                                backgroundColor: '#1e293b',
+                                border: '1px solid rgba(148, 163, 184, 0.25)',
+                                borderRadius: '18px', padding: '22px',
+                                color: '#f8fafc', boxShadow: '0 25px 50px rgba(0,0,0,0.6)'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                    <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#38bdf8' }}>
+                                        🔑 {tLocal({ ko: '2차 비밀번호 재발급 (24단어 인증)', en: 'Reset 2nd Password (24-Word Auth)', ja: '第2パスワード再発行（24単語認証）', zh: '重置二级密码（24词助记词验证）' })}
+                                    </h3>
+                                    <button
+                                        type="button"
+                                        onClick={() => setResetPwModalOpen(false)}
+                                        style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '20px', cursor: 'pointer' }}
+                                    >×</button>
+                                </div>
+                                <p style={{ fontSize: '12.5px', color: '#cbd5e1', lineHeight: 1.5, marginBottom: '12px' }}>
+                                    {tLocal({
+                                        ko: '24단어 비밀 복구 문구로 본인 소유를 증명한 뒤 새 2차 비밀번호를 재발급합니다. (니모닉은 서버로 전송되지 않습니다)',
+                                        en: 'Verify wallet ownership with your 24-word recovery phrase to set a new second password.',
+                                        ja: '24単語のフレーズで本人所有を証明し、新しい第2パスワードを再発行します。',
+                                        zh: '使用24词助记词验证所有权后重新设置二级密码（助记词不会发送至服务器）。'
+                                    })}
+                                </p>
+                                <textarea
+                                    rows={3}
+                                    value={resetMnemonic}
+                                    onChange={(e) => setResetMnemonic(e.target.value)}
+                                    placeholder={tLocal({
+                                        ko: '여기에 24단어 시드 구문을 입력하세요...',
+                                        en: 'Enter your 24-word recovery phrase...',
+                                        ja: '24単語のリカバリーフレーズを入力...',
+                                        zh: '请输入24词助记词...'
+                                    })}
+                                    style={{ ...styles.input, resize: 'none', marginBottom: '10px', fontFamily: 'inherit' }}
+                                />
+                                <input
+                                    type="password"
+                                    value={resetNewPw}
+                                    onChange={(e) => setResetNewPw(e.target.value)}
+                                    placeholder={tLocal({
+                                        ko: '새 2차 비밀번호 (8자 이상 · 대/소문자 · 숫자 · 특수문자)',
+                                        en: 'New 2nd password (8+ chars, upper/lower/number/special)',
+                                        ja: '新第2パスワード（8文字以上・大小英字・数字・記号）',
+                                        zh: '新二级密码（8位以上・大小写・数字・特殊字符）'
+                                    })}
+                                    style={{ ...styles.input, marginBottom: '8px' }}
+                                />
+                                <input
+                                    type="password"
+                                    value={resetConfirmPw}
+                                    onChange={(e) => setResetConfirmPw(e.target.value)}
+                                    placeholder={tLocal({
+                                        ko: '새 2차 비밀번호 확인',
+                                        en: 'Confirm new second password',
+                                        ja: '新第2パスワード確認',
+                                        zh: '确认新二级密码'
+                                    })}
+                                    style={{ ...styles.input, marginBottom: '10px' }}
+                                />
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 10px', fontSize: '11.5px', marginBottom: '12px' }}>
+                                    <span style={{ color: strength.minLength ? '#34d399' : '#94a3b8' }}>{strength.minLength ? '✅' : '○'} {tLocal({ ko: '8자 이상', en: '8+ chars', ja: '8文字以上', zh: '8位以上' })}</span>
+                                    <span style={{ color: strength.hasUpper ? '#34d399' : '#94a3b8' }}>{strength.hasUpper ? '✅' : '○'} {tLocal({ ko: '대문자 포함', en: 'Uppercase', ja: '大文字', zh: '大写字母' })}</span>
+                                    <span style={{ color: strength.hasLower ? '#34d399' : '#94a3b8' }}>{strength.hasLower ? '✅' : '○'} {tLocal({ ko: '소문자 포함', en: 'Lowercase', ja: '小文字', zh: '小写字母' })}</span>
+                                    <span style={{ color: strength.hasNumber ? '#34d399' : '#94a3b8' }}>{strength.hasNumber ? '✅' : '○'} {tLocal({ ko: '숫자 포함', en: 'Number', ja: '数字', zh: '数字' })}</span>
+                                    <span style={{ color: strength.hasSpecial ? '#34d399' : '#94a3b8' }}>{strength.hasSpecial ? '✅' : '○'} {tLocal({ ko: '특수문자 포함', en: 'Special char', ja: '記号', zh: '特殊字符' })}</span>
+                                    <span style={{ color: matches ? '#34d399' : '#94a3b8' }}>{matches ? '✅' : '○'} {tLocal({ ko: '비밀번호 일치', en: 'Match', ja: '一致', zh: '一致' })}</span>
+                                </div>
+                                {resetPwError && (
+                                    <p style={{ color: '#f87171', fontSize: '12.5px', fontWeight: 600, marginBottom: '10px' }}>⚠️ {resetPwError}</p>
+                                )}
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setResetPwModalOpen(false)}
+                                        style={{ flex: 1, padding: '11px', borderRadius: '10px', border: 'none', backgroundColor: '#475569', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+                                    >
+                                        {tLocal({ ko: '취소', en: 'Cancel', ja: 'キャンセル', zh: '取消' })}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={resetPwLoading || !strength.valid || !matches}
+                                        onClick={handleSubmitReset}
+                                        style={{
+                                            flex: 1, padding: '11px', borderRadius: '10px', border: 'none',
+                                            background: (!resetPwLoading && strength.valid && matches) ? 'linear-gradient(135deg, #3b82f6, #6366f1)' : '#334155',
+                                            color: '#fff', fontWeight: 700,
+                                            cursor: (!resetPwLoading && strength.valid && matches) ? 'pointer' : 'not-allowed'
+                                        }}
+                                    >
+                                        {resetPwLoading ? '...' : tLocal({ ko: '2차 비번 재발급', en: 'Reset Password', ja: '再発行', zh: '确认重置' })}
                                     </button>
                                 </div>
                             </div>

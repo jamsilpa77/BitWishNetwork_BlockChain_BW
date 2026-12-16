@@ -60,6 +60,7 @@ export interface WalletData {
   myReferralCode: string;
   usedReferralCode?: string;
   secondPasswordHash?: string;
+  mnemonicEncryptionMode?: 'SECOND_PASSWORD' | 'SESSION_EPHEMERAL';
 }
 
 export class WalletService {
@@ -825,6 +826,162 @@ export class WalletService {
 
     const restored = Boolean(await this.restoreWallet(normalized, newSecondPassword));
     return { walletAddress, restored };
+  }
+
+  /**
+   * [공정 1-1-20261216] 24단어 시드 구문만으로 지갑 열기 (2차 비밀번호 없이 진입)
+   * - 임의 비밀번호('123456') 덮어쓰기를 하지 않고 서버 secondPasswordHash를 그대로 보존
+   * - 동일 기기 기존 암호화 니모닉이 있으면 유지, 새 기기면 sessionStorage 임시 키로만 격리 보관
+   */
+  public async restoreWalletWithMnemonicOnly(mnemonicPhrase: string): Promise<WalletData | null> {
+    const normalized = mnemonicPhrase.trim().split(/\s+/).join(' ');
+    if (normalized.split(' ').length !== 24 || !bip39.validateMnemonic(normalized)) {
+      throw new Error('유효한 24단어 비밀 복구 문구(니모닉)가 아닙니다.');
+    }
+
+    const seed = await bip39.mnemonicToSeed(normalized);
+    const hash = crypto.createHash('sha256').update(seed).digest('hex');
+    const address = `BW${hash.substring(0, 40).toUpperCase()}`;
+
+    let serverData: any = null;
+    try {
+      const response = await apiService.getUserStatus(address);
+      if (response && response.success && response.user) {
+        serverData = response.user;
+      }
+    } catch (e) {
+      console.warn('[WalletService] Failed to fetch server data during mnemonic-only restore:', e);
+    }
+
+    // 정식 JWT 발급 (서명 공개키 등록 계정은 ECDSA 챌린지, 미등록 계정은 서버 해시/등록 연동)
+    if (typeof window !== 'undefined') {
+      try {
+        if (serverData?.signingPublicKey) {
+          const chRes = await fetch('/api/user/auth/challenge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ walletAddress: address })
+          });
+          const chJson = await chRes.json();
+          if (chRes.ok && chJson.success && chJson.challenge) {
+            const { signingPrivateKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
+            const sig = signingService.signPayload(chJson.challenge, signingPrivateKey);
+            const verRes = await fetch('/api/user/auth/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ walletAddress: address, signature: sig })
+            });
+            const verJson = await verRes.json();
+            if (verRes.ok && verJson.success && verJson.token) {
+              localStorage.setItem('bw_auth_token', verJson.token);
+            }
+          }
+        } else if (serverData?.secondPasswordHash) {
+          const verRes = await fetch('/api/user/auth/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ walletAddress: address, secondPasswordHash: serverData.secondPasswordHash })
+          });
+          const verJson = await verRes.json();
+          if (verRes.ok && verJson.success && verJson.token) {
+            localStorage.setItem('bw_auth_token', verJson.token);
+          }
+        }
+      } catch (authErr) {
+        console.warn('[WalletService] JWT challenge/verify fallback:', authErr);
+      }
+    }
+
+    const existingLocal = this.getWalletFromStorage();
+    let encryptedMnemonic = '';
+    let mnemonicEncryptionMode: 'SECOND_PASSWORD' | 'SESSION_EPHEMERAL' = 'SESSION_EPHEMERAL';
+
+    if (
+      existingLocal &&
+      existingLocal.address?.toUpperCase() === address.toUpperCase() &&
+      existingLocal.encryptedMnemonic &&
+      existingLocal.mnemonicEncryptionMode !== 'SESSION_EPHEMERAL'
+    ) {
+      encryptedMnemonic = existingLocal.encryptedMnemonic;
+      mnemonicEncryptionMode = 'SECOND_PASSWORD';
+    } else {
+      let ephemeralKey = typeof window !== 'undefined' ? sessionStorage.getItem('bw_ephemeral_unlock_key') : null;
+      if (!ephemeralKey) {
+        ephemeralKey = crypto.randomBytes(32).toString('hex');
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('bw_ephemeral_unlock_key', ephemeralKey);
+        }
+      }
+      encryptedMnemonic = this.encryptMnemonic(normalized, ephemeralKey);
+      mnemonicEncryptionMode = 'SESSION_EPHEMERAL';
+    }
+
+    const walletData: WalletData = {
+      address,
+      publicKey: address,
+      encryptedMnemonic,
+      mnemonicEncryptionMode,
+      createdAt: serverData?.registeredAt || Date.now(),
+      balance: parseFloat(serverData?.reward || serverData?.balance || '0'),
+      availableBalance: parseFloat(serverData?.availableBalance || '0'),
+      referralReward: serverData?.rewardStorage || 0,
+      referralBonus: parseFloat(serverData?.bonusStorage || '0'),
+      myReferralCode: serverData?.myReferralCode || this.generateReferralCode(address),
+      secondPasswordHash: serverData?.secondPasswordHash || existingLocal?.secondPasswordHash
+    };
+
+    this.saveWalletToStorage(walletData);
+    this.setAuthSession(address);
+    return walletData;
+  }
+
+  /**
+   * [공정 1-1-20261216] 송금 시 서버 secondPasswordHash(PBKDF2 SHA-512)와 2차 비밀번호 엄격 대조 후 니모닉 복호화
+   */
+  public async verifyAndDecryptMnemonicForTransfer(
+    localWallet: WalletData,
+    walletAddress: string,
+    secondPassword: string
+  ): Promise<string> {
+    let storedFullHash = localWallet.secondPasswordHash || '';
+    try {
+      const statusRes = await apiService.getUserStatus(walletAddress.trim());
+      if (statusRes?.success && statusRes?.user?.secondPasswordHash) {
+        storedFullHash = statusRes.user.secondPasswordHash;
+      }
+    } catch {
+      // 오프라인/일시 장애 시 로컬 저장 해시 사용
+    }
+
+    if (storedFullHash && storedFullHash.includes(':')) {
+      const [salt, storedHash] = storedFullHash.split(':');
+      if (salt && storedHash) {
+        const inputHash = this.generateHash(secondPassword, salt);
+        if (inputHash !== storedHash) {
+          throw new Error('2차 비밀번호가 올바르지 않습니다.');
+        }
+      }
+    }
+
+    if (localWallet.mnemonicEncryptionMode === 'SESSION_EPHEMERAL') {
+      const ephemeralKey = typeof window !== 'undefined' ? sessionStorage.getItem('bw_ephemeral_unlock_key') : null;
+      if (!ephemeralKey) {
+        throw new Error('세션이 만료되었습니다. 24단어 시드 구문으로 지갑을 다시 열어 주세요.');
+      }
+      const decrypted = this.decryptMnemonic(localWallet.encryptedMnemonic, ephemeralKey);
+      // 진짜 2차 비밀번호 검증을 통과했으므로 로컬 저장소도 본인 2차 비밀번호 암호화로 승격
+      const resolvedSecondHash = storedFullHash || localWallet.secondPasswordHash;
+      const upgradedWallet: WalletData = {
+        ...localWallet,
+        encryptedMnemonic: this.encryptMnemonic(decrypted, secondPassword),
+        mnemonicEncryptionMode: 'SECOND_PASSWORD',
+        ...(resolvedSecondHash ? { secondPasswordHash: resolvedSecondHash } : {})
+      };
+      this.saveWalletToStorage(upgradedWallet);
+      return decrypted;
+    }
+
+    return this.decryptMnemonic(localWallet.encryptedMnemonic, secondPassword);
   }
 
   /**
