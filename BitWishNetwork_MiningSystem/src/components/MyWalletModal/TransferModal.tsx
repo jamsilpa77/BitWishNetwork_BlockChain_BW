@@ -461,12 +461,12 @@ const TransferModal: React.FC<TransferModalProps> = ({
                 }));
             }
 
-            if (!decryptedMnemonic || decryptedMnemonic.split(/\s+/).length < 12) {
+            if (!decryptedMnemonic || decryptedMnemonic.trim().split(/\s+/).length !== 24) {
                 throw new Error(tLocal({
-                    ko: '2차 비밀번호가 올바르지 않아 전자서명 개인키를 복호화할 수 없습니다.',
-                    en: 'Invalid second password. Unable to decrypt signing key.',
-                    ja: '第2パスワードが正しくありません。',
-                    zh: '二级密码错误，无法解密签名私钥。'
+                    ko: '2차 비밀번호가 올바르지 않거나 24단어 니모닉 복호화에 실패했습니다.',
+                    en: 'Invalid second password or failed to decrypt 24-word mnemonic.',
+                    ja: '第2パスワードが正しくないか、24単語の復号に失敗しました。',
+                    zh: '二级密码错误或无法解密24词助记词。'
                 }));
             }
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { walletService } from '../../services/BlockchainService/WalletService';
+import { walletService, validateSecondPasswordStrength } from '../../services/BlockchainService/WalletService';
 import { apiService } from '../../services/ApiService';
 import { LanguageManager } from '@/utils/LanguageManager/LanguageManager';
 import { Decimal } from 'decimal.js';
@@ -93,6 +93,14 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     const [otpToken, setOtpToken] = useState('');
     const [otpCurrentCode, setOtpCurrentCode] = useState('');
     const [otpLoading, setOtpLoading] = useState(false);
+
+    // [공정 1-20261215B] 설정 탭 24단어 니모닉 인증 기반 2차 비밀번호 재발급 상태
+    const [resetPwMnemonic, setResetPwMnemonic] = useState('');
+    const [resetPwNew, setResetPwNew] = useState('');
+    const [resetPwConfirm, setResetPwConfirm] = useState('');
+    const [resetPwError, setResetPwError] = useState('');
+    const [resetPwSuccess, setResetPwSuccess] = useState('');
+    const [resetPwLoading, setResetPwLoading] = useState(false);
     const [otpError, setOtpError] = useState('');
     const [otpSuccessMsg, setOtpSuccessMsg] = useState('');
     const [otpCopied, setOtpCopied] = useState(false);
@@ -1494,6 +1502,97 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                             </div>
 
                             <p style={{ marginTop: '12px', fontSize: '11px', color: '#64748B', textAlign: 'center' }}>{btt('guide')}</p>
+                        </div>
+                    )}
+
+                    {activeTab === 'settings' && (
+                        <div style={{ padding: '18px', backgroundColor: '#0F172A', borderRadius: '14px', border: '1px solid #1E293B', color: '#E2E8F0' }}>
+                            <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#F8FAFC' }}>
+                                🔑 {currentLanguage === 'en' ? 'Reset Second Password (24-Word Recovery)' : currentLanguage === 'ja' ? '第2パスワード再発行（24単語認証）' : currentLanguage === 'zh' ? '重置二级密码（24词助记词验证）' : '2차 비밀번호 재설정 (24단어 니모닉 인증)'}
+                            </h3>
+                            <p style={{ margin: '0 0 14px 0', fontSize: '12.5px', color: '#94A3B8', lineHeight: 1.5 }}>
+                                {currentLanguage === 'en'
+                                    ? 'Verify wallet ownership with your 24-word phrase to set a new second password (8+ chars, upper/lower/number/special). Your phrase never leaves this browser.'
+                                    : currentLanguage === 'ja'
+                                        ? '24単語のリカバリーフレーズで所有権を証明し、新しい第2パスワードを再設定します（フレーズは外部送信されません）。'
+                                        : currentLanguage === 'zh'
+                                            ? '通过24词助记词验证所有权并重置二级密码（助记词不会离开本浏览器）。'
+                                            : '24단어 비밀 복구 문구로 본인 소유를 증명한 뒤 새 2차 비밀번호(8자 이상 · 대/소문자 · 숫자 · 특수문자)를 재발급합니다. 니모닉은 서버로 전송되지 않습니다.'}
+                            </p>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                <textarea
+                                    rows={3}
+                                    value={resetPwMnemonic}
+                                    onChange={(e) => setResetPwMnemonic(e.target.value)}
+                                    placeholder={currentLanguage === 'en' ? 'Enter your 24-word recovery phrase...' : currentLanguage === 'ja' ? '24単語のリカバリーフレーズを入力...' : currentLanguage === 'zh' ? '请输入24词助记词...' : '24단어 비밀 복구 문구를 공백으로 구분해 입력하세요...'}
+                                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #334155', backgroundColor: '#1E293B', color: '#F8FAFC', fontSize: '13px', boxSizing: 'border-box' }}
+                                />
+                                <input
+                                    type="password"
+                                    value={resetPwNew}
+                                    onChange={(e) => setResetPwNew(e.target.value)}
+                                    placeholder={currentLanguage === 'en' ? 'New 2nd password (8+ chars, upper/lower/number/special)' : currentLanguage === 'ja' ? '新第2パスワード（8文字以上・大小英字・数字・記号）' : currentLanguage === 'zh' ? '新二级密码（8位以上・大小写・数字・特殊字符）' : '새 2차 비밀번호 (8자 이상 · 대/소문자 · 숫자 · 특수문자)'}
+                                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #334155', backgroundColor: '#1E293B', color: '#F8FAFC', fontSize: '13px', boxSizing: 'border-box' }}
+                                />
+                                <input
+                                    type="password"
+                                    value={resetPwConfirm}
+                                    onChange={(e) => setResetPwConfirm(e.target.value)}
+                                    placeholder={currentLanguage === 'en' ? 'Confirm new 2nd password' : currentLanguage === 'ja' ? '新第2パスワード確認' : currentLanguage === 'zh' ? '确认新二级密码' : '새 2차 비밀번호 확인'}
+                                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #334155', backgroundColor: '#1E293B', color: '#F8FAFC', fontSize: '13px', boxSizing: 'border-box' }}
+                                />
+
+                                {(() => {
+                                    const s = validateSecondPasswordStrength(resetPwNew);
+                                    const m = resetPwNew.length > 0 && resetPwNew === resetPwConfirm;
+                                    return (
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 10px', fontSize: '11.5px', padding: '8px 10px', borderRadius: '8px', backgroundColor: '#111827' }}>
+                                            <span style={{ color: s.minLength ? '#34D399' : '#94A3B8' }}>{s.minLength ? '✅' : '○'} 8+</span>
+                                            <span style={{ color: s.hasUpper ? '#34D399' : '#94A3B8' }}>{s.hasUpper ? '✅' : '○'} A-Z</span>
+                                            <span style={{ color: s.hasLower ? '#34D399' : '#94A3B8' }}>{s.hasLower ? '✅' : '○'} a-z</span>
+                                            <span style={{ color: s.hasNumber ? '#34D399' : '#94A3B8' }}>{s.hasNumber ? '✅' : '○'} 0-9</span>
+                                            <span style={{ color: s.hasSpecial ? '#34D399' : '#94A3B8' }}>{s.hasSpecial ? '✅' : '○'} !@#$</span>
+                                            <span style={{ color: m ? '#34D399' : '#94A3B8' }}>{m ? '✅' : '○'} Match</span>
+                                        </div>
+                                    );
+                                })()}
+
+                                {resetPwError && <div style={{ color: '#F87171', fontSize: '12.5px', fontWeight: 600 }}>⚠️ {resetPwError}</div>}
+                                {resetPwSuccess && <div style={{ color: '#34D399', fontSize: '12.5px', fontWeight: 600 }}>✅ {resetPwSuccess}</div>}
+
+                                <button
+                                    type="button"
+                                    disabled={resetPwLoading}
+                                    onClick={async () => {
+                                        setResetPwError('');
+                                        setResetPwSuccess('');
+                                        if (resetPwNew !== resetPwConfirm) {
+                                            setResetPwError(currentLanguage === 'en' ? 'Passwords do not match.' : '새 2차 비밀번호와 확인 입력이 일치하지 않습니다.');
+                                            return;
+                                        }
+                                        setResetPwLoading(true);
+                                        try {
+                                            const res = await walletService.resetSecondPasswordWithMnemonic(resetPwMnemonic, resetPwNew);
+                                            if (res.walletAddress.toLowerCase() !== walletAddress.trim().toLowerCase()) {
+                                                setResetPwError('입력한 24단어는 현재 로그인된 지갑과 일치하지 않습니다.');
+                                                return;
+                                            }
+                                            setResetPwSuccess(currentLanguage === 'en' ? 'Second password has been reset successfully.' : '2차 비밀번호가 안전하게 재발급되었습니다.');
+                                            setResetPwMnemonic('');
+                                            setResetPwNew('');
+                                            setResetPwConfirm('');
+                                        } catch (err: any) {
+                                            setResetPwError(err?.message || '2차 비밀번호 재발급에 실패했습니다.');
+                                        } finally {
+                                            setResetPwLoading(false);
+                                        }
+                                    }}
+                                    style={{ padding: '11px 16px', borderRadius: '8px', border: 'none', backgroundColor: '#2563EB', color: '#FFFFFF', fontWeight: 700, fontSize: '13px', cursor: resetPwLoading ? 'not-allowed' : 'pointer' }}
+                                >
+                                    {resetPwLoading ? '...' : (currentLanguage === 'en' ? 'Reset Second Password' : currentLanguage === 'ja' ? '第2パスワード再発行' : currentLanguage === 'zh' ? '重置二级密码' : '2차 비밀번호 재발급')}
+                                </button>
+                            </div>
                         </div>
                     )}
 

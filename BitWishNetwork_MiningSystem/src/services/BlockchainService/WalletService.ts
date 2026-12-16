@@ -13,6 +13,35 @@ import crypto from 'crypto';
 import { apiService } from '@/services/ApiService';
 import { ReferralBonusService } from '../BonusService/ReferralBonusService';
 import { Decimal } from 'decimal.js';
+import { signingService } from './SigningService';
+
+export interface SecondPasswordStrength {
+  minLength: boolean;
+  hasUpper: boolean;
+  hasLower: boolean;
+  hasNumber: boolean;
+  hasSpecial: boolean;
+  noWhitespace: boolean;
+  valid: boolean;
+}
+
+export function validateSecondPasswordStrength(password: string): SecondPasswordStrength {
+  const minLength = password.length >= 8;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+  const hasSpecial = /[^A-Za-z0-9\s]/.test(password);
+  const noWhitespace = password.length > 0 && !/\s/.test(password);
+  return {
+    minLength,
+    hasUpper,
+    hasLower,
+    hasNumber,
+    hasSpecial,
+    noWhitespace,
+    valid: minLength && hasUpper && hasLower && hasNumber && hasSpecial && noWhitespace
+  };
+}
 
 // 브라우저 환경 Buffer 설정
 if (typeof window !== 'undefined') {
@@ -398,9 +427,7 @@ export class WalletService {
         const storedHash = serverData.secondPasswordHash.split(':')[1];
 
         if (inputHash !== storedHash) {
-          // [정책 변경] 비밀번호 검증은 건너뛰되(나의 지갑 접속 허용), 
-          // 서버 데이터는 임의로 수정하지 않음. (사용자가 직접 초기화해야 함)
-          console.warn('[WalletService] Password mismatch. Skipping verification for "My Wallet" access.');
+          throw new Error('2차 비밀번호가 일치하지 않습니다. 분실 시 24단어 니모닉 인증으로 재발급해 주세요.');
         }
       }
 
@@ -745,6 +772,59 @@ export class WalletService {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(this.AUTH_SESSION_KEY);
     localStorage.removeItem('bw_mining_auth');
+  }
+
+  /**
+   * [공정 1-20261215B] 24단어 니모닉 제로-트러스트 ECDSA 소유권 서명 기반 2차 비밀번호 재발급
+   */
+  public async resetSecondPasswordWithMnemonic(
+    mnemonicPhrase: string,
+    newSecondPassword: string
+  ): Promise<{ walletAddress: string; restored: boolean }> {
+    const normalized = mnemonicPhrase.trim().split(/\s+/).join(' ');
+    if (normalized.split(' ').length !== 24 || !bip39.validateMnemonic(normalized)) {
+      throw new Error('유효한 24단어 비밀 복구 문구(니모닉)가 아닙니다.');
+    }
+
+    const strength = validateSecondPasswordStrength(newSecondPassword);
+    if (!strength.valid) {
+      throw new Error('새 2차 비밀번호는 8자 이상이며 영문 대문자·소문자·숫자·특수문자를 모두 포함해야 합니다.');
+    }
+
+    const seed = await bip39.mnemonicToSeed(normalized);
+    const hash = crypto.createHash('sha256').update(seed).digest('hex');
+    const walletAddress = `BW${hash.substring(0, 40).toUpperCase()}`;
+
+    const { signingPrivateKey, signingPublicKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
+    const salt = crypto.randomBytes(16).toString('hex');
+    const newSecondPasswordHash = `${salt}:${this.generateHash(newSecondPassword, salt)}`;
+    const timestamp = Date.now();
+    const payload = `BITWISH_RESET_2ND_PW:${walletAddress.toUpperCase()}:${timestamp}:${newSecondPasswordHash}`;
+    const signature = signingService.signPayload(payload, signingPrivateKey);
+
+    const res = await fetch('/api/user/reset-second-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        walletAddress,
+        newSecondPasswordHash,
+        signature,
+        signingPublicKey,
+        timestamp
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || '2차 비밀번호 재발급에 실패했습니다.');
+    }
+
+    if (typeof window !== 'undefined' && data.token) {
+      localStorage.setItem('bw_auth_token', data.token);
+    }
+
+    const restored = Boolean(await this.restoreWallet(normalized, newSecondPassword));
+    return { walletAddress, restored };
   }
 
   /**

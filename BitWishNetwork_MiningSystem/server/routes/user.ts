@@ -285,4 +285,75 @@ router.post('/code', requireWalletAuth, async (req, res) => {
 // 추천인 코드 검증
 router.get('/referral/:code', (req, res) => userController.checkReferralCode(req, res));
 
+/**
+ * [공정 1-20261215B] POST /api/user/reset-second-password
+ * 24단어 니모닉 제로-트러스트 ECDSA(secp256k1) 소유권 서명 검증 후 2차 비밀번호 안전 재발급
+ * - 니모닉 원문은 절대 서버로 전송되지 않음
+ */
+router.post('/reset-second-password', async (req, res) => {
+    try {
+        const { walletAddress, newSecondPasswordHash, signature, signingPublicKey, timestamp } = req.body;
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
+        }
+        if (!newSecondPasswordHash || typeof newSecondPasswordHash !== 'string' || !newSecondPasswordHash.includes(':')) {
+            return res.status(400).json({ success: false, message: '유효한 새 2차 비밀번호 해시 형식이 아닙니다.' });
+        }
+        if (!signature || typeof signature !== 'string') {
+            return res.status(400).json({ success: false, message: '24단어 니모닉 기반 전자서명이 필요합니다.' });
+        }
+        const parsedTs = Number(timestamp);
+        if (!Number.isFinite(parsedTs) || Math.abs(Date.now() - parsedTs) > 5 * 60 * 1000) {
+            return res.status(400).json({ success: false, message: '서명 요청 시각이 만료되었습니다. 다시 시도해 주십시오.' });
+        }
+
+        const cleanAddress = walletAddress.trim();
+        const cleanHash = newSecondPasswordHash.trim();
+        const cleanSig = signature.trim();
+
+        const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
+        if (!user) {
+            return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
+        }
+        if (user.isSystemWallet) {
+            return res.status(403).json({ success: false, message: '시스템 지갑은 재설정할 수 없습니다.' });
+        }
+
+        let verifyPubKey = user.signingPublicKey || '';
+        if (verifyPubKey) {
+            if (signingPublicKey && typeof signingPublicKey === 'string' && signingPublicKey.trim().toLowerCase() !== verifyPubKey.toLowerCase()) {
+                return res.status(403).json({ success: false, message: '지갑에 등록된 서명 공개키와 일치하지 않습니다.' });
+            }
+        } else {
+            if (!signingPublicKey || typeof signingPublicKey !== 'string' || !COMPRESSED_PUBKEY_REGEX.test(signingPublicKey.trim())) {
+                return res.status(400).json({ success: false, message: '유효한 ECDSA(secp256k1) 서명 공개키가 필요합니다.' });
+            }
+            verifyPubKey = signingPublicKey.trim();
+        }
+
+        const payload = `BITWISH_RESET_2ND_PW:${cleanAddress.toUpperCase()}:${parsedTs}:${cleanHash}`;
+        if (!verifyPayloadSignature(payload, cleanSig, verifyPubKey)) {
+            return res.status(403).json({ success: false, message: '24단어 니모닉 전자서명 검증에 실패했습니다.' });
+        }
+
+        user.secondPasswordHash = cleanHash;
+        if (!user.signingPublicKey) {
+            user.signingPublicKey = verifyPubKey;
+        }
+        await user.save();
+
+        const token = signWalletJwt(user.walletAddress, 'USER');
+        console.log(`[User] 🔑 ${user.walletAddress} 24단어 ECDSA 검증 통과 및 2차 비밀번호 재발급 완료`);
+
+        return res.status(200).json({
+            success: true,
+            token,
+            message: '2차 비밀번호가 안전하게 재발급되었습니다.'
+        });
+    } catch (error: any) {
+        console.error('[Reset Second Password Error]:', error);
+        return res.status(500).json({ success: false, message: '2차 비밀번호 재발급 중 오류가 발생했습니다.' });
+    }
+});
+
 export default router;
