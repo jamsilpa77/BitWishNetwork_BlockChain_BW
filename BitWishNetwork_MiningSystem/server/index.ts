@@ -113,7 +113,7 @@ async function autoHealBlockTransactions() {
             if (!currentHeight || currentHeight === 0) continue;
 
             const validatorAddress = blockData.header?.validator;
-            if (!validatorAddress) continue;
+            if (!validatorAddress || validatorAddress === 'BITWISH_P2P_SEALER') continue;
 
             const txId = blockData.hash || 'BW_TX_HEAL_' + currentHeight;
 

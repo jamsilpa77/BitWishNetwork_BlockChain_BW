@@ -24,7 +24,11 @@ export class BlockMiningService {
      * @param walletAddress 채굴을 요청한 유저의 지갑 주소
      * @param session 단일 DB 트랜잭션 보장을 위한 몽구스 세션 (선택 사항)
      */
-    public static async onMiningBlock(walletAddress: string, session?: any): Promise<BlockMiningResult> {
+    public static async onMiningBlock(
+        walletAddress: string,
+        session?: any,
+        options?: { skipBlockTxLog?: boolean }
+    ): Promise<BlockMiningResult> {
         try {
             // ══════════════════════════════════════════════════════════════════════════
             // [절대 상한선 가드 — Global Cap Guard]
@@ -69,20 +73,22 @@ export class BlockMiningService {
             ]).toArray();
             const _totalSettled = new Decimal(_settAgg[0]?.total || 0);
 
-            // 2-4. 보너스 3대 보관함 전수 합산
+            // 2-4. 보너스 4대 보관함 전수 합산 (stats.ts와 동일 공식)
             const _bonusAgg = await _miningDb.collection('bonusrecords').aggregate([
                 {
                     $group: {
                         _id: null,
                         r: { $sum: { $toDouble: { $ifNull: ['$referralRewardStorage', '0'] } } },
                         b: { $sum: { $toDouble: { $ifNull: ['$referralBonusStorage', '0'] } } },
-                        o: { $sum: { $toDouble: { $ifNull: ['$bonusStorage', '0'] } } }
+                        o: { $sum: { $toDouble: { $ifNull: ['$bonusStorage', '0'] } } },
+                        p: { $sum: { $toDouble: { $ifNull: ['$partnerBonusStorage', '0'] } } }
                     }
                 }
             ]).toArray();
             const _totalBonus = new Decimal(_bonusAgg[0]?.r || 0)
                 .plus(new Decimal(_bonusAgg[0]?.b || 0))
-                .plus(new Decimal(_bonusAgg[0]?.o || 0));
+                .plus(new Decimal(_bonusAgg[0]?.o || 0))
+                .plus(new Decimal(_bonusAgg[0]?.p || 0));
 
             // 2-5. 최종 참값 발행량 정수 산출 (제네시스 블록 1개 오프셋 필수 합산)
             const _totalSupply = _totalMined.plus(_totalSettled).plus(_totalBonus);
@@ -150,39 +156,42 @@ export class BlockMiningService {
             console.log(`📦 [DB 영구 적재 완율] 물리 블록 #${currentHeight} Mongoose 직통 적재 성공!`);
 
             // [채굴 증명 및 발행 트랜잭션 비동기 보존]
-            (async () => {
-                try {
-                    const db = mongoose.connection.useDb('bitwish_network');
-                    let BlockTxModel;
+            // 글로벌 풀(BitWish-Miner-Pool) 일괄 주조 시에는 skipBlockTxLog=true로 풀 명의 중복 Minting 적재를 방지
+            if (!options?.skipBlockTxLog) {
+                (async () => {
                     try {
-                        BlockTxModel = db.model('BlockTransaction');
-                    } catch {
-                        const BlockTxSchema = new mongoose.Schema({
-                            txId: { type: String, required: true, unique: true },
-                            walletAddress: { type: String, required: true, index: true },
-                            blockHeight: { type: Number, required: true },
-                            amount: { type: String, default: '1.00000000' },
-                            type: { type: String, default: 'Minting' },
-                            status: { type: String, default: 'Confirmed' }
-                        }, { timestamps: { createdAt: true, updatedAt: false } });
-                        BlockTxSchema.index({ walletAddress: 1, blockHeight: -1 });
-                        BlockTxModel = db.model('BlockTransaction', BlockTxSchema);
-                    }
+                        const db = mongoose.connection.useDb('bitwish_network');
+                        let BlockTxModel;
+                        try {
+                            BlockTxModel = db.model('BlockTransaction');
+                        } catch {
+                            const BlockTxSchema = new mongoose.Schema({
+                                txId: { type: String, required: true, unique: true },
+                                walletAddress: { type: String, required: true, index: true },
+                                blockHeight: { type: Number, required: true },
+                                amount: { type: String, default: '1.00000000' },
+                                type: { type: String, default: 'Minting' },
+                                status: { type: String, default: 'Confirmed' }
+                            }, { timestamps: { createdAt: true, updatedAt: false } });
+                            BlockTxSchema.index({ walletAddress: 1, blockHeight: -1 });
+                            BlockTxModel = db.model('BlockTransaction', BlockTxSchema);
+                        }
 
-                    // 1BW 채굴 증명 트랜잭션 생성 및 저장
-                    await new BlockTxModel({
-                        txId: newBlock.hash || 'BW_TX_' + Math.random().toString(36).substring(2, 15),
-                        walletAddress: walletAddress,
-                        blockHeight: currentHeight,
-                        amount: '1.00000000',
-                        type: 'Minting',
-                        status: 'Confirmed'
-                    }).save();
-                    console.log(`📦 [증명 블록 보존 완료] #${currentHeight} (Validator: ${walletAddress})`);
-                } catch (txSaveErr) {
-                    console.error("❌ [채굴 증명 트랜잭션 저장 실패]:", txSaveErr);
-                }
-            })();
+                        // 1BW 채굴 증명 트랜잭션 생성 및 저장
+                        await new BlockTxModel({
+                            txId: newBlock.hash || 'BW_TX_' + Math.random().toString(36).substring(2, 15),
+                            walletAddress: walletAddress,
+                            blockHeight: currentHeight,
+                            amount: '1.00000000',
+                            type: 'Minting',
+                            status: 'Confirmed'
+                        }).save();
+                        console.log(`📦 [증명 블록 보존 완료] #${currentHeight} (Validator: ${walletAddress})`);
+                    } catch (txSaveErr) {
+                        console.error("❌ [채굴 증명 트랜잭션 저장 실패]:", txSaveErr);
+                    }
+                })();
+            }
 
             // [공정 2 수복] stats.ts가 SystemWalletService.getTreasuryStats()를 단일 원천으로 참조하므로
             // 구버전 network_stats 수동 덧셈 로직을 제거하고 공식 2대 수수료 금고 분배만 실행
@@ -225,6 +234,23 @@ export class BlockMiningService {
     }
 
     /**
+     * [발행량 1:1 대조 전용 블록 수 조회 유틸]
+     * P2P/마그 실링 전용 0 BW 블록(BITWISH_P2P_SEALER)을 제외한 채굴·보상·제네시스 물리 블록 수를 반환합니다.
+     */
+    public static async getIssuanceBlockCount(): Promise<number> {
+        try {
+            const networkDb = mongoose.connection.useDb('bitwish_network');
+            const count = await networkDb.collection('blocks').countDocuments({
+                'data.header.validator': { $ne: 'BITWISH_P2P_SEALER' }
+            });
+            return count;
+        } catch (error) {
+            console.error("[발행 블록 카운트 조회 에러]:", error);
+            return 0;
+        }
+    }
+
+    /**
      * [1공정 수복] 발행량 대비 누락 물리 블록(약 2,364개) 정규 PoW 소급 순차 마이닝 수복 엔진
      * 기존 1~N번 블록의 불변성(Immutability)을 100% 보존하면서, 
      * 누락된 수량에 대해 체인 최상단 높이부터 정규 PoW 마이닝 트랜잭션으로 순차 블록을 생성 적재합니다.
@@ -235,8 +261,10 @@ export class BlockMiningService {
             const networkDb = mongoose.connection.useDb('bitwish_network');
             const miningDb = mongoose.connection.useDb('bitwish_mining');
 
-            // 1. 현재 DB에 저장된 실제 PoW 물리 블록 개수 집계
-            const currentBlockCount = await networkDb.collection('blocks').countDocuments({});
+            // 1. 현재 DB에 저장된 발행용 PoW 물리 블록 개수 집계 (P2P/마그 실링 전용 0 BW 블록 제외)
+            const currentBlockCount = await networkDb.collection('blocks').countDocuments({
+                'data.header.validator': { $ne: 'BITWISH_P2P_SEALER' }
+            });
 
             // ═══════════════════════════════════════════════════════════════
             // [1공정 수복] stats.ts 대시보드와 100% 동일한 집계 공식 적용
@@ -273,20 +301,22 @@ export class BlockMiningService {
             ]).toArray();
             const totalSettled = new Decimal(settlementAgg[0]?.total || 0);
 
-            // 2-4. 가입/추천 보상 3대 보관함 전수 합산 (stats.ts L87~99와 100% 동일 쿼리 적용)
+            // 2-4. 가입/추천/가맹점 보너스 4대 보관함 전수 합산 (stats.ts와 100% 동일 쿼리 적용)
             const bonusRecordAgg = await miningDb.collection('bonusrecords').aggregate([
                 {
                     $group: {
                         _id: null,
                         totalRewardStorage: { $sum: { $toDouble: { $ifNull: ["$referralRewardStorage", "0"] } } },
                         totalReferralBonusStorage: { $sum: { $toDouble: { $ifNull: ["$referralBonusStorage", "0"] } } },
-                        totalOtherBonusStorage: { $sum: { $toDouble: { $ifNull: ["$bonusStorage", "0"] } } }
+                        totalOtherBonusStorage: { $sum: { $toDouble: { $ifNull: ["$bonusStorage", "0"] } } },
+                        totalPartnerBonusStorage: { $sum: { $toDouble: { $ifNull: ["$partnerBonusStorage", "0"] } } }
                     }
                 }
             ]).toArray();
             const totalBonus = new Decimal(bonusRecordAgg[0]?.totalRewardStorage || 0)
                 .plus(new Decimal(bonusRecordAgg[0]?.totalReferralBonusStorage || 0))
-                .plus(new Decimal(bonusRecordAgg[0]?.totalOtherBonusStorage || 0));
+                .plus(new Decimal(bonusRecordAgg[0]?.totalOtherBonusStorage || 0))
+                .plus(new Decimal(bonusRecordAgg[0]?.totalPartnerBonusStorage || 0));
 
             // 총 실시간 발행 수량 (stats.ts와 동일 공식: MiningState + liveBoost + MonthlySettlement + BonusRecord)
             const totalSupplyDecimal = totalMined.plus(totalSettled).plus(totalBonus);
@@ -302,7 +332,7 @@ export class BlockMiningService {
                 let createdCount = 0;
 
                 for (let i = 0; i < blocksToCreate; i++) {
-                    await this.onMiningBlock(systemValidator);
+                    await this.onMiningBlock(systemValidator, undefined, { skipBlockTxLog: true });
                     createdCount++;
                     if (createdCount % 100 === 0 || createdCount === blocksToCreate) {
                         const progress = ((createdCount / blocksToCreate) * 100).toFixed(1);
@@ -310,8 +340,8 @@ export class BlockMiningService {
                     }
                 }
 
-                const finalBlockCount = await this.getTotalBlockCount();
-                console.log(`✅ [공정 1-1 수복 완료] 총 ${createdCount}개 정규 PoW 블록 생성 완료! (최종 메인넷 블록 수: ${finalBlockCount}개)`);
+                const finalBlockCount = await this.getIssuanceBlockCount();
+                console.log(`✅ [공정 1-1 수복 완료] 총 ${createdCount}개 정규 PoW 블록 생성 완료! (최종 발행 블록 수: ${finalBlockCount}개)`);
                 return { createdBlocks: createdCount, totalBlocks: finalBlockCount };
             } else {
                 // [스마트 침묵 가드] 블록이 발행량과 일치할 때는 10초마다 도배되던 콘솔 로그를 차단하여 백엔드 터미널을 청결하게 유지
@@ -348,11 +378,14 @@ export class BlockMiningService {
             const rewardLast = Math.floor(Number(state.lastBlockRewardThreshold || '0') || 0);
             const bonusTarget = bonusRecord ? new Decimal(bonusRecord.referralBonusStorage || '0').floor().toNumber() : 0;
             const bonusLast = bonusRecord ? Math.floor(Number(bonusRecord.lastBonusBlockThreshold || '0') || 0) : 0;
+            const refRewardTarget = bonusRecord ? new Decimal(bonusRecord.referralRewardStorage || '0').floor().toNumber() : 0;
+            const refRewardLast = bonusRecord ? Math.floor(Number(bonusRecord.lastRewardBlockThreshold || '0') || 0) : 0;
 
             const needRewardProofs = Math.max(0, rewardTarget - rewardLast);
             const needBonusProofs = Math.max(0, bonusTarget - bonusLast);
+            const needRefRewardProofs = Math.max(0, refRewardTarget - refRewardLast);
 
-            if (needRewardProofs === 0 && needBonusProofs === 0) return 0;
+            if (needRewardProofs === 0 && needBonusProofs === 0 && needRefRewardProofs === 0) return 0;
 
             const networkDb = mongoose.connection.useDb('bitwish_network');
             let BlockTxModel: any;
@@ -371,6 +404,18 @@ export class BlockMiningService {
                 BlockTxModel = networkDb.model('BlockTransaction', BlockTxSchema);
             }
 
+            // [공정 2-20261217] 실제 DB에 이미 기록된 Referral Reward 건수 대조 가드 (중복 적재 100% 차단)
+            let actualRefProofsToInsert = needBonusProofs + needRefRewardProofs;
+            if (bonusRecord && actualRefProofsToInsert > 0) {
+                const escapedAddr = walletAddress.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const alreadyRecordedCount = await BlockTxModel.countDocuments({
+                    walletAddress: { $regex: new RegExp('^' + escapedAddr + '$', 'i') },
+                    type: 'Referral Reward'
+                });
+                const totalRefGoal = bonusTarget + refRewardTarget;
+                actualRefProofsToInsert = Math.min(actualRefProofsToInsert, Math.max(0, totalRefGoal - alreadyRecordedCount));
+            }
+
             const currentHeight = Math.max(1, await this.getTotalBlockCount());
             const docsToInsert: any[] = [];
 
@@ -385,7 +430,7 @@ export class BlockMiningService {
                 });
             }
 
-            for (let i = 0; i < needBonusProofs; i++) {
+            for (let i = 0; i < actualRefProofsToInsert; i++) {
                 docsToInsert.push({
                     txId: 'BW_PROOF_' + crypto.randomBytes(16).toString('hex'),
                     walletAddress,
@@ -405,6 +450,9 @@ export class BlockMiningService {
             }
             if (bonusRecord && needBonusProofs > 0) {
                 bonusRecord.lastBonusBlockThreshold = String(bonusTarget);
+            }
+            if (bonusRecord && needRefRewardProofs > 0) {
+                bonusRecord.lastRewardBlockThreshold = String(refRewardTarget);
             }
 
             return docsToInsert.length;

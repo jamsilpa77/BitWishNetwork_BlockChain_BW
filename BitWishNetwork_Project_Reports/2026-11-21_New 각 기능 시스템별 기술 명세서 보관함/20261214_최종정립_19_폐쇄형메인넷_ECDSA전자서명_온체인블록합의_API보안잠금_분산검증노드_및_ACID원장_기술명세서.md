@@ -1,11 +1,12 @@
 # 🛡️ [기술 명세서 19] 폐쇄형 메인넷 ECDSA 전자서명 · 온체인 블록 합의 · API 보안 잠금 · 분산 검증 노드 및 ACID 원장 아키텍처
 
-> **문서 번호**: `BW-SPEC-19-ENCLOSED-MAINNET-CORE` (Rev 1.1)  
-> **최종 정립일**: 2026-12-15  
+> **문서 번호**: `BW-SPEC-19-ENCLOSED-MAINNET-CORE` (Rev 1.2)  
+> **최종 정립일**: 2026-12-16  
 > **근거 공정계획서**:  
 > - [20261212_a_테스트넷정합_전자서명검증_온체인블록연동_폐쇄형메인넷_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261212_a_테스트넷정합_전자서명검증_온체인블록연동_폐쇄형메인넷_초정밀_작업공정계획서.md) (`BW-PLAN-MAINNET-ONCHAIN-20261212-A1`)  
 > - [20261213_a_테스트넷메인넷동일화_API보안잠금_분산검증노드_실전폐쇄형메인넷출범_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261213_a_테스트넷메인넷동일화_API보안잠금_분산검증노드_실전폐쇄형메인넷출범_초정밀_작업공정계획서.md) (`BW-PLAN-ENCLOSED-LAUNCH-20261213-A1`)  
 > - [20261215_a_관리자페이지_KYC거버넌스_403권한인증연동_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261215_a_관리자페이지_KYC거버넌스_403권한인증연동_초정밀_작업공정계획서.md) (`BW-PLAN-ADMIN-RESTORE-20261215-A1`)  
+> - [20261215_b_신규지갑_2차비밀번호_필수설정_24단어정합_및_UI모달_정밀수정_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261215_b_신규지갑_2차비밀번호_필수설정_24단어정합_및_UI모달_정밀수정_초정밀_작업공정계획서.md) (`BW-PLAN-WALLET-UI-SEC-20261215-B1`)  
 > **연계 운영 매뉴얼 (동일 보관함)**: [MongoDB_내 PC_백업 및 실전 원상복구 표준 매뉴얼.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB_내%20PC_백업%20및%20실전%20원상복구%20표준%20매뉴얼.md) · [MongoDB 초기화 및 리셋 표준 지침서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB%20초기화%20및%20리셋%20표준%20지침서.md)  
 > **기준 헌장**: `[BitWish Network] 1차 백서 (Whitepaper v1.0)` (총 발행량 `21,000,000,000 BW`, 5대 시스템 지갑, 50자리 소수점 정밀도)
 
@@ -89,6 +90,19 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 | 5 | `INVALID_SIGNATURE` | `403` | `signingPublicKey`로 정규화 페이로드 ECDSA 수학 검증 실패 |
 
 - **동시 따닥(Double-Spend) 방어**: `User.updateOne({ _id, $or: [{ txNonce: parsedNonce }, ...] }, { $set: { txNonce: parsedNonce + 1 } })` 조건부 업데이트에서 `modifiedCount !== 1`이면 즉시 `409 INVALID_NONCE`로 차단합니다.
+
+### 2-4. 2차 비밀번호 전체 생명주기 · `24단어` 규격 정합 · 제로-트러스트 재발급
+
+1. **지갑 생성 시 4종 혼합 2차 비밀번호 필수 설정 ([CreateWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/CreateWalletModal/CreateWalletModal.tsx), [WalletService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/BlockchainService/WalletService.ts))**:
+   - 기존 `256비트` **24단어 니모닉 생성** 및 랜덤 4~6개 단어 검증(`intro → seed_display → seed_verification`)은 100% 원형 보존.
+   - 검증 통과 후 4단계 **`'second_password'`** 에서 유저가 직접 **4종 혼합 고강도 비밀번호(`validateSecondPasswordStrength()`: 8자 이상 · 대문자 `A-Z` · 소문자 `a-z` · 숫자 `0-9` · 특수문자 모두 포함 · 공백 불가)**를 설정·확인해야 지갑이 생성됨. (`'TEMPPASSWORD123!'` 하드코딩 전면 제거)
+2. **지갑 진입(`WalletAuthModal`) vs 송금(`TransferModal`) 역할 분리**:
+   - **지갑 진입 ([WalletAuthModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/WalletAuthModal/WalletAuthModal.tsx))**: 마스터 키인 **24단어 시드 구문**만으로 지갑을 열며(`restoreWalletWithMnemonicOnly()`), `'123456'` 같은 임의 비밀번호 덮어쓰기를 금지하고 새 기기에서는 `sessionStorage` 임시 격리 키(`SESSION_EPHEMERAL`) + 서버 `secondPasswordHash`를 보존한 채 ECDSA 챌린지-응답으로 정식 `bw_auth_token` JWT 발급.
+   - **송금 실행 ([TransferModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/TransferModal.tsx))**: `verifyAndDecryptMnemonicForTransfer()`가 서버 `secondPasswordHash`(`PBKDF2 SHA-512`)와 입력된 2차 비밀번호를 엄격 대조해 일치 시에만 `24단어(length === 24)` 니모닉 복호화 및 ECDSA 서명을 허용.
+   - **`importWallet` 우회 차단**: `secondPasswordHash`가 등록된 계정은 비밀번호 불일치 시 즉시 예외로 차단.
+3. **24단어 니모닉 제로-트러스트 2차 비밀번호 재발급 (`POST /api/user/reset-second-password`)**:
+   - **서버 검증 ([user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts))**: `BITWISH_RESET_2ND_PW:${walletAddress}:${timestamp}:${newSecondPasswordHash}` 메시지에 대한 ECDSA 소유권 서명, `±5분` 타임스탬프, 등록된 `signingPublicKey` 일치 검증 후 DB `secondPasswordHash` 갱신. *(24단어 원문은 절대 서버로 전송되지 않음)*
+   - **유저 동선 2곳**: `TransferModal.tsx`의 2차 비밀번호 입력란 하단 **`2차 비밀번호 재설정`** 텍스트 링크(클릭 시 24단어 인증 재발급 모달 오픈) 및 `MyWalletModal.tsx` `설정` 탭 연동.
 
 ---
 
@@ -210,6 +224,12 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 - **익스플로러·지갑 UI 온체인 증명 ([ExplorerPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/Explorer/ExplorerPage.tsx), [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx), [stats.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/stats.ts))**:
   - `⏳ PENDING (블록 대기중)` → 3.5초 자동 재조회 → `⛓️ 블록 #N 확정` 배지 전환 및 클릭 시 `GET /api/stats/block/:height` 기반 블록 해시·이전 해시·머클 루트·`consensus` 다중 서명 상세 모달 제공.
 
+### 6-4. UI/UX 레이어 · KYC 버튼 · OTP 승인 대기 안내 정합
+
+- **가맹점 등록 신청 모달 최상위 레이어 ([PartnerRegisterModal.css](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/PartnerRegisterModal/PartnerRegisterModal.css))**: `MiningStatusModal.css` 모바일 규칙(`z-index: 99999 !important`) 뒤로 가려지지 않도록 `.partner-modal-overlay`를 `100000 !important`, `.preview-modal-sub-overlay`를 `100001 !important`로 상향.
+- **KYC 제출 버튼 가시성 ([KYCFormModal.css](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/KYCFormModal.css))**: 미정의 CSS 변수를 제거하고 `.kyc-btn-submit`(활성 블루 그라디언트 + `#ffffff`) 및 `:disabled`(`#334155` + `#cbd5e1`) 명시 색상 적용.
+- **OTP 설정 미승인 안내 ([LanguageManager.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/utils/LanguageManager/LanguageManager.ts), [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx))**: `!isKycVerified` 상태에서 `OTP 설정` 클릭 시 `kycNotPeriod` 대신 4개국어 `kycPendingForOtp`(*"현재 KYC 승인 전입니다..."*) 안내 표출, 승인 후에는 `kycCongrats` 확인 → `otpSetup` QR 발급·6자리 TOTP 활성화로 연결.
+
 ---
 
 ## 7. 실측 검증 기록 및 실서버 출범 필수 체크리스트
@@ -219,7 +239,8 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 | 검증 항목 | 검증 대상 / 스크립트 | 실측 결과 |
 | :--- | :--- | :---: |
 | **TypeScript 컴파일 3종** | `server`, `src`, `BitWishNetwork_BlockChain` (`tsc --noEmit`) | ✅ 오류 0건 |
-| **프로덕션 Webpack 빌드** | `npm run build` (`dist/`) | ✅ `exit code 0` (`9.43s`) |
+| **프로덕션 Webpack 빌드** | `npm run build` (`dist/`) | ✅ `exit code 0` (`9.51s`, `3 warnings`) |
+| **2차 비번 · 24단어 · 재발급 · OTP E2E** | `verify-20261215b-phase3.ts` (`register` · `challenge/verify` · `reset-second-password` · `otp`) | ✅ 4종 강도 검증 · 24단어 전용 로그인 · 위조서명 `403` 차단 · 재발급 `200 OK` · 미KYC `403` / 승인후 OTP `200 OK` |
 | **DB 백업 & 복구 리허설** | `npm run db:backup` & `npm run db:restore-rehearsal` | ✅ SHA-256 · 문서 수 100% 일치 |
 | **실전 DB 원상복구 & 변조 차단** | `npm run db:restore` (`Dry-Run` · `--db-prefix` · 1바이트 변조) | ✅ 17개 컬렉션 SHA-256 통과 · `ObjectId`/`Date` 복원 일치 · 변조 시 `exit 1` 즉시 차단 |
 | **관리자 페이지(`KYC`) 인증 연동** | 무토큰/유저/ADMIN 검증 (`ApiService` · `AdminPage`) | ✅ 무토큰 `401` · 유저 `403` 차단 유지 · `ADMIN` 전 경로 `200 OK` |

@@ -6,6 +6,7 @@ import BonusRecord from '../models/BonusRecord';
 import MonthlySettlement from '../models/MonthlySettlement';
 import Decimal from 'decimal.js';
 import { systemWalletService } from '../services/SystemWalletService';
+import { BlockMiningService } from '../services/BlockMiningService';
 import Transaction from '../models/Transaction';
 
 const router = express.Router();
@@ -120,9 +121,7 @@ router.get('/realtime', async (req, res) => {
         let ecosystemFund = '0';
         let foundationFund = '0';
         try {
-            const networkDb = mongoose.connection.useDb('bitwish_network');
-            const dbCount = await networkDb.collection('blocks').countDocuments({}) || 0;
-            totalBlocks = dbCount;
+            totalBlocks = await BlockMiningService.getIssuanceBlockCount();
 
             const treasuryStats = await systemWalletService.getTreasuryStats();
             p2pTransactionFees = new Decimal(treasuryStats.totalP2pCollected || '0').toFixed(8);
