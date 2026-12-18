@@ -79,15 +79,15 @@ flowchart TD
 
 > **💡 가장 간편한 방법**: `bitwish_network` DB는 컬렉션을 일일이 지울 필요 없이 **데이터베이스 이름(`bitwish_network`) 우측의 휴지통(Drop Database) 아이콘을 눌러 통째로 삭제**하시면 됩니다.
 
-서버가 재기동될 때 현재 실제 사용되는 아래 **3개 컬렉션이 210억 개 제네시스 블록(#0) 상태로 1초 만에 자동 재생성**됩니다:
+서버가 재기동될 때 현재 실제 사용되는 아래 **4개 컬렉션이 210억 개 제네시스 블록(#0) 상태로 1초 만에 자동 재생성**됩니다:
 
 | 컬렉션 명칭 | 처리 구분 | 서버 재기동 시 자동 재생성 내용 |
 | :--- | :---: | :--- |
 | **`accounts`** | 🗑️ **통째 Drop** | 3대 코어 풀 계정(총 210억 BW: Miner 65%, Partner 15%, Foundation 20%) 자동 재생성 |
 | **`blocks`** | 🗑️ **통째 Drop** | 제네시스 블록(#0, 블록 수 1개)으로 깨끗하게 자동 생성 |
 | **`blocktransactions`**| 🗑️ **통째 Drop** | 제네시스 발행 트랜잭션으로 자동 초기화 |
-
-> ※ **참고 (현행화 반영)**: 과거 지침서에 기재되었던 `network_stats` 컬렉션은 **2대 수수료 금고 원장(`SystemWalletService`) 직결 구조로 대체되어 현재 사용하지 않으며, Compass상에도 3개 컬렉션(`accounts`, `blocks`, `blocktransactions`)만 존재하면 정상**입니다.
+| **`testnet_blocks`**| 🗑️ **통째 Drop** | 테스트넷 BW거래 트랜잭션 삭제 초기화 |
+> ※ **참고 (현행화 반영)**: 과거 지침서에 기재되었던 `network_stats` 컬렉션은 **2대 수수료 금고 원장(`SystemWalletService`) 직결 구조로 대체되어 현재 사용하지 않으며, Compass상에도 4개 컬렉션(`accounts`, `blocks`, `blocktransactions`, `testnet_blocks`)만 존재하면 정상**입니다.
 
 ---
 
