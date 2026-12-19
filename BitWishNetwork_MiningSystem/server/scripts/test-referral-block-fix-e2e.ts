@@ -148,8 +148,20 @@ async function main() {
         // 3. 글로벌 블록 주조 실행 (+2개 기대)
         const syncRes = await BlockMiningService.auditAndSyncGlobalBlocks();
         const afterIssuance = await BlockMiningService.getIssuanceBlockCount();
-        if (syncRes.createdBlocks !== 2 || afterIssuance !== baseIssuance + 2) {
-            throw new Error(`신규 2블록 주조 실패: created=${syncRes.createdBlocks}, before=${baseIssuance}, after=${afterIssuance}`);
+        if (syncRes.createdBlocks !== 2 || afterIssuance !== baseIssuance + 2 || (syncRes.createdHeights || []).length !== 2) {
+            throw new Error(`신규 2블록 주조 실패: created=${syncRes.createdBlocks}, heights=${JSON.stringify(syncRes.createdHeights)}, before=${baseIssuance}, after=${afterIssuance}`);
+        }
+
+        const [h1, h2] = syncRes.createdHeights;
+        for (const h of [h1, h2]) {
+            const blkDoc = await networkDb.collection('blocks').findOne({ blockHeight: h });
+            const rewardVal = blkDoc?.data?.header?.blockReward;
+            if (!blkDoc || Number(rewardVal) !== 1) {
+                throw new Error(`블록 #${h} 보상 1 BW 불일치: blockReward=${rewardVal}`);
+            }
+            if (!blkDoc.data?.header?.merkleRoot || !blkDoc.data?.header?.previousHash) {
+                throw new Error(`블록 #${h} 온체인 상세 헤더 누락`);
+            }
         }
 
         // 새로 생성된 블록 높이 추적 (cleanup용)
@@ -160,20 +172,20 @@ async function main() {
                 createdBlockHeights.push(h);
             }
         }
-        console.log(`✅ [검증 2] P2P 블록 2개 공존 상태에서 추천 가입(+2 BW) 시 신규 물리 블록 ${syncRes.createdBlocks}개 정확히 주조됨`);
+        console.log(`✅ [검증 2] P2P 블록 2개 공존 상태에서 추천 가입(+2 BW) 시 신규 물리 블록 2개(#${h1}, #${h2}, 각 1.00000000 BW) 정확히 주조됨`);
 
-        // 4. 부모·자식 개인 Referral Reward 기록 실행
-        const pRec = await BlockMiningService.recordPersonalBlockProofs(parentWallet, parentState, parentBonus);
-        const cRec = await BlockMiningService.recordPersonalBlockProofs(childWallet, childState, childBonus);
+        // 4. 부모·자식 개인 Referral Reward 기록 실행 (각각 #h1, #h2 1:1 매칭)
+        const pRec = await BlockMiningService.recordPersonalBlockProofs(parentWallet, parentState, parentBonus, { preferredHeights: [h1] });
+        const cRec = await BlockMiningService.recordPersonalBlockProofs(childWallet, childState, childBonus, { preferredHeights: [h2] });
         await parentBonus.save();
         await childBonus.save();
 
-        const pTxCount = await networkDb.collection('blocktransactions').countDocuments({
+        const pTxDoc = await networkDb.collection('blocktransactions').findOne({
             walletAddress: parentWallet,
             type: 'Referral Reward',
             amount: '1.00000000'
         });
-        const cTxCount = await networkDb.collection('blocktransactions').countDocuments({
+        const cTxDoc = await networkDb.collection('blocktransactions').findOne({
             walletAddress: childWallet,
             type: 'Referral Reward',
             amount: '1.00000000'
@@ -186,13 +198,13 @@ async function main() {
             walletAddress: 'BITWISH_P2P_SEALER'
         });
 
-        if (pRec !== 1 || cRec !== 1 || pTxCount !== 1 || cTxCount !== 1) {
-            throw new Error(`개인 증명 기록 실패: pRec=${pRec}, cRec=${cRec}, pTx=${pTxCount}, cTx=${cTxCount}`);
+        if (pRec !== 1 || cRec !== 1 || !pTxDoc || !cTxDoc || pTxDoc.blockHeight !== h1 || cTxDoc.blockHeight !== h2) {
+            throw new Error(`개인 증명 높이 매칭 실패: pRec=${pRec}, cRec=${cRec}, pHeight=${pTxDoc?.blockHeight}(expected ${h1}), cHeight=${cTxDoc?.blockHeight}(expected ${h2})`);
         }
         if (afterPoolMintCount !== prePoolMintCount || p2pSealerTxCount !== preP2pSealerTxCount) {
             throw new Error(`중복/가짜 트랜잭션 발생: poolDelta=${afterPoolMintCount - prePoolMintCount}, p2pDelta=${p2pSealerTxCount - preP2pSealerTxCount}`);
         }
-        console.log(`✅ [검증 3] 부모 Referral Reward=${pTxCount}건, 자식 Referral Reward=${cTxCount}건, Pool Minting 추가=0건, P2P_SEALER 가짜 Tx=0건`);
+        console.log(`✅ [검증 3] 부모 Referral Reward=#${pTxDoc.blockHeight}, 자식 Referral Reward=#${cTxDoc.blockHeight} 1:1 매칭, 중복/가짜 Tx=0건`);
 
         // 5. 재기동/재실행 멱등성 검증 (중복 0건)
         const reSync = await BlockMiningService.auditAndSyncGlobalBlocks();

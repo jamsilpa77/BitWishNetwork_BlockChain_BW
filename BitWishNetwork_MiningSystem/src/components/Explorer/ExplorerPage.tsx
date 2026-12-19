@@ -40,6 +40,7 @@ interface Block {
         miner?: string;
         validator?: string;
         blockReward?: number | string;
+        nonce?: number;
     };
     hash: string;
 }
@@ -895,12 +896,45 @@ const ExplorerPage: React.FC = () => {
                                                 <span className="detail-value tx-hash-full">{block.hash}</span>
                                             </div>
                                             <div className="tx-detail-row">
+                                                <span className="detail-label">{currentLang === 'ko' ? '이전 해시' : 'Previous Hash'}</span>
+                                                <span className="detail-value tx-hash-full">{block.header?.previousHash || '0'.repeat(64)}</span>
+                                            </div>
+                                            <div className="tx-detail-row">
+                                                <span className="detail-label">{currentLang === 'ko' ? '머클 루트' : 'Merkle Root'}</span>
+                                                <span className="detail-value tx-hash-full">{block.header?.merkleRoot || '-'}</span>
+                                            </div>
+                                            <div className="tx-detail-row">
                                                 <span className="detail-label">{t('explorer.height')}</span>
                                                 <span className="detail-value">#{block.header?.blockHeight || 0}</span>
                                             </div>
                                             <div className="tx-detail-row">
+                                                <span className="detail-label">{currentLang === 'ko' ? '검증자 / Nonce' : 'Validator / Nonce'}</span>
+                                                <span className="detail-value">{block.header?.validator || block.header?.miner || 'BitWish-Miner-Pool'} / {block.header?.nonce ?? 0}</span>
+                                            </div>
+                                            <div className="tx-detail-row">
                                                 <span className="detail-label">{t('explorer.txFee')}</span>
                                                 <span className="detail-value">0.001 BW</span>
+                                            </div>
+                                            <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        openBlockDetailModal(block.header?.blockHeight ?? 0, 'MAINNET');
+                                                    }}
+                                                    style={{
+                                                        padding: '6px 12px',
+                                                        borderRadius: '8px',
+                                                        border: '1px solid rgba(56, 189, 248, 0.45)',
+                                                        background: 'rgba(14, 165, 233, 0.16)',
+                                                        color: '#38bdf8',
+                                                        fontSize: '12px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    ⛓️ {currentLang === 'ko' ? '온체인 증명 · 포함 트랜잭션 전체 보기' : 'View Full On-Chain Proof & Transactions'}
+                                                </button>
                                             </div>
                                         </div>
                                     </div>
@@ -1090,7 +1124,11 @@ const ExplorerPage: React.FC = () => {
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                 {allBlocks.filter(b => b && b.header).map((blk) => (
-                                    <div key={blk.hash} style={{ padding: '12px 14px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155', fontSize: '12.5px' }}>
+                                    <div
+                                        key={blk.hash}
+                                        onClick={() => openBlockDetailModal(blk.header?.blockHeight ?? 0, 'MAINNET')}
+                                        style={{ padding: '12px 14px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155', fontSize: '12.5px', cursor: 'pointer' }}
+                                    >
                                         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                                             <strong style={{ color: '#38bdf8' }}>Block #{blk.header?.blockHeight || 0}</strong>
                                             <span style={{ color: '#4ade80', fontWeight: 700 }}>
@@ -1101,8 +1139,11 @@ const ExplorerPage: React.FC = () => {
                                         <div style={{ marginTop: '4px', color: '#cbd5e1', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                                             Hash: {blk.hash}
                                         </div>
-                                        <div style={{ marginTop: '2px', color: '#94a3b8' }}>
-                                            Validator: {blk.header?.miner || blk.header?.validator || 'BitWish-Miner-Pool'}
+                                        <div style={{ marginTop: '2px', color: '#94a3b8', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <span>Validator: {blk.header?.miner || blk.header?.validator || 'BitWish-Miner-Pool'}</span>
+                                            <span style={{ color: '#38bdf8', fontSize: '11.5px', fontWeight: 600 }}>
+                                                {currentLang === 'ko' ? '클릭하여 온체인 상세 보기 →' : 'Click for On-Chain Proof →'}
+                                            </span>
                                         </div>
                                     </div>
                                 ))}
@@ -1122,7 +1163,7 @@ const ExplorerPage: React.FC = () => {
                 <div
                     className="audit-modal-overlay"
                     onClick={() => setSelectedBlockDetail(null)}
-                    style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}
+                    style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10050, padding: '16px' }}
                 >
                     <div
                         className="audit-modal-content"

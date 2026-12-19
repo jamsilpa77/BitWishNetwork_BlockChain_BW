@@ -541,21 +541,40 @@ export class UserController {
             console.log(`[REFERRAL] New user 2% policy engine restored: ${newWalletAddress}`);
             console.log(`[REFERRAL] Process completed successfully`);
 
-            // [공정 1-1 수복 & 공정 2-20261217] 추천인 가입 완료 즉시 2BW 발행 감지 -> 물리 블록 주조 후 부모·자식 개인 Referral Reward 기록 순차 실행
+            // [공정 1-1 수복 & 공정 2-20261217 & 공정 2-20261218] 추천인 가입 완료 즉시 2BW 발행 감지 -> 물리 블록 주조 후 부모(#1)·자식(#2) 실제 블록 높이 1:1 매칭
             const parentWallet = referrer.walletAddress;
             setImmediate(async () => {
                 try {
                     console.log(`⚡ [추천인 가입 온체인 직통] 부 1BW + 자 1BW 감지 -> 물리 블록 즉각 동기화 개시`);
-                    await BlockMiningService.auditAndSyncGlobalBlocks();
+                    const syncResult = await BlockMiningService.auditAndSyncGlobalBlocks();
+                    const createdHeights = syncResult.createdHeights || [];
 
-                    for (const targetWallet of [parentWallet, newWalletAddress]) {
-                        const walletRegex = new RegExp('^' + targetWallet.trim() + '$', 'i');
+                    const targets: Array<{ wallet: string; preferredHeights?: number[] }> = [
+                        {
+                            wallet: parentWallet,
+                            preferredHeights: createdHeights.length >= 1 ? [createdHeights[0]] : undefined
+                        },
+                        {
+                            wallet: newWalletAddress,
+                            preferredHeights: createdHeights.length >= 2
+                                ? [createdHeights[1]]
+                                : (createdHeights.length === 1 ? [createdHeights[0]] : undefined)
+                        }
+                    ];
+
+                    for (const target of targets) {
+                        const walletRegex = new RegExp('^' + target.wallet.trim() + '$', 'i');
                         const [mState, bRecord] = await Promise.all([
                             MiningState.findOne({ walletAddress: walletRegex }),
                             BonusRecord.findOne({ walletAddress: walletRegex })
                         ]);
                         if (mState && bRecord) {
-                            const recorded = await BlockMiningService.recordPersonalBlockProofs(targetWallet, mState, bRecord);
+                            const recorded = await BlockMiningService.recordPersonalBlockProofs(
+                                target.wallet,
+                                mState,
+                                bRecord,
+                                target.preferredHeights ? { preferredHeights: target.preferredHeights } : undefined
+                            );
                             if (recorded > 0 || bRecord.isModified()) {
                                 await bRecord.save();
                             }

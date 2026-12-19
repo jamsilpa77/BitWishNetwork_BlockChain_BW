@@ -255,7 +255,7 @@ export class BlockMiningService {
      * 기존 1~N번 블록의 불변성(Immutability)을 100% 보존하면서, 
      * 누락된 수량에 대해 체인 최상단 높이부터 정규 PoW 마이닝 트랜잭션으로 순차 블록을 생성 적재합니다.
      */
-    public static async auditAndSyncGlobalBlocks(): Promise<{ createdBlocks: number; totalBlocks: number }> {
+    public static async auditAndSyncGlobalBlocks(): Promise<{ createdBlocks: number; totalBlocks: number; createdHeights: number[] }> {
         try {
             console.log("⛏️ [1공정 수복] 메인넷 전체 발행량 대비 누락 물리 블록 전수조사 및 PoW 소급 마이닝을 개시합니다...");
             const networkDb = mongoose.connection.useDb('bitwish_network');
@@ -330,9 +330,13 @@ export class BlockMiningService {
                 // 대표 시스템 Validator 지갑 명의로 정규 블록 순차 마이닝
                 const systemValidator = 'BitWish-Miner-Pool';
                 let createdCount = 0;
+                const createdHeights: number[] = [];
 
                 for (let i = 0; i < blocksToCreate; i++) {
-                    await this.onMiningBlock(systemValidator, undefined, { skipBlockTxLog: true });
+                    const miningRes = await this.onMiningBlock(systemValidator, undefined, { skipBlockTxLog: true });
+                    if (miningRes.success && miningRes.blockHeight > 0) {
+                        createdHeights.push(miningRes.blockHeight);
+                    }
                     createdCount++;
                     if (createdCount % 100 === 0 || createdCount === blocksToCreate) {
                         const progress = ((createdCount / blocksToCreate) * 100).toFixed(1);
@@ -342,14 +346,14 @@ export class BlockMiningService {
 
                 const finalBlockCount = await this.getIssuanceBlockCount();
                 console.log(`✅ [공정 1-1 수복 완료] 총 ${createdCount}개 정규 PoW 블록 생성 완료! (최종 발행 블록 수: ${finalBlockCount}개)`);
-                return { createdBlocks: createdCount, totalBlocks: finalBlockCount };
+                return { createdBlocks: createdCount, totalBlocks: finalBlockCount, createdHeights };
             } else {
                 // [스마트 침묵 가드] 블록이 발행량과 일치할 때는 10초마다 도배되던 콘솔 로그를 차단하여 백엔드 터미널을 청결하게 유지
-                return { createdBlocks: 0, totalBlocks: currentBlockCount };
+                return { createdBlocks: 0, totalBlocks: currentBlockCount, createdHeights: [] };
             }
         } catch (error) {
             console.error("❌ [1공정 소급 마이닝 에러] 글로벌 블록 수복 실행 중 예외 발생:", error);
-            return { createdBlocks: 0, totalBlocks: 0 };
+            return { createdBlocks: 0, totalBlocks: 0, createdHeights: [] };
         }
     }
 
@@ -357,7 +361,7 @@ export class BlockMiningService {
      * [2공정 수복] 메인넷 실시간 총발행량 단일 정문 통제 엔진
      * 전체 발행량 정수가 현재 물리 블록 수보다 커질 때만 1:1로 블록을 정확히 1개 생성
      */
-    public static async syncGlobalBlocks(): Promise<{ createdBlocks: number; totalBlocks: number }> {
+    public static async syncGlobalBlocks(): Promise<{ createdBlocks: number; totalBlocks: number; createdHeights: number[] }> {
         return await this.auditAndSyncGlobalBlocks();
     }
 
@@ -369,7 +373,8 @@ export class BlockMiningService {
     public static async recordPersonalBlockProofs(
         walletAddress: string,
         state: any,
-        bonusRecord?: any
+        bonusRecord?: any,
+        options?: { preferredHeights?: number[] }
     ): Promise<number> {
         try {
             if (!walletAddress || !state) return 0;
@@ -416,14 +421,22 @@ export class BlockMiningService {
                 actualRefProofsToInsert = Math.min(actualRefProofsToInsert, Math.max(0, totalRefGoal - alreadyRecordedCount));
             }
 
-            const currentHeight = Math.max(1, await this.getTotalBlockCount());
+            // [공정 2-20261218] 총 문서 개수(getTotalBlockCount) 대신 실제 최신 발행 블록의 blockHeight(또는 호출부 지정 높이) 매칭
+            const latestIssuanceBlock = await networkDb.collection('blocks').findOne(
+                { 'data.header.validator': { $ne: 'BITWISH_P2P_SEALER' } },
+                { sort: { blockHeight: -1 } }
+            );
+            const fallbackHeight = Math.max(
+                1,
+                latestIssuanceBlock ? (latestIssuanceBlock.blockHeight ?? latestIssuanceBlock.data?.header?.blockHeight ?? 1) : 1
+            );
             const docsToInsert: any[] = [];
 
             for (let i = 0; i < needRewardProofs; i++) {
                 docsToInsert.push({
                     txId: 'BW_PROOF_' + crypto.randomBytes(16).toString('hex'),
                     walletAddress,
-                    blockHeight: currentHeight,
+                    blockHeight: fallbackHeight,
                     amount: '1.00000000',
                     type: 'Minting',
                     status: 'Confirmed'
@@ -431,10 +444,11 @@ export class BlockMiningService {
             }
 
             for (let i = 0; i < actualRefProofsToInsert; i++) {
+                const matchedHeight = options?.preferredHeights?.[i] ?? fallbackHeight;
                 docsToInsert.push({
                     txId: 'BW_PROOF_' + crypto.randomBytes(16).toString('hex'),
                     walletAddress,
-                    blockHeight: currentHeight,
+                    blockHeight: matchedHeight,
                     amount: '1.00000000',
                     type: 'Referral Reward',
                     status: 'Confirmed'
