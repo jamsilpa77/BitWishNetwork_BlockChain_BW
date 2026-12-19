@@ -519,6 +519,8 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                             onClick={() => {
                                 if (window.confirm('로그아웃 하시겠습니까?')) {
                                     localStorage.removeItem('bw_mining_auth');
+                                    localStorage.removeItem('bw_auth_token');
+                                    sessionStorage.removeItem('bw_ephemeral_unlock_key');
                                     window.location.reload();
                                 }
                             }}

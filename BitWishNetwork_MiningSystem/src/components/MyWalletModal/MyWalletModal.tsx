@@ -691,6 +691,8 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     localStorage.removeItem('wallet_auth_session');
                                     localStorage.removeItem('bw_auth_session');
                                     localStorage.removeItem('bw_mining_auth');
+                                    localStorage.removeItem('bw_auth_token');
+                                    sessionStorage.removeItem('bw_ephemeral_unlock_key');
 
                                     setWalletAddress('');
                                     setWalletData({
