@@ -843,17 +843,26 @@ export class WalletService {
     const hash = crypto.createHash('sha256').update(seed).digest('hex');
     const address = `BW${hash.substring(0, 40).toUpperCase()}`;
 
-    let serverData: any = null;
-    try {
-      const response = await apiService.getUserStatus(address);
-      if (response && response.success && response.user) {
-        serverData = response.user;
-      }
-    } catch (e) {
-      console.warn('[WalletService] Failed to fetch server data during mnemonic-only restore:', e);
+    // [공정 2-20261219] 이전 지갑/만료 JWT 토큰 간섭 원천 차단을 위해 복원 시작 시 선제 제거
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('bw_auth_token');
     }
 
-    // 정식 JWT 발급 (서명 공개키 등록 계정은 ECDSA 챌린지, 미등록 계정은 서버 해시/등록 연동)
+    // 토큰 발급 전 공개 조회(/api/user/status)로 signingPublicKey / secondPasswordHash 확인
+    let serverData: any = null;
+    try {
+      const statusRes = await fetch(`/api/user/status/${encodeURIComponent(address)}`);
+      if (statusRes.ok) {
+        const response = await statusRes.json();
+        if (response && response.success && response.user) {
+          serverData = response.user;
+        }
+      }
+    } catch (e) {
+      console.warn('[WalletService] Failed to fetch public user status during mnemonic-only restore:', e);
+    }
+
+    // 정식 JWT 선제 발급 (서명 공개키 등록 계정은 ECDSA 챌린지, 미등록 계정은 서버 secondPasswordHash 검증)
     if (typeof window !== 'undefined') {
       try {
         if (serverData?.signingPublicKey) {
@@ -886,9 +895,14 @@ export class WalletService {
           if (verRes.ok && verJson.success && verJson.token) {
             localStorage.setItem('bw_auth_token', verJson.token);
           }
+        } else if (serverData) {
+          throw new Error('지갑 인증 정보(서명 공개키 또는 2차 비밀번호)가 등록되지 않아 세션을 발급할 수 없습니다.');
         }
       } catch (authErr) {
         console.warn('[WalletService] JWT challenge/verify fallback:', authErr);
+        if (authErr instanceof Error && authErr.message.includes('세션을 발급할 수 없습니다')) {
+          throw authErr;
+        }
       }
     }
 
