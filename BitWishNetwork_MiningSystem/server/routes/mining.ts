@@ -1,7 +1,7 @@
 import MiningState from '../models/MiningState';
 import User from '../models/User';
 import express from 'express';
-import { requireWalletAuth } from '../middleware/authWallet';
+import { requireWalletAuth, signWalletJwt } from '../middleware/authWallet';
 import { miningController } from '../controllers/MiningController';
 import * as bip39 from 'bip39';
 import * as crypto from 'crypto';
@@ -452,8 +452,8 @@ router.post('/extension-bonus', requireWalletAuth, async (req, res) => {
     }
 });
 
-// 크롬 확장프로그램 니모닉 검증 API
-router.post('/verify-mnemonic', requireWalletAuth, async (req, res) => {
+// 크롬 확장프로그램 니모닉 검증 API (24단어 니모닉 자체가 소유권 증명이므로 검증 통과 시 JWT 토큰 자동 발급)
+router.post('/verify-mnemonic', async (req, res) => {
     try {
         const { walletAddress, mnemonic } = req.body;
         if (!mnemonic) {
@@ -484,10 +484,13 @@ router.post('/verify-mnemonic', requireWalletAuth, async (req, res) => {
             return res.status(400).json({ success: false, message: '존재하지 않는 지갑입니다. 먼저 홈페이지에서 지갑을 생성해 주세요.' });
         }
 
+        const token = signWalletJwt(derivedAddress, 'USER');
+
         return res.json({
             success: true,
             message: '니모닉 인증에 성공하였습니다.',
-            walletAddress: derivedAddress
+            walletAddress: derivedAddress,
+            token
         });
     } catch (error: any) {
         console.error('[Mnemonic Verify Error]:', error);

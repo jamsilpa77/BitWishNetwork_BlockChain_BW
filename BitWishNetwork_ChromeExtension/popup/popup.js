@@ -8,6 +8,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   let backendUrl = "http://localhost:5001"; // 로컬 개발/테스트용 기본값
   // let backendUrl = "https://bitwishnetwork.com"; // 실제 스토어 배포용 기본값
   let walletAddress = "";
+  let authToken = "";
   let attendanceBonusActive = false;
   let mnemonicBonusActive = false;
   let activePolicyRate = 30; // 기본값 30% (관리자 정책 동적 조회로 갱신)
@@ -64,9 +65,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   function initWalletState() {
     fetchExtensionPolicy();
     chrome.storage.local.get(
-      ["walletAddress", "attendanceBonusActive", "mnemonicBonusActive"],
+      ["walletAddress", "authToken", "attendanceBonusActive", "mnemonicBonusActive"],
       async (result) => {
         walletAddress = result.walletAddress || "";
+        authToken = result.authToken || "";
         attendanceBonusActive = result.attendanceBonusActive || false;
         mnemonicBonusActive = result.mnemonicBonusActive || false;
 
@@ -187,7 +189,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!walletAddress) return;
     
     try {
-      const response = await fetch(`${backendUrl}/api/mining/status/${walletAddress}`);
+      const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const response = await fetch(`${backendUrl}/api/mining/status/${walletAddress}`, { headers });
       if (!response.ok) throw new Error("Mining status fetch failed");
       const data = await response.json();
 
@@ -300,7 +303,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!walletAddress) return;
     
     try {
-      const response = await fetch(`${backendUrl}/api/attendance/history/${walletAddress}`);
+      const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const response = await fetch(`${backendUrl}/api/attendance/history/${walletAddress}`, { headers });
       if (!response.ok) throw new Error("History fetch failed");
       const data = await response.json();
 
@@ -450,11 +454,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     const decimalRate = rate.toFixed(50);
 
     try {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      };
       const response = await fetch(`${backendUrl}/api/mining/extension-bonus`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers,
         body: JSON.stringify({
           walletAddress: walletAddress,
           bonusRate: decimalRate
@@ -482,11 +488,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     btnAttendance.innerText = "처리 중...";
 
     try {
+      const headers = {
+        "Content-Type": "application/json",
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      };
       const response = await fetch(`${backendUrl}/api/attendance/check`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers,
         body: JSON.stringify({ walletAddress: walletAddress })
       });
 
@@ -553,6 +561,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       const data = await response.json();
       if (data && data.success) {
+        if (data.token) {
+          authToken = data.token;
+          chrome.storage.local.set({ authToken: data.token });
+        }
         // 서버가 돌려준 walletAddress를 저장
         const derivedAddress = data.walletAddress || data.address || walletAddress;
         if (derivedAddress) {
