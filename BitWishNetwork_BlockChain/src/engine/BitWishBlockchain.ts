@@ -692,7 +692,7 @@ export class BitWishBlockchain extends EventEmitter {
    * 블록 보상 계산
    */
   private calculateBlockReward(blockHeight: number): Decimal {
-    let reward = new Decimal('50.000000000000000000000000000000000000000000000000000');
+    let reward = new Decimal('1.000000000000000000000000000000000000000000000000000');
 
     // 반감기 계산
     if (blockHeight >= 210000) reward = reward.div(2);

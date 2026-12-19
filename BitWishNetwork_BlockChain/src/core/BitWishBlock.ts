@@ -322,7 +322,7 @@ export class BitWishBlock {
     const blockHeight = this.header.blockHeight;
 
     // 반감기 계산
-    let reward = new Decimal('50.000000000000000000000000000000000000000000000000000');
+    let reward = new Decimal('1.000000000000000000000000000000000000000000000000000');
 
     if (blockHeight >= 210000) {
       reward = reward.div(2);
