@@ -518,6 +518,8 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                             className="logout-header-button"
                             onClick={() => {
                                 if (window.confirm('로그아웃 하시겠습니까?')) {
+                                    localStorage.removeItem('wallet_auth_session');
+                                    localStorage.removeItem('bw_auth_session');
                                     localStorage.removeItem('bw_mining_auth');
                                     localStorage.removeItem('bw_auth_token');
                                     sessionStorage.removeItem('bw_ephemeral_unlock_key');
