@@ -177,6 +177,25 @@ const TransferModal: React.FC<TransferModalProps> = ({
         setFee(new Decimal('0.01'));
     }, [amount]);
 
+    // [공정 3-20261220] 모달 열림/닫힘 및 네트워크·유형 전환 시 직전 입력값 잔존 원천 차단
+    // (송금 성공 직후 열린 receiptModal은 사용자가 닫기 전까지 유지)
+    useEffect(() => {
+        if (!isOpen || !receiptModal.isOpen) {
+            setRecipientAddress('');
+            setAmount('');
+            setOtpCode('');
+            setSecondPassword('');
+            setResetPwModalOpen(false);
+            setResetMnemonic('');
+            setResetNewPw('');
+            setResetConfirmPw('');
+            setResetPwError('');
+            setResetPwLoading(false);
+            setIsProcessing(false);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, network, type]);
+
     if (!isOpen) return null;
 
     const tLocal = (dict: Record<string, string>): string => dict[currentLanguage] || dict['en'] || Object.values(dict)[0] || '';
@@ -335,6 +354,30 @@ const TransferModal: React.FC<TransferModalProps> = ({
                 en: 'ECDSA signature verification failed. Please check your second password.',
                 ja: '電子署名の検証に失敗しました。第2パスワードをご確認ください。',
                 zh: '电子签名验证失败，请确认二级密码是否正确。'
+            },
+            AUTH_TOKEN_REQUIRED: {
+                ko: '지갑 인증 세션이 만료되었습니다. 로그아웃 후 24단어 니모닉으로 다시 로그인해 주십시오.',
+                en: 'Wallet authentication session expired. Please log out and sign in again with your 24-word mnemonic.',
+                ja: 'ウォレット認証セッションが切れました。ログアウト後、24単語ニーモニックで再ログインしてください。',
+                zh: '钱包认证会话已过期，请退出后使用24词助记词重新登录。'
+            },
+            AUTH_TOKEN_EXPIRED: {
+                ko: '지갑 인증 세션이 만료되었습니다. 로그아웃 후 24단어 니모닉으로 다시 로그인해 주십시오.',
+                en: 'Wallet authentication session expired. Please log out and sign in again with your 24-word mnemonic.',
+                ja: 'ウォレット認証セッションが切れました。ログアウト後、24単語ニーモニックで再ログインしてください。',
+                zh: '钱包认证会话已过期，请退出后使用24词助记词重新登录。'
+            },
+            INVALID_AUTH_TOKEN: {
+                ko: '유효하지 않은 지갑 인증 세션입니다. 로그아웃 후 24단어 니모닉으로 다시 로그인해 주십시오.',
+                en: 'Invalid wallet authentication session. Please log out and sign in again with your 24-word mnemonic.',
+                ja: '無効なウォレット認証セッションです。ログアウト後、24単語ニーモニックで再ログインしてください。',
+                zh: '无效的钱包认证会话，请退出后使用24词助记词重新登录。'
+            },
+            WALLET_AUTH_MISMATCH: {
+                ko: '현재 인증 세션과 지갑 주소가 일치하지 않습니다. 로그아웃 후 24단어 니모닉으로 다시 로그인해 주십시오.',
+                en: 'Authentication session does not match this wallet address. Please log out and sign in again.',
+                ja: '認証セッションとウォレットアドレスが一致しません。再ログインしてください。',
+                zh: '认证会话与当前钱包地址不匹配，请退出后重新登录。'
             }
         };
 
@@ -514,7 +557,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                 });
                 const bindJson = await bindResp.json();
                 if (!bindResp.ok || !bindJson.success) {
-                    throw new Error(bindJson.message || translateTransferError(bindJson.errorCode));
+                    throw new Error(translateTransferError(bindJson.errorCode, bindJson.message));
                 }
                 if (!isTestnet && typeof bindJson.txNonce === 'number') {
                     resolvedNonce = bindJson.txNonce;
@@ -598,14 +641,17 @@ const TransferModal: React.FC<TransferModalProps> = ({
             }
         } catch (error: any) {
             console.error('P2P Transfer network error:', error);
+            const fallbackMsg = tLocal({
+                ko: '서버와의 통신 오류가 발생했습니다.',
+                en: 'Network communication error.',
+                ja: 'サーバーとの通信エラーが発生しました。',
+                zh: '与服务器通信时发生错误。'
+            });
             setAlertModal({
                 isOpen: true,
-                message: tLocal({
-                    ko: '서버와의 통신 오류가 발생했습니다.',
-                    en: 'Network communication error.',
-                    ja: 'サーバーとの通信エラーが発生しました。',
-                    zh: '与服务器通信时发生错误。'
-                })
+                message: (typeof error?.message === 'string' && error.message.trim().length > 0)
+                    ? error.message
+                    : fallbackMsg
             });
         } finally {
             setIsProcessing(false);
