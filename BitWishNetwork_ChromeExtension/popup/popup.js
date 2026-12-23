@@ -130,6 +130,36 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   /**
+   * [공정 4-20261220] 401 토큰 만료/미보유 공통 복구 헬퍼
+   * - 만료 토큰 및 부스트 표시 플래그 정리, 모든 폴링 타이머 중단, 즉시 재인증 입력창 노출
+   */
+  let unauthorizedHandled = false;
+  function handleUnauthorized() {
+    if (unauthorizedHandled) return;
+    unauthorizedHandled = true;
+
+    authToken = "";
+    mnemonicBonusActive = false;
+    chrome.storage.local.remove(["authToken", "mnemonicBonusActive"]);
+
+    if (statsPollingInterval) {
+      clearInterval(statsPollingInterval);
+      statsPollingInterval = null;
+    }
+    if (miningPollingInterval) {
+      clearInterval(miningPollingInterval);
+      miningPollingInterval = null;
+    }
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
+
+    showPreAuthUI();
+    syncMnemonicUI();
+  }
+
+  /**
    * 지갑 연결 시 UI 활성화
    */
   function showAuthenticatedUI() {
@@ -191,6 +221,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
       const response = await fetch(`${backendUrl}/api/mining/status/${walletAddress}`, { headers });
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (!response.ok) throw new Error("Mining status fetch failed");
       const data = await response.json();
 
@@ -305,6 +339,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
       const response = await fetch(`${backendUrl}/api/attendance/history/${walletAddress}`, { headers });
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (!response.ok) throw new Error("History fetch failed");
       const data = await response.json();
 
@@ -467,6 +505,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         })
       });
 
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (!response.ok) throw new Error("Failed to update server bonus");
       const result = await response.json();
       console.log("[Extension] Server bonus sync result:", result);
@@ -497,6 +539,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         headers,
         body: JSON.stringify({ walletAddress: walletAddress })
       });
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        alert("인증 세션이 만료되었습니다. 24단어 니모닉으로 다시 인증해 주세요.");
+        return;
+      }
 
       const data = await response.json();
       if (data && data.success) {
@@ -561,6 +609,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       const data = await response.json();
       if (data && data.success) {
+        unauthorizedHandled = false;
         if (data.token) {
           authToken = data.token;
           chrome.storage.local.set({ authToken: data.token });

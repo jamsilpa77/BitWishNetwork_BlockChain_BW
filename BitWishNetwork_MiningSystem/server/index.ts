@@ -451,6 +451,7 @@ const sensitiveActionLimiter = rateLimit({
 app.use('/api/user/login', authRateLimiter);
 app.use('/api/user/register', authRateLimiter);
 app.use('/api/user/auth', authRateLimiter);
+app.use('/api/mining/verify-mnemonic', authRateLimiter);
 app.use('/api/user/testnet/faucet', sensitiveActionLimiter);
 app.use('/api/transactions/transfer', sensitiveActionLimiter);
 app.use('/api/kyc', sensitiveActionLimiter);

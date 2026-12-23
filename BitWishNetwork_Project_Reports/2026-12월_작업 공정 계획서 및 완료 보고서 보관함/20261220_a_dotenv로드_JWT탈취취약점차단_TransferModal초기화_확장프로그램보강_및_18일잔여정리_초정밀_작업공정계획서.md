@@ -302,7 +302,66 @@ diff --git a/BitWishNetwork_MiningSystem/server/index.ts b/BitWishNetwork_Mining
 ===========
 
 
+# ✅ [공정 3] `TransferModal.tsx` 입력값 잔존 버그 및 에러 메시지 은폐 복구 완료 보고서
 
+> **공정 기준**: `BW-PLAN-JWT-SEC-TRANSFER-FIX-20261220-A1` (Rev 1.1) `[공정 3]`  
+> **완료 일시**: 2026-12-23  
+> **수정 파일**: [TransferModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/TransferModal.tsx) *(최소 변경 `+53 / -7`줄)*  
+> **검증 결과**: 프론트엔드 `tsc --noEmit` **오류 0건 (`exit code 0`)**
+
+---
+
+## 1. 세부 수정 내역
+
+1. **모달 열림/닫힘 및 네트워크·유형 전환 시 입력 상태 초기화 `useEffect` 추가**:
+   * `if (!isOpen) return null;` 이전에 `[isOpen, network, type]` 의존성 `useEffect`를 배치했습니다.
+   * `!isOpen || !receiptModal.isOpen` 조건에서 아래 11개 상태를 즉시 초기화합니다:
+     * `recipientAddress`, `amount`, `otpCode`, `secondPassword`
+     * `resetPwModalOpen`, `resetMnemonic`, `resetNewPw`, `resetConfirmPw`, `resetPwError`, `resetPwLoading`
+     * `isProcessing`
+   * 송금 성공 직후 열린 `receiptModal`은 사용자가 직접 닫기 전까지 유지됩니다.
+
+2. **`translateTransferError` 인증 에러 4종 (4개국어 `ko`/`en`/`ja`/`zh`) 추가**:
+   * `AUTH_TOKEN_REQUIRED`
+   * `AUTH_TOKEN_EXPIRED`
+   * `INVALID_AUTH_TOKEN`
+   * `WALLET_AUTH_MISMATCH`
+   * → *"지갑 인증 세션이 만료되었습니다. 로그아웃 후 24단어 니모닉으로 다시 로그인해 주십시오."* 등으로 명확히 안내합니다.
+
+3. **`signing-key` 바인딩 실패 및 `catch` 에러 메시지 은폐 복구**:
+   * `/api/user/signing-key` 실패 시 `translateTransferError(bindJson.errorCode, bindJson.message)`를 우선 사용해 `errorCode`와 서버 메시지를 정확히 전달합니다.
+   * `catch (error: any)`에서 `error?.message`가 존재하면 그대로 `setAlertModal`에 표시하고, 비어 있을 때만 `'서버와의 통신 오류가 발생했습니다.'` 폴백 문구를 사용합니다.
+
+---
+
+## 2. 검증 결과
+
+| 검증 항목 | 결과 |
+| :--- | :---: |
+| **프론트엔드 TypeScript 컴파일** (`npx tsc --project tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **변경 범위** (`git diff --stat`) | ✅ `TransferModal.tsx` 1개 파일 (`+53 / -7`줄) |
+
+> **정직한 검증 범위 고지**: 본 단계에서는 TypeScript 컴파일과 코드 경로 확인을 완료했습니다. 실제 브라우저에서 `TESTNET` 입력 후 `MAINNET` 전환 시 입력칸 초기화 여부 및 `401` 안내 문구 출력은 `[공정 5]`(또는 브라우저 새로고침 테스트)에서 최종 눈 확인하시면 됩니다.
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 효과 · 시스템 환경
+
+### 1) 가시성 (Visibility)
+* 송금 실패 시 무조건 뜨던 모호한 `'서버와의 통신 오류가 발생했습니다.'` 대신, **세션 만료 · 2차 비밀번호 불일치 · 서명/바인딩 실패 등 실제 원인**이 4개국어로 화면에 투명하게 노출됩니다.
+
+### 2) 효율 (Efficiency)
+* 테스트넷에서 입력했던 수신 주소·금액·OTP·2차 비밀번호를 메인넷으로 넘어와 일일이 지울 필요가 없어졌고, 실패 원인 파악을 위해 매번 개발자 도구를 열지 않아도 됩니다.
+
+### 3) 보안·오송금 방지 효과 (Effect)
+* 테스트넷에서 시험 삼아 입력한 수신 주소·금액이 메인넷 송금 모달에 남아 있어 실수로 메인넷 `BW`를 오송금할 수 있는 위험이 원천 제거되었습니다.
+* 모달을 닫을 때 메모리 state에 남아 있던 `secondPassword`와 `resetMnemonic`도 함께 비워집니다.
+
+### 4) 현재 조성된 시스템 환경 (정직한 선 긋기)
+* **완료된 것**: `[공정 1]` `dotenv` `JWT_SECRET` 로드 복구 · `[공정 2]` `secondPasswordHash` 노출/JWT 탈취 차단·공개키 즉시 바인딩·구형 지갑 1회 전환·세션 정리 · `[공정 3]` `TransferModal` 입력값 잔존 및 에러 은폐 복구.
+* **남은 공정**:
+  * `[공정 4]`: `/api/mining/verify-mnemonic` Rate-Limit · 크롬 확장프로그램 `popup.js` `401` 자동 복귀 · `20261218_a` 경미 잔여 3건 정리.
+  * `[공정 5]`: 전 구간 타입체크 · 빌드 · 보안 공격 재현 차단 · 회귀 E2E 통합 검증.
 
 
 =================================================================================================

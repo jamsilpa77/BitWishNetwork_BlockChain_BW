@@ -874,7 +874,7 @@ const ExplorerPage: React.FC = () => {
                                                 </div>
                                                 <div className="tx-arrow-wrap">
                                                     <div className="tx-amount-badge">
-                                                        ⛏️ {block.header?.blockReward ? Number(block.header.blockReward).toFixed(8) : '1.00000000'} BW
+                                                        ⛏️ {block.header?.blockReward !== undefined && block.header?.blockReward !== null && block.header?.blockReward !== '' ? Number(block.header.blockReward).toFixed(8) : '1.00000000'} BW
                                                     </div>
                                                     <div className="tx-arrow">➡️</div>
                                                 </div>
@@ -1132,7 +1132,7 @@ const ExplorerPage: React.FC = () => {
                                         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                                             <strong style={{ color: '#38bdf8' }}>Block #{blk.header?.blockHeight || 0}</strong>
                                             <span style={{ color: '#4ade80', fontWeight: 700 }}>
-                                                ⛏️ {blk.header?.blockReward ? Number(blk.header.blockReward).toFixed(8) : '1.00000000'} BW
+                                                ⛏️ {blk.header?.blockReward !== undefined && blk.header?.blockReward !== null && blk.header?.blockReward !== '' ? Number(blk.header.blockReward).toFixed(8) : '1.00000000'} BW
                                             </span>
                                             <span style={{ color: '#94a3b8' }}>{new Date(blk.header?.timestamp || Date.now()).toLocaleString()}</span>
                                         </div>
