@@ -3,13 +3,16 @@
  * Backend Server Entry Point
  */
 
+import dotenv from 'dotenv';
+import path from 'path';
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
+
 import express from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import bodyParser from 'body-parser';
-import path from 'path';
 import miningRoutes from './routes/mining';
 import userRoutes from './routes/user';
 import adminRoutes from './routes/admin';

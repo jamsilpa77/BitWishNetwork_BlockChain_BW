@@ -1,7 +1,7 @@
 # [극초정밀 작업공정계획서] `dotenv` 로드 복구 · `secondPasswordHash` JWT 탈취 차단 · `TransferModal` 초기화 · 확장프로그램 보강 · `12/18` 잔여 정리
 
-> **문서 번호**: `BW-PLAN-JWT-SEC-TRANSFER-FIX-20261220-A1` (Rev 1.0)  
-> **수립 일자**: 2026-12-20  
+> **문서 번호**: `BW-PLAN-JWT-SEC-TRANSFER-FIX-20261220-A1` (Rev 1.1)  
+> **수립 일자**: 2026-12-20 *(Rev 1.1 보완: 2026-12-23 — 구형 지갑 1회 공개키 바인딩 교착 해소 경로 반영)*  
 > **보관 위치**: `c:\BitWishNetwork_BlockChainMainnet\BitWishNetwork_Project_Reports\2026-12월_작업 공정 계획서 및 완료 보고서 보관함\20261220_a_dotenv로드_JWT탈취취약점차단_TransferModal초기화_확장프로그램보강_및_18일잔여정리_초정밀_작업공정계획서.md`  
 > **선행 근거**:  
 > - `20261218_a` 및 `20261219_b` 실코드 전수 감사 결과 (`2026-12-20`)  
@@ -91,6 +91,7 @@
   * `BitWishNetwork_MiningSystem/server/controllers/UserController.ts`
   * `BitWishNetwork_MiningSystem/server/routes/user.ts`
   * `BitWishNetwork_MiningSystem/src/services/BlockchainService/WalletService.ts`
+  * `BitWishNetwork_MiningSystem/src/components/WalletAuthModal/WalletAuthModal.tsx`
 * **세부 구현 명세**:
   1. **`GET /api/user/status/:walletAddress` 민감 필드 전면 차단 (`UserController.ts:207-247`)**:
      * `...safeUser` 스프레드 제거.
@@ -106,17 +107,32 @@
      * `if (secondPasswordHash ...)` 분기를 제거하고, **1회성 챌린지(`authChallengeStore`)에 대한 ECDSA `secp256k1` 서명 검증 통과 시에만 JWT 발급**.
      * `signature` 누락 시 `400 SIGNATURE_REQUIRED` 반환.
      * *(정직한 보안 백로그 기록: `POST /api/user/login`은 별도 레거시 경로로 `secondPasswordHash` 대조를 유지 중이며, 추후 완전한 제로-지식/HTTPS 패스워드 검증 고도화 대상으로 명문화함.)*
-  4. **`WalletService.ts` 생성·복원·세션 만료 정합화**:
+  4. **`WalletService.ts` · `server/routes/user.ts` · `WalletAuthModal.tsx` 생성·복원·구형 지갑 1회 바인딩·세션 만료 정합화**:
      * `createWallet()` (`L145-156`): `signingService.deriveKeyPairFromMnemonic(phrase)`로 `signingPublicKey`와 `proofSignature`를 생성해 `apiService.registerUser(...)` 페이로드에 함께 전송.
-     * `restoreWalletWithMnemonicOnly()` (`L865-905`):
+     * **`POST /api/user/auth/bind-legacy-key` 신설 (`server/routes/user.ts`, `authRateLimiter` 자동 적용)**:
+       * *도입 이유*: 구형 지갑(`signingPublicKey === null`)은 `WalletAuthModal`이 24단어 전용 진입으로 변경되었고 `POST /api/user/signing-key`도 `requireWalletAuth`(JWT 필수)로 잠겨 있어, `POST /api/user/auth/verify`의 `secondPasswordHash` 발급을 폐쇄하면 JWT도 공개키 바인딩도 불가능한 닭-달걀 교착이 발생함.
+       * 입력: `{ walletAddress, secondPassword, signingPublicKey, proofSignature }` *(24단어 니모닉 원문은 절대 서버로 전송하지 않음 — 제로-트러스트 유지)*.
+       * 검증 순서:
+         1. `user.signingPublicKey`가 이미 존재하면 즉시 **`403 SIGNING_KEY_IMMUTABLE`** 차단 (1회성 전환 전용).
+         2. `user.isSystemWallet` 차단 및 `COMPRESSED_PUBKEY_REGEX` 형식 검증.
+         3. `user.secondPasswordHash`(`salt:hash`)에서 서버가 `salt`를 추출해 **`crypto.pbkdf2Sync(secondPassword, salt, 100000, 64, 'sha512').toString('hex')`**로 직접 대조*(실코드 `WalletService.ts:555` 규격 일치)* — 불일치 시 **`401`**.
+         4. `verifyPayloadSignature(buildBindingProofPayload(cleanAddress), proofSignature, signingPublicKey)` 검증 — 실패 시 **`403 INVALID_BINDING_SIGNATURE`**.
+       * 통과 시: `user.signingPublicKey = cleanPubKey`, `txNonce` 기본값 `0` 보장 후 저장하고 `signWalletJwt(user.walletAddress, 'USER')` 반환.
+     * `restoreWalletWithMnemonicOnly(mnemonicPhrase, legacySecondPassword?)` (`WalletService.ts:865-905`):
        * `serverData?.secondPasswordHash`를 되돌려 보내는 취약 코드(`L888-896`) **완전 삭제**.
-       * `serverData?.signingPublicKey`가 등록된 지갑은 ECDSA 챌린지-응답으로 즉시 `bw_auth_token` 발급.
-       * `signingPublicKey`가 아직 없는 구형 지갑은 조용히 `0`으로 넘어가지 않고 *"이 지갑은 전자서명 공개키가 아직 등록되지 않았습니다. 최초 1회 기존 로그인/송금으로 공개키를 바인딩해 주세요."* 안내 에러를 명확히 표출.
+       * `serverData?.signingPublicKey`가 등록된 지갑(신규/전환 완료)은 기존과 동일하게 **24단어 ECDSA 챌린지-응답만으로** 즉시 `bw_auth_token` 발급.
+       * `signingPublicKey`가 없는 구형 지갑:
+         * `legacySecondPassword` 미전달 시 `LEGACY_BINDING_REQUIRED` 에러를 던져 UI가 1회성 2차 비밀번호 입력칸을 표시하도록 유도.
+         * `legacySecondPassword` 전달 시 로컬에서 `signingPublicKey`·`proofSignature`를 파생해 `POST /api/user/auth/bind-legacy-key` 호출 → 반환된 `token`을 `bw_auth_token`에 저장하고 정상 진입 완료.
+     * `WalletAuthModal.tsx` 최소 UI 분기:
+       * 평상시에는 기존과 **100% 동일한 24단어 전용 화면** 유지.
+       * `LEGACY_BINDING_REQUIRED` 발생 시에만 *"최초 1회 보안 전환: 기존 2차 비밀번호를 입력해 주십시오"* 마스킹 입력칸 1개를 노출하고, 확인 시 `restoreWalletWithMnemonicOnly(normalizedMnemonic, legacyPw)`를 재호출해 바인딩+로그인을 1회에 완료.
      * `clearAuthSession()` (`L772-776`): `localStorage.removeItem('bw_auth_token')` 및 `sessionStorage.removeItem('bw_ephemeral_unlock_key')` 추가. *(`setAuthSession()`은 신규 토큰 보존을 위해 미수정)*
 * **완료 검증 기준**:
   * 무인증 `GET /api/user/status/:walletAddress` 응답 JSON에 `secondPasswordHash`, `encryptedMnemonic`, `kycApplication`, `ipAddress` 키가 **0개**.
   * `POST /api/user/auth/verify`에 `secondPasswordHash`만 보낼 때 **`400` 차단**.
-  * 신규 지갑 생성 직후 DB `users.signingPublicKey`가 즉시 채워져 있고, 니모닉 재로그인 시 ECDSA 챌린지로 JWT 발급 성공(`200 OK`).
+  * 구형 지갑(`signingPublicKey === null`)이 `POST /api/user/auth/bind-legacy-key`에 틀린 2차 비밀번호 전송 시 **`401` 차단**, 올바른 2차 비밀번호 + 유효 `proofSignature` 전송 시 **1회 바인딩 및 JWT 발급(`200 OK`)**, 이후 재호출 시 **`403 SIGNING_KEY_IMMUTABLE` 차단**.
+  * 신규 지갑 생성 직후 DB `users.signingPublicKey`가 즉시 채워져 있고, 니모닉 재로그인 시 추가 입력 없이 ECDSA 챌린지로 JWT 발급 성공(`200 OK`).
   * `WalletService.clearAuthSession()` 호출 시 `bw_auth_token`과 `bw_ephemeral_unlock_key`가 함께 삭제됨.
 
 
