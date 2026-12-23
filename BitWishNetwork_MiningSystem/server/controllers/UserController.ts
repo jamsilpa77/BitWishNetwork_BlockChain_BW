@@ -20,6 +20,7 @@ import Decimal from 'decimal.js';
 import { BlockMiningService } from '../services/BlockMiningService';
 import { migrationAirdropService } from '../services/MigrationAirdropService';
 import { signWalletJwt } from '../middleware/authWallet';
+import { COMPRESSED_PUBKEY_REGEX, buildBindingProofPayload, verifyPayloadSignature } from '../utils/signingVerifier';
 
 export class UserController {
 
@@ -225,18 +226,25 @@ export class UserController {
             });
 
             const safeUser = user.toObject();
-            delete (safeUser as any).otpSecret;
-            delete (safeUser as any).otpTempSecret;
 
             res.status(200).json({
                 success: true,
                 user: {
-                    ...safeUser,
-                    availableBalance: accounting.availableBalance,
-                    testnetAvailableBalance: accounting.testnetAvailableBalance,
+                    walletAddress: safeUser.walletAddress,
+                    publicKey: safeUser.publicKey,
+                    myReferralCode: safeUser.myReferralCode,
+                    isKycVerified: Boolean(safeUser.isKycVerified),
+                    kycVerifiedDate: safeUser.kycVerifiedDate || null,
+                    isOTPEnabled: Boolean(safeUser.isOTPEnabled),
                     signingPublicKey: safeUser.signingPublicKey || null,
                     txNonce: typeof safeUser.txNonce === 'number' ? safeUser.txNonce : 0,
                     testnetNonce: typeof safeUser.testnetNonce === 'number' ? safeUser.testnetNonce : 0,
+                    isSystemWallet: Boolean(safeUser.isSystemWallet),
+                    createdAt: safeUser.createdAt,
+                    lastLoginAt: safeUser.lastLoginAt,
+                    hasSecondPassword: Boolean(safeUser.secondPasswordHash),
+                    availableBalance: accounting.availableBalance,
+                    testnetAvailableBalance: accounting.testnetAvailableBalance,
                     totalSettledAmount: accounting.totalSettledAmount,
                     unlockedSettledAmount: accounting.unlockedSettledAmount,
                     totalSent: accounting.totalSent,
@@ -264,7 +272,9 @@ export class UserController {
                 secondPasswordHash,
                 myReferralCode,
                 referrerCode,
-                ipAddress
+                ipAddress,
+                signingPublicKey,
+                proofSignature
             } = req.body;
 
             console.log(`[REGISTER] New user registration: ${walletAddress}`);
@@ -283,6 +293,26 @@ export class UserController {
                 return;
             }
 
+            let verifiedSigningPublicKey: string | null = null;
+            if (
+                signingPublicKey &&
+                typeof signingPublicKey === 'string' &&
+                proofSignature &&
+                typeof proofSignature === 'string' &&
+                COMPRESSED_PUBKEY_REGEX.test(signingPublicKey.trim()) &&
+                walletAddress &&
+                typeof walletAddress === 'string'
+            ) {
+                const cleanPubKey = signingPublicKey.trim();
+                const cleanSig = proofSignature.trim();
+                const proofPayload = buildBindingProofPayload(walletAddress.trim());
+                if (verifyPayloadSignature(proofPayload, cleanSig, cleanPubKey)) {
+                    verifiedSigningPublicKey = cleanPubKey;
+                } else {
+                    console.warn(`[REGISTER] signingPublicKey proof verification failed for ${walletAddress}`);
+                }
+            }
+
             // [핵심 수정] findOneAndUpdate + upsert 방식으로 Race Condition 완전 차단
             // 동시에 2번 호출되더라도 절대 2개 문서가 생성되지 않음
             const result = await User.findOneAndUpdate(
@@ -295,7 +325,8 @@ export class UserController {
                         secondPasswordHash,
                         myReferralCode,
                         referrerCode,
-                        ipAddress: resolvedIp
+                        ipAddress: resolvedIp,
+                        ...(verifiedSigningPublicKey ? { signingPublicKey: verifiedSigningPublicKey } : {})
                     }
                 },
                 { upsert: true, new: true, rawResult: true }

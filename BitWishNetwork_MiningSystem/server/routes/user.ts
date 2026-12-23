@@ -54,51 +54,131 @@ router.post('/auth/challenge', async (req, res) => {
 });
 
 /**
- * [공정 2-20261213] POST /api/user/auth/verify
- * ECDSA 서명(signature) 또는 2차 비밀번호 해시(secondPasswordHash) 검증 후 JWT 세션 토큰 발급
+ * [공정 2-20261220] POST /api/user/auth/verify
+ * 1회성 챌린지에 대한 ECDSA(secp256k1) 서명(signature) 검증 통과 시에만 JWT 세션 토큰 발급
+ * (secondPasswordHash 단독 JWT 발급 취약 경로 전면 폐쇄)
  */
 router.post('/auth/verify', async (req, res) => {
     try {
-        const { walletAddress, signature, secondPasswordHash } = req.body;
+        const { walletAddress, signature } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {
             return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
         }
+        if (!signature || typeof signature !== 'string') {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'SIGNATURE_REQUIRED',
+                message: '지갑 ECDSA 서명(signature)이 필요합니다.'
+            });
+        }
+
         const cleanAddress = walletAddress.trim();
         const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
         if (!user) {
             return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
         }
 
-        if (signature && typeof signature === 'string') {
-            const entry = authChallengeStore.get(cleanAddress.toLowerCase());
-            if (!entry || Date.now() > entry.expiresAt) {
-                authChallengeStore.delete(cleanAddress.toLowerCase());
-                return res.status(401).json({ success: false, errorCode: 'CHALLENGE_EXPIRED', message: '인증 챌린지가 만료되었거나 존재하지 않습니다.' });
-            }
-            if (!user.signingPublicKey) {
-                return res.status(403).json({ success: false, errorCode: 'SIGNING_KEY_REQUIRED', message: '서명 공개키가 등록되지 않은 지갑입니다.' });
-            }
-            const isValid = verifyPayloadSignature(entry.challenge, signature.trim(), user.signingPublicKey);
-            if (!isValid) {
-                return res.status(401).json({ success: false, errorCode: 'INVALID_SIGNATURE', message: '지갑 서명 검증에 실패했습니다.' });
-            }
+        const entry = authChallengeStore.get(cleanAddress.toLowerCase());
+        if (!entry || Date.now() > entry.expiresAt) {
             authChallengeStore.delete(cleanAddress.toLowerCase());
-            const token = signWalletJwt(user.walletAddress, 'USER');
-            return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
+            return res.status(401).json({ success: false, errorCode: 'CHALLENGE_EXPIRED', message: '인증 챌린지가 만료되었거나 존재하지 않습니다.' });
         }
-
-        if (secondPasswordHash && typeof secondPasswordHash === 'string') {
-            if (user.secondPasswordHash !== secondPasswordHash) {
-                return res.status(401).json({ success: false, message: '2차 비밀번호가 일치하지 않습니다.' });
-            }
-            const token = signWalletJwt(user.walletAddress, 'USER');
-            return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
+        if (!user.signingPublicKey) {
+            return res.status(403).json({ success: false, errorCode: 'SIGNING_KEY_REQUIRED', message: '서명 공개키가 등록되지 않은 지갑입니다.' });
         }
-
-        return res.status(400).json({ success: false, message: '서명(signature) 또는 2차 비밀번호 해시가 필요합니다.' });
+        const isValid = verifyPayloadSignature(entry.challenge, signature.trim(), user.signingPublicKey);
+        if (!isValid) {
+            return res.status(401).json({ success: false, errorCode: 'INVALID_SIGNATURE', message: '지갑 서명 검증에 실패했습니다.' });
+        }
+        authChallengeStore.delete(cleanAddress.toLowerCase());
+        const token = signWalletJwt(user.walletAddress, 'USER');
+        return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
     } catch (error) {
         console.error('[Auth Verify Error]:', error);
         return res.status(500).json({ success: false, message: '인증 검증 중 오류가 발생했습니다.' });
+    }
+});
+
+/**
+ * [공정 2-20261220 Rev 1.1] POST /api/user/auth/bind-legacy-key
+ * signingPublicKey가 없는 구형 지갑의 1회성 공개키 영구 바인딩 및 JWT 발급
+ * - 24단어 니모닉 원문은 절대 수신하지 않음 (제로-트러스트 유지)
+ * - 서버가 저장된 salt로 PBKDF2(100,000, 64, sha512) 직접 대조 + ECDSA proofSignature 검증
+ * - 이미 signingPublicKey가 등록된 지갑은 403 SIGNING_KEY_IMMUTABLE 차단
+ */
+router.post('/auth/bind-legacy-key', async (req, res) => {
+    try {
+        const { walletAddress, secondPassword, signingPublicKey, proofSignature } = req.body;
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
+        }
+        if (!secondPassword || typeof secondPassword !== 'string') {
+            return res.status(400).json({ success: false, message: '기존 2차 비밀번호를 입력해 주십시오.' });
+        }
+        if (!signingPublicKey || typeof signingPublicKey !== 'string' || !COMPRESSED_PUBKEY_REGEX.test(signingPublicKey.trim())) {
+            return res.status(400).json({ success: false, message: '유효한 ECDSA(secp256k1) 압축 공개키 형식이 아닙니다.' });
+        }
+        if (!proofSignature || typeof proofSignature !== 'string') {
+            return res.status(400).json({ success: false, message: '공개키 소유권 증명 서명(proofSignature)이 필요합니다.' });
+        }
+
+        const cleanAddress = walletAddress.trim();
+        const cleanPubKey = signingPublicKey.trim();
+        const cleanSig = proofSignature.trim();
+
+        const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
+        if (!user) {
+            return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
+        }
+        if (user.isSystemWallet) {
+            return res.status(403).json({ success: false, message: '시스템 금고 지갑에는 서명 공개키를 바인딩할 수 없습니다.' });
+        }
+        if (user.signingPublicKey && user.signingPublicKey.trim() !== '') {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'SIGNING_KEY_IMMUTABLE',
+                message: '이미 서명 공개키가 영구 바인딩된 지갑입니다.'
+            });
+        }
+
+        if (!user.secondPasswordHash || !user.secondPasswordHash.includes(':')) {
+            return res.status(401).json({ success: false, message: '기존 2차 비밀번호 정보가 등록되어 있지 않습니다.' });
+        }
+        const [salt, storedHash] = user.secondPasswordHash.split(':');
+        if (!salt || !storedHash) {
+            return res.status(401).json({ success: false, message: '기존 2차 비밀번호 형식이 올바르지 않습니다.' });
+        }
+        const computedHash = crypto.pbkdf2Sync(secondPassword, salt, 100000, 64, 'sha512').toString('hex');
+        if (computedHash !== storedHash) {
+            return res.status(401).json({ success: false, message: '2차 비밀번호가 일치하지 않습니다.' });
+        }
+
+        const proofPayload = buildBindingProofPayload(cleanAddress);
+        const isValidProof = verifyPayloadSignature(proofPayload, cleanSig, cleanPubKey);
+        if (!isValidProof) {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'INVALID_BINDING_SIGNATURE',
+                message: '공개키 소유권 증명 서명 검증에 실패했습니다.'
+            });
+        }
+
+        user.signingPublicKey = cleanPubKey;
+        if (typeof user.txNonce !== 'number') user.txNonce = 0;
+        await user.save();
+
+        const token = signWalletJwt(user.walletAddress, 'USER');
+        console.log(`[Legacy Key Bind] 🔐 ${cleanAddress} 구형 지갑 ECDSA 서명 공개키 1회 바인딩 및 JWT 발급 완료`);
+        return res.status(200).json({
+            success: true,
+            token,
+            walletAddress: user.walletAddress,
+            signingPublicKey: cleanPubKey,
+            txNonce: user.txNonce ?? 0
+        });
+    } catch (error) {
+        console.error('[Legacy Key Bind Error]:', error);
+        return res.status(500).json({ success: false, message: '구형 지갑 공개키 바인딩 중 오류가 발생했습니다.' });
     }
 });
 

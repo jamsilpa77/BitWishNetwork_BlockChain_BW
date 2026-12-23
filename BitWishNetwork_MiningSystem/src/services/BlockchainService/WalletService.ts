@@ -143,8 +143,18 @@ export class WalletService {
       ...(referralCode ? { usedReferralCode: referralCode } : {})
     };
 
-    // 5. 서버 영구 저장 (MongoDB)
+    // 5. 서버 영구 저장 (MongoDB) — [공정 2-20261220] 생성 시점 ECDSA 서명 공개키 즉시 바인딩
     try {
+      let signingPublicKey: string | undefined;
+      let proofSignature: string | undefined;
+      try {
+        const keyPair = await signingService.deriveKeyPairFromMnemonic(phrase);
+        signingPublicKey = keyPair.signingPublicKey;
+        proofSignature = signingService.signBindingProof(address, keyPair.signingPrivateKey);
+      } catch (keyErr) {
+        console.warn('[WalletService] signingPublicKey derivation warning during createWallet:', keyErr);
+      }
+
       await apiService.registerUser({
         walletAddress: address,
         publicKey: address,
@@ -152,7 +162,8 @@ export class WalletService {
         secondPasswordHash: walletData.secondPasswordHash,
         myReferralCode,
         referrerCode: referralCode || null,
-        ipAddress: '127.0.0.1'
+        ipAddress: '127.0.0.1',
+        ...(signingPublicKey && proofSignature ? { signingPublicKey, proofSignature } : {})
       });
     } catch (error) {
       console.error('[WalletService] Server registration failed:', error);
@@ -773,6 +784,8 @@ export class WalletService {
     if (typeof window === 'undefined') return;
     localStorage.removeItem(this.AUTH_SESSION_KEY);
     localStorage.removeItem('bw_mining_auth');
+    localStorage.removeItem('bw_auth_token');
+    sessionStorage.removeItem('bw_ephemeral_unlock_key');
   }
 
   /**
@@ -833,7 +846,10 @@ export class WalletService {
    * - 임의 비밀번호('123456') 덮어쓰기를 하지 않고 서버 secondPasswordHash를 그대로 보존
    * - 동일 기기 기존 암호화 니모닉이 있으면 유지, 새 기기면 sessionStorage 임시 키로만 격리 보관
    */
-  public async restoreWalletWithMnemonicOnly(mnemonicPhrase: string): Promise<WalletData | null> {
+  public async restoreWalletWithMnemonicOnly(
+    mnemonicPhrase: string,
+    legacySecondPassword?: string
+  ): Promise<WalletData | null> {
     const normalized = mnemonicPhrase.trim().split(/\s+/).join(' ');
     if (normalized.split(' ').length !== 24 || !bip39.validateMnemonic(normalized)) {
       throw new Error('유효한 24단어 비밀 복구 문구(니모닉)가 아닙니다.');
@@ -862,47 +878,55 @@ export class WalletService {
       console.warn('[WalletService] Failed to fetch public user status during mnemonic-only restore:', e);
     }
 
-    // 정식 JWT 선제 발급 (서명 공개키 등록 계정은 ECDSA 챌린지, 미등록 계정은 서버 secondPasswordHash 검증)
+    // 정식 JWT 선제 발급 (신규/전환 지갑은 ECDSA 챌린지, 구형 지갑은 1회 2차 비밀번호 바인딩)
     if (typeof window !== 'undefined') {
-      try {
-        if (serverData?.signingPublicKey) {
-          const chRes = await fetch('/api/user/auth/challenge', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ walletAddress: address })
-          });
-          const chJson = await chRes.json();
-          if (chRes.ok && chJson.success && chJson.challenge) {
-            const { signingPrivateKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
-            const sig = signingService.signPayload(chJson.challenge, signingPrivateKey);
-            const verRes = await fetch('/api/user/auth/verify', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ walletAddress: address, signature: sig })
-            });
-            const verJson = await verRes.json();
-            if (verRes.ok && verJson.success && verJson.token) {
-              localStorage.setItem('bw_auth_token', verJson.token);
-            }
-          }
-        } else if (serverData?.secondPasswordHash) {
-          const verRes = await fetch('/api/user/auth/verify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ walletAddress: address, secondPasswordHash: serverData.secondPasswordHash })
-          });
-          const verJson = await verRes.json();
-          if (verRes.ok && verJson.success && verJson.token) {
-            localStorage.setItem('bw_auth_token', verJson.token);
-          }
-        } else if (serverData) {
-          throw new Error('지갑 인증 정보(서명 공개키 또는 2차 비밀번호)가 등록되지 않아 세션을 발급할 수 없습니다.');
+      if (serverData?.signingPublicKey) {
+        const chRes = await fetch('/api/user/auth/challenge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ walletAddress: address })
+        });
+        const chJson = await chRes.json();
+        if (!chRes.ok || !chJson.success || !chJson.challenge) {
+          throw new Error(chJson.message || '인증 챌린지 발급에 실패했습니다.');
         }
-      } catch (authErr) {
-        console.warn('[WalletService] JWT challenge/verify fallback:', authErr);
-        if (authErr instanceof Error && authErr.message.includes('세션을 발급할 수 없습니다')) {
-          throw authErr;
+        const { signingPrivateKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
+        const sig = signingService.signPayload(chJson.challenge, signingPrivateKey);
+        const verRes = await fetch('/api/user/auth/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ walletAddress: address, signature: sig })
+        });
+        const verJson = await verRes.json();
+        if (!verRes.ok || !verJson.success || !verJson.token) {
+          throw new Error(verJson.message || '지갑 전자서명 인증에 실패했습니다.');
         }
+        localStorage.setItem('bw_auth_token', verJson.token);
+      } else if (serverData) {
+        if (!legacySecondPassword) {
+          const err: any = new Error('최초 1회 보안 전환: 기존 2차 비밀번호를 입력해 주십시오.');
+          err.code = 'LEGACY_BINDING_REQUIRED';
+          throw err;
+        }
+        const { signingPrivateKey, signingPublicKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
+        const proofSignature = signingService.signBindingProof(address, signingPrivateKey);
+        const bindRes = await fetch('/api/user/auth/bind-legacy-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            walletAddress: address,
+            secondPassword: legacySecondPassword,
+            signingPublicKey,
+            proofSignature
+          })
+        });
+        const bindJson = await bindRes.json();
+        if (!bindRes.ok || !bindJson.success || !bindJson.token) {
+          const err: any = new Error(bindJson.message || '구형 지갑 보안 전환에 실패했습니다.');
+          err.code = bindJson.errorCode || 'LEGACY_BINDING_FAILED';
+          throw err;
+        }
+        localStorage.setItem('bw_auth_token', bindJson.token);
       }
     }
 

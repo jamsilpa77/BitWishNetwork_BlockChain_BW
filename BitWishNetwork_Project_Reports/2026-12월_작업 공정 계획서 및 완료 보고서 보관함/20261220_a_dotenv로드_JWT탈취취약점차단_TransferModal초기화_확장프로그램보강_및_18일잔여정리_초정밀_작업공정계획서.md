@@ -79,7 +79,72 @@
 ===========
 
 
+# ✅ [공정 1] `server/index.ts` `dotenv` 최상단 로드 복구 완료 보고서
 
+> **공정 기준**: `BW-PLAN-JWT-SEC-TRANSFER-FIX-20261220-A1` (Rev 1.1) `[공정 1]`  
+> **완료 일시**: 2026-12-23  
+> **수정 파일**: [server/index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts#L6-L15) *(최소 변경 `+4 / -1`줄)*  
+> **검증 결과**: 백엔드 `tsc --noEmit` **오류 0건** + `dotenv` / `JWT_SECRET` 로드 / `PORT=5001` 보존 **실측 PASS** + `.env` 미변경·Git 미추적 유지
+
+---
+
+## 1. 실제 변경 내역 (`git diff`)
+
+```diff
+diff --git a/BitWishNetwork_MiningSystem/server/index.ts b/BitWishNetwork_MiningSystem/server/index.ts
++import dotenv from 'dotenv';
++import path from 'path';
++dotenv.config({ path: path.resolve(__dirname, '../.env') });
++
+ import express from 'express';
+ import helmet from 'helmet';
+ import rateLimit from 'express-rate-limit';
+ import mongoose from 'mongoose';
+ import cors from 'cors';
+ import bodyParser from 'body-parser';
+-import path from 'path';
+ import miningRoutes from './routes/mining';
+```
+
+* `import express` 및 모든 라우트·미들웨어 import **이전 최상단**에 `dotenv.config()`를 배치해, 하위 모듈 로드 전에 `.env` 환경변수가 먼저 주입되도록 수정했습니다.
+* 하단에 있던 중복 `import path from 'path';` 1줄을 제거했습니다.
+* `override: false`(기본값)를 유지하여 `npm run backend`의 `set PORT=5001`이 `.env`의 `PORT=5000`으로 덮어씌워지지 않고 보존됩니다.
+* `.env` 파일 자체는 수정하지 않았으며, Git 미추적 상태(`git ls-files` 출력 없음)를 그대로 유지했습니다.
+
+---
+
+## 2. 검증 결과 (실측 팩트)
+
+| 검증 항목 | 실측 결과 |
+| :--- | :---: |
+| **백엔드 TypeScript 컴파일** (`npx tsc --project server/tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **`.env`의 `JWT_SECRET` 로드 & `getJwtSecret()` 경고 미출력** | ✅ `JWT_SECRET_SET=true`, `JWT_SECRET_LEN=64`, `⚠️ [JWT Security]` 경고 **없음** |
+| **`PORT=5001` 보존 확인** (`override: false`) | ✅ `PORT=5001` 유지 |
+| **JWT 서명·검증 통과** (`jsonwebtoken`) | ✅ `JWT_VERIFY_OK=true` |
+| **`.env` Git 추적 여부** (`git ls-files BitWishNetwork_MiningSystem/.env`) | ✅ 미추적(안전) |
+
+> **정직한 검증 범위 고지**: 본 검증에서는 `dotenv` + `getJwtSecret()` + `PORT=5001` 로드 및 JWT 서명·검증을 `ts-node`로 직접 실행해 확인했습니다. 대표님 로컬에서 실제 `npm run backend`를 재기동하셔서 콘솔에 `⚠️ [JWT Security]` 경고가 사라지고 `5001` 포트로 정상 기동되는지 눈으로 확인하시면 됩니다.
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 효과 · 시스템 환경
+
+### 1) 가시성 (Visibility)
+* 백엔드 서버 기동 로그에서 기존에 매번 뜨던 **`⚠️ [JWT Security] .env에 JWT_SECRET이 설정되지 않아 개발용 일회성 랜덤 시크릿으로 동작합니다`** 경고가 사라져, 환경변수 설정 정상 여부가 즉시 식별됩니다.
+
+### 2) 효율 (Efficiency)
+* 서버 코드를 수정하고 `nodemon`이 백엔드를 자동 재시작할 때마다 기존 브라우저와 크롬 확장프로그램이 `401`로 풀려 매번 24단어로 다시 로그인해야 했던 반복 낭비가 해소됩니다.
+
+### 3) 보안·세션 영속성 효과 (Effect)
+* 이제 `.env`의 **64자리 고정 `JWT_SECRET`**이 실제로 활성화되므로, 서버 재시작 전후에 발급된 JWT 토큰이 동일한 서명 키로 검증되어 정상 유지됩니다.
+
+### 4) 현재 조성된 시스템 환경 (정직한 선 긋기)
+* **해결된 것**: 서버 재기동 시 JWT 일괄 무효화 근본 원인(`dotenv` 미로드) 복구 완료.
+* **아직 남아 있는 것 (다음 공정 필요)**:
+  1. 무인증 `GET /api/user/status/:walletAddress` 민감 필드 노출 및 `POST /api/user/auth/verify`의 `secondPasswordHash` 단독 JWT 탈취 취약점 차단 + 구형 지갑 1회 바인딩(**`[공정 2]`**).
+  2. `TransferModal.tsx` 테스트넷→메인넷 입력값 잔존 및 `catch` 에러 메시지 은폐 복구(**`[공정 3]`**).
+  3. `/api/mining/verify-mnemonic` Rate-Limit · 확장프로그램 `popup.js` `401` 자동 복귀 · `20261218_a` 잔여 3건 정리(**`[공정 4]`**).
+  4. *(참고)* `.env`에는 `MONGO_URI`로 되어 있고 `server/index.ts`는 `process.env.MONGODB_URI`를 읽으므로, 로컬 기본값(`mongodb://localhost:27017/bitwish_mining`)으로 동작 중입니다.
 
 
 =================================================================================================
@@ -139,7 +204,78 @@
 ===========
 
 
+# ✅ [공정 2] `secondPasswordHash` 노출 차단 · JWT 탈취 경로 폐쇄 · 공개키 즉시 바인딩 · 구형 지갑 1회 전환 · `clearAuthSession` 정리 완료 보고서
 
+> **공정 기준**: `BW-PLAN-JWT-SEC-TRANSFER-FIX-20261220-A1` (Rev 1.1) `[공정 2]`  
+> **완료 일시**: 2026-12-23  
+> **검증 결과**: 백엔드(`server/tsconfig.json`) · 프론트엔드(`tsconfig.json`) `tsc --noEmit` **오류 0건 (`exit code 0`)**
+
+---
+
+## 1. 파일별 세부 수정 내역
+
+### 1) [UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts)
+* **`GET /api/user/status/:walletAddress` 민감 필드 전면 차단**:
+  * 기존 `...safeUser` 스프레드를 제거하고, 공개 안전한 **화이트리스트 필드만 명시 반환**하도록 변경했습니다.
+  * **반환 필드**: `walletAddress`, `publicKey`, `myReferralCode`, `isKycVerified`, `kycVerifiedDate`, `isOTPEnabled`, `signingPublicKey`, `txNonce`, `testnetNonce`, `isSystemWallet`, `createdAt`, `lastLoginAt`, `hasSecondPassword`, `availableBalance`, `testnetAvailableBalance`, `totalSettledAmount`, `unlockedSettledAmount`, `totalSent`, `totalReceived`, `referralBonusStorage`, `referralRewardStorage`, `referralList`.
+  * **원천 차단 필드**: `secondPasswordHash`, `encryptedMnemonic`, `otpSecret`, `otpTempSecret`, `kycApplication`, `ipAddress`.
+* **`POST /api/user/register` 생성 시 `signingPublicKey` 즉시 바인딩 지원**:
+  * 선택적 `signingPublicKey`, `proofSignature` 파라미터를 수신하여 `COMPRESSED_PUBKEY_REGEX` 형식 및 `verifyPayloadSignature(buildBindingProofPayload(walletAddress), proofSignature, signingPublicKey)` 검증 통과 시 `$setOnInsert`에 `signingPublicKey`를 함께 영구 저장합니다. *(미전달 레거시/테스트 호출과 100% 하위 호환)*
+
+### 2) [server/routes/user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts)
+* **`POST /api/user/auth/verify` 취약 분기 폐쇄**:
+  * `if (secondPasswordHash ...)` 단독 JWT 발급 경로를 **전면 삭제**하고, 1회성 챌린지(`authChallengeStore`)에 대한 **ECDSA(`secp256k1`) `signature` 검증 통과 시에만 JWT를 발급**합니다. (`signature` 누락 시 `400 SIGNATURE_REQUIRED`)
+* **`POST /api/user/auth/bind-legacy-key` 신설** *(`authRateLimiter` 분당 30회 자동 적용)*:
+  * `signingPublicKey`가 비어 있는 구형 지갑의 닭-달걀 교착을 해소하기 위한 **1회성 전환 엔드포인트**.
+  * 검증 순서: ① 이미 공개키 존재 시 `403 SIGNING_KEY_IMMUTABLE` 차단 → ② `isSystemWallet` 차단 및 압축 공개키 형식 검증 → ③ 서버가 저장된 `salt`로 `crypto.pbkdf2Sync(secondPassword, salt, 100000, 64, 'sha512').toString('hex')` 직접 대조(불일치 시 `401`) → ④ ECDSA `proofSignature` 검증(실패 시 `403 INVALID_BINDING_SIGNATURE`).
+  * 통과 시 `signingPublicKey` 영구 저장(`txNonce` 기본값 `0` 보장) + `USER` JWT 즉시 발급. *(24단어 니모닉 원문 미수신 — 제로-트러스트 유지)*
+
+### 3) [WalletService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/BlockchainService/WalletService.ts)
+* **`createWallet()`**: `signingService.deriveKeyPairFromMnemonic(phrase)`로 `signingPublicKey`·`proofSignature`를 생성해 `apiService.registerUser(...)`에 함께 전송.
+* **`clearAuthSession()`**: `localStorage.removeItem('bw_auth_token')` 및 `sessionStorage.removeItem('bw_ephemeral_unlock_key')` 삭제 추가. *(`setAuthSession()`은 신규 발급 토큰 보존을 위해 그대로 유지)*
+* **`restoreWalletWithMnemonicOnly(mnemonicPhrase, legacySecondPassword?)`**:
+  * `serverData?.secondPasswordHash`를 되돌려 보내던 취약 코드 **완전 삭제**.
+  * `signingPublicKey`가 등록된 지갑은 기존과 동일하게 24단어 ECDSA 챌린지-응답만으로 JWT 발급.
+  * `signingPublicKey`가 없는 구형 지갑은 `legacySecondPassword` 미전달 시 `LEGACY_BINDING_REQUIRED` 에러를 던지고, 전달 시 `/api/user/auth/bind-legacy-key`로 1회 바인딩 후 JWT 저장.
+
+### 4) [WalletAuthModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/WalletAuthModal/WalletAuthModal.tsx)
+* 평상시에는 기존과 **100% 동일한 24단어 전용 진입 화면**을 유지.
+* 구형 지갑 로그인 시 `LEGACY_BINDING_REQUIRED`가 반환된 경우에만 **"최초 1회 보안 전환: 기존 2차 비밀번호"** 마스킹 입력칸 1개를 노출하고, 확인 시 바인딩+로그인을 1회에 완료합니다.
+
+---
+
+## 2. 검증 결과
+
+| 검증 항목 | 결과 |
+| :--- | :---: |
+| **백엔드 TypeScript 컴파일** (`npx tsc --project server/tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **프론트엔드 TypeScript 컴파일** (`npx tsc --project tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **`auth/verify` 내 `secondPasswordHash` 분기 잔존 여부** (`Select-String`) | ✅ 제거 확인 |
+| **`restoreWalletWithMnemonicOnly` 내 `secondPasswordHash` 전송 잔존 여부** | ✅ 제거 확인 |
+
+> **정직한 검증 범위 고지**: 본 단계에서는 백엔드·프론트엔드 정적 타입 검증 및 코드 경로 확인을 완료했습니다. 실제 MongoDB 연동 상태에서의 `400` / `401` / `403 SIGNING_KEY_IMMUTABLE` 차단 및 신규 지갑 `signingPublicKey` 자동 등록 실측은 `[공정 5]` 통합 E2E 검증에서 함께 확인합니다.
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 보안 효과 · 시스템 환경
+
+### 1) 가시성 (Visibility)
+* 공개 상태 조회 API(`/api/user/status/:walletAddress`)는 외부에 꼭 필요한 잔액·논스·공개키·인증 여부(`hasSecondPassword`)만 명시적으로 반환합니다.
+* 구형 지갑 사용자가 24단어로 진입하면 실패 원인을 모르고 튕기는 대신 **"최초 1회 보안 전환: 기존 2차 비밀번호"** 입력 안내가 명확히 나타납니다.
+
+### 2) 효율 (Efficiency)
+* 신규 지갑은 가입 시점에 `signingPublicKey`가 즉시 등록되므로, 첫 송금 전 추가 바인딩 요청 없이 바로 ECDSA 챌린지 로그인과 송금이 가능합니다.
+* 구형 지갑도 딱 1회만 기존 2차 비밀번호 확인을 거치면 이후 평생 24단어만으로 즉시 진입합니다.
+
+### 3) 보안 효과 (Effect)
+* **치명적 JWT 탈취 경로 완전 폐쇄**: 공격자가 피해자의 공개 지갑 주소(`BW...`)만 알아내 `GET /api/user/status` → `POST /api/user/auth/verify` 2회 호출로 JWT를 탈취하던 경로가 완전히 차단되었습니다.
+* 신분증 이미지·개인정보(`kycApplication`), `encryptedMnemonic`, `secondPasswordHash`, `ipAddress`의 무인증 노출도 차단되었습니다.
+* 10분 세션 만료(`clearAuthSession()`) 시에도 `bw_auth_token`과 `bw_ephemeral_unlock_key`가 남아 있지 않고 함께 소거됩니다.
+
+### 4) 현재 조성된 시스템 환경 (정직한 선 긋기)
+* **완료된 것**: `[공정 1]` `.env` `JWT_SECRET` 로드 복구 + `[공정 2]` `secondPasswordHash` 노출/JWT 탈취 차단·공개키 즉시 바인딩·구형 지갑 1회 전환·세션 정리.
+* **보안 백로그(계획서 명시)**: `POST /api/user/login` 레거시 경로는 별도로 `secondPasswordHash` 대조를 유지 중이며(`GET /api/user/status` 노출이 차단되어 즉시 탈취는 불가), 추후 고도화 대상으로 남아 있습니다.
+* **남은 공정**: `[공정 3]` `TransferModal.tsx` 입력값 잔존/에러 메시지 복구, `[공정 4]` `/api/mining/verify-mnemonic` Rate-Limit · 확장프로그램 `401` 복귀 · `20261218_a` 잔여 3건 정리, `[공정 5]` 전 구간 통합 실측.
 
 
 =================================================================================================
