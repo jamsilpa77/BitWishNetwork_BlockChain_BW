@@ -21,6 +21,7 @@ import {
 } from '../models/SystemConfig';
 import { settlementWorker } from '../cron/SettlementWorker';
 import { systemWalletService } from '../services/SystemWalletService';
+import { normalizeBetaEndDateIso, syncExtensionPolicyToMiners } from '../services/ExtensionPolicyService';
 import { SYSTEM_TREASURY_WALLETS } from '../constants/SystemWallets';
 import { requireAdminAuth } from '../middleware/authAdmin';
 
@@ -1181,57 +1182,53 @@ router.post('/extension/policy', async (req, res) => {
         const { isBetaActive, betaEndDate, description, adminEmail } = req.body;
 
         const currentPolicy = await getExtensionPolicy();
+        const isModeChanged = isBetaActive !== undefined && Boolean(isBetaActive) !== currentPolicy.isBetaActive;
         const targetBetaActive = isBetaActive !== undefined ? Boolean(isBetaActive) : currentPolicy.isBetaActive;
+
+        let normalizedEndDate: string | undefined;
+        if (betaEndDate !== undefined) {
+            try {
+                normalizedEndDate = normalizeBetaEndDateIso(betaEndDate);
+            } catch (dateErr: any) {
+                return res.status(400).json({ success: false, message: dateErr.message || '올바른 종료 일시 형식이 아닙니다.' });
+            }
+        }
 
         const updatedPolicy = await saveExtensionPolicy({
             isBetaActive: targetBetaActive,
-            betaEndDate: betaEndDate !== undefined ? betaEndDate : (targetBetaActive ? (currentPolicy.betaEndDate || '') : ''),
+            betaEndDate: normalizedEndDate !== undefined ? normalizedEndDate : (targetBetaActive ? (currentPolicy.betaEndDate || '') : ''),
             lastAutoEndedAt: targetBetaActive ? '' : currentPolicy.lastAutoEndedAt,
             description: description || (targetBetaActive ? '크롬 확장프로그램 클로즈 베타 30% 특전 가동 중' : '크롬 확장프로그램 정규 10% 표준 가동')
         }, adminEmail || 'salmani1@naver.com');
 
-        const newTargetRate = updatedPolicy.currentRate; // 0.30 또는 0.10
-        const newTargetRateStr = new Decimal(newTargetRate).toFixed(50);
-
-        // [동기화] 현재 확장프로그램 부스트를 활성화하여 채굴 중인 모든 계정의 extensionBonusRate 및 총 채굴률 일괄 갱신
-        const activeStates = await MiningState.find({
-            extensionBonusRate: { $exists: true, $ne: '0.00000000000000000000000000000000000000000000000000' }
-        });
-
-        let updatedUserCount = 0;
-        for (const state of activeStates) {
-            const currentExt = parseFloat(state.extensionBonusRate || '0');
-            if (currentExt > 0) {
-                state.extensionBonusRate = newTargetRateStr;
-
-                // 채굴률 재계산
-                const baseRate = new Decimal(state.currentBaseRate || '0.25');
-                const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                const referralRate = new Decimal(state.referralBonusRate || '0');
-                const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
-                    ? new Decimal(state.partnerBonusRate || '0.3')
-                    : new Decimal(0);
-                const extensionRate = new Decimal(newTargetRate);
-
-                state.currentTotalRate = baseRate
-                    .mul(new Decimal(1).plus(attendanceRate))
-                    .mul(new Decimal(1).plus(referralRate))
-                    .mul(new Decimal(1).plus(partnerRate))
-                    .mul(new Decimal(1).plus(extensionRate))
-                    .toFixed(50);
-
-                await state.save();
-                updatedUserCount++;
-            }
+        // 예약 일시만 저장하고 모드(isBetaActive) 변경이 없는 경우 불필요한 전체 유저 재계산 루프를 건너뜀
+        if (!isModeChanged) {
+            console.log(`[Extension Policy Governance] 예약 일시/메타데이터 저장 완료 (모드 변경 없음 → 재계산 스킵, betaEndDate=${updatedPolicy.betaEndDate || '미설정'})`);
+            return res.json({
+                success: true,
+                message: updatedPolicy.betaEndDate
+                    ? '클로즈 베타 종료 예약 일시가 저장되었습니다.'
+                    : '클로즈 베타 종료 예약 일정이 해제되었습니다.',
+                data: updatedPolicy,
+                syncedUsers: null,
+                stats: null
+            });
         }
 
-        console.log(`[Extension Policy Governance] 부스트 모드 변경 완료: ${updatedPolicy.isBetaActive ? '30% (베타)' : '10% (정규)'}, 동기화된 유저 수: ${updatedUserCount}명`);
+        // 모드 전환(30% ↔ 10%) 시에만 확장프로그램 활성 채굴자(extensionBonusRate > 0) 요율 일괄 갱신
+        const stats = await syncExtensionPolicyToMiners(updatedPolicy.currentRate);
+
+        console.log(
+            `[Extension Policy Governance] 부스트 모드 변경 완료: ${updatedPolicy.isBetaActive ? '30% (베타)' : '10% (정규)'}, ` +
+            `확장프로그램 활성 대상 ${stats.syncedUsers}명 갱신 (전체 채굴자 ${stats.totalMiners}명 중 / 미활성 ${stats.inactiveExtUsers}명 제외)`
+        );
 
         return res.json({
             success: true,
             message: `확장프로그램 부스트 정책이 ${updatedPolicy.isBetaActive ? '30% (클로즈 베타)' : '10% (정규 운영)'}으로 성공적으로 전환되었습니다.`,
             data: updatedPolicy,
-            syncedUsers: updatedUserCount
+            syncedUsers: stats.syncedUsers,
+            stats
         });
     } catch (error: any) {
         console.error('[Extension Policy Governance] 정책 변경 실패:', error);

@@ -39,7 +39,7 @@ const ExtensionPolicyManager: React.FC = () => {
                     }
                 }
                 if (data.data.betaEndDate) {
-                    // datetime-local input용 포맷 (YYYY-MM-DDTHH:mm)으로 변환
+                    // datetime-local(step="1") input용 포맷 (YYYY-MM-DDTHH:mm:ss)으로 초 단위까지 보존
                     try {
                         const d = new Date(data.data.betaEndDate);
                         if (!isNaN(d.getTime())) {
@@ -48,7 +48,8 @@ const ExtensionPolicyManager: React.FC = () => {
                             const day = String(d.getDate()).padStart(2, '0');
                             const hours = String(d.getHours()).padStart(2, '0');
                             const mins = String(d.getMinutes()).padStart(2, '0');
-                            setInputEndDate(`${y}-${m}-${day}T${hours}:${mins}`);
+                            const secs = String(d.getSeconds()).padStart(2, '0');
+                            setInputEndDate(`${y}-${m}-${day}T${hours}:${mins}:${secs}`);
                         }
                     } catch (e) {
                         setInputEndDate(data.data.betaEndDate);
@@ -77,7 +78,7 @@ const ExtensionPolicyManager: React.FC = () => {
             }
 
             const targetTime = new Date(policy.betaEndDate).getTime();
-            const now = Date.now();
+            const now = Date.now() + serverOffsetMs;
             const diff = targetTime - now;
 
             if (diff <= 0) {
@@ -94,16 +95,30 @@ const ExtensionPolicyManager: React.FC = () => {
         updateCountdown();
         const interval = setInterval(updateCountdown, 1000);
         return () => clearInterval(interval);
-    }, [policy]);
+    }, [policy, serverOffsetMs]);
 
-    // [공정 3 신설] 예약 날짜 저장 핸들러
+    // [공정 3 신설 & 공정 1-20261220B 정합화] 예약 날짜 저장 핸들러 (초 단위 :59 보정 지원)
     const handleSaveSchedule = async () => {
         if (!inputEndDate) {
             alert('종료 예약 일시를 선택해 주세요.');
             return;
         }
 
-        const scheduledDate = new Date(inputEndDate);
+        // 초가 미입력이거나 :00으로 선택된 경우 :59초까지 유지 후 종료되도록 KST 기준 정규화
+        const trimmedInput = inputEndDate.trim();
+        let payloadEndDate = trimmedInput;
+        let autoRoundedTo59 = false;
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmedInput)) {
+            payloadEndDate = `${trimmedInput}:59.999+09:00`;
+            autoRoundedTo59 = true;
+        } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00$/.test(trimmedInput)) {
+            payloadEndDate = `${trimmedInput.slice(0, 16)}:59.999+09:00`;
+            autoRoundedTo59 = true;
+        } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmedInput)) {
+            payloadEndDate = `${trimmedInput}+09:00`;
+        }
+
+        const scheduledDate = new Date(payloadEndDate);
         if (isNaN(scheduledDate.getTime())) {
             alert('올바른 날짜 형식이 아닙니다.');
             return;
@@ -122,12 +137,13 @@ const ExtensionPolicyManager: React.FC = () => {
         });
         const scheduledKst = kstFormatter.format(scheduledDate);
         const serverNowKst = kstFormatter.format(new Date(serverNowMs));
+        const roundingNote = autoRoundedTo59 ? '\n(* 초 미지정/00초 입력으로 해당 분의 :59초까지 유지 후 종료됩니다.)' : '';
 
         if (scheduledDate.getTime() <= serverNowMs) {
-            if (!window.confirm(`⚠️ 선택하신 종료 일시(KST: ${scheduledKst})가 현재 서버 시각(KST: ${serverNowKst})보다 과거이거나 이미 경과했습니다.\n\n이대로 저장하면 백엔드 무인 순찰대가 1분 이내에 즉시 10% 정규 모드로 자동 종료합니다.\n그래도 예약 저장하시겠습니까?`)) {
+            if (!window.confirm(`⚠️ 선택하신 종료 일시(KST: ${scheduledKst})가 현재 서버 시각(KST: ${serverNowKst})보다 과거이거나 이미 경과했습니다.${roundingNote}\n\n이대로 저장하면 백엔드 무인 순찰대가 1분 이내에 즉시 10% 정규 모드로 자동 종료합니다.\n그래도 예약 저장하시겠습니까?`)) {
                 return;
             }
-        } else if (!window.confirm(`📅 클로즈 베타 자동 종료 일시를 [KST ${scheduledKst}] 로 예약하시겠습니까?\n해당 시각이 되면 백엔드 크론 순찰대가 10% 정규 모드로 무인 자동 전환합니다.`)) {
+        } else if (!window.confirm(`📅 클로즈 베타 자동 종료 일시를 [KST ${scheduledKst}] 로 예약하시겠습니까?${roundingNote}\n해당 시각이 되면 백엔드 크론 순찰대가 10% 정규 모드로 무인 자동 전환합니다.`)) {
             return;
         }
 
@@ -139,7 +155,7 @@ const ExtensionPolicyManager: React.FC = () => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    betaEndDate: scheduledDate.toISOString(),
+                    betaEndDate: payloadEndDate,
                     adminEmail: 'salmani1@naver.com'
                 })
             });
@@ -147,9 +163,24 @@ const ExtensionPolicyManager: React.FC = () => {
             const data = await res.json();
             if (data.success) {
                 setPolicy(data.data);
+                const savedKst = data.data?.betaEndDate
+                    ? kstFormatter.format(new Date(data.data.betaEndDate))
+                    : scheduledKst;
+                if (data.data?.betaEndDate) {
+                    const sd = new Date(data.data.betaEndDate);
+                    if (!isNaN(sd.getTime())) {
+                        const y = sd.getFullYear();
+                        const m = String(sd.getMonth() + 1).padStart(2, '0');
+                        const day = String(sd.getDate()).padStart(2, '0');
+                        const hours = String(sd.getHours()).padStart(2, '0');
+                        const mins = String(sd.getMinutes()).padStart(2, '0');
+                        const secs = String(sd.getSeconds()).padStart(2, '0');
+                        setInputEndDate(`${y}-${m}-${day}T${hours}:${mins}:${secs}`);
+                    }
+                }
                 setMessage({
                     type: 'success',
-                    text: `✅ 클로즈 베타 종료 일시가 [${scheduledDate.toLocaleString('ko-KR')}] 로 안전하게 예약 저장되었습니다.`
+                    text: `✅ 클로즈 베타 종료 일시가 [KST ${savedKst}] 로 안전하게 예약 저장되었습니다.`
                 });
             } else {
                 setMessage({ type: 'error', text: data.message || '예약 저장에 실패했습니다.' });
@@ -222,9 +253,15 @@ const ExtensionPolicyManager: React.FC = () => {
             const data = await res.json();
             if (data.success) {
                 setPolicy(data.data);
+                const stats = data.stats;
+                const statsText = stats
+                    ? `확장프로그램 활성 대상 ${stats.syncedUsers}명 갱신 (전체 채굴자 ${stats.totalMiners}명 중 / 미활성 ${stats.inactiveExtUsers}명 제외)`
+                    : (data.syncedUsers !== null && data.syncedUsers !== undefined
+                        ? `확장프로그램 활성 대상 ${data.syncedUsers}명 갱신`
+                        : '모드 변경 없음');
                 setMessage({
                     type: 'success',
-                    text: `✅ ${data.message} (동기화된 유저: ${data.syncedUsers}명)`
+                    text: `✅ ${data.message} (${statsText})`
                 });
             } else {
                 setMessage({ type: 'error', text: data.message || '정책 변경에 실패했습니다.' });
@@ -407,6 +444,7 @@ const ExtensionPolicyManager: React.FC = () => {
                         <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>종료 예정 일시:</label>
                         <input
                             type="datetime-local"
+                            step="1"
                             value={inputEndDate}
                             onChange={(e) => setInputEndDate(e.target.value)}
                             disabled={isSaving}

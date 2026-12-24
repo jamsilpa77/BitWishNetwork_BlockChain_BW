@@ -20,6 +20,7 @@ import { BlockMiningService } from '../services/BlockMiningService';
 import { testnetRehearsalService } from '../services/TestnetRehearsalService';
 import { HalvingPolicyEngine } from '../services/HalvingPolicyEngine';
 import { migrationAirdropService } from '../services/MigrationAirdropService';
+import { syncExtensionPolicyToMiners } from '../services/ExtensionPolicyService';
 
 Decimal.set({ precision: 50 });
 
@@ -129,6 +130,8 @@ export class SettlementWorker {
         console.log('🛡️ [SettlementWorker] 크롬 확장프로그램 베타 무인 순찰대(ExtensionBetaPatrol) 기동 완료');
         cron.schedule('*/1 * * * *', async () => {
             await this.executeExtensionBetaCheck();
+        }, {
+            timezone: 'Asia/Seoul'
         });
     }
 
@@ -158,41 +161,12 @@ export class SettlementWorker {
                     }, 'SYSTEM_PATROL_AUTO');
 
                     const newTargetRate = updatedPolicy.currentRate; // 0.10
-                    const newTargetRateStr = new Decimal(newTargetRate).toFixed(50);
+                    const syncStats = await syncExtensionPolicyToMiners(newTargetRate);
 
-                    // 전체 활성 마이너들의 extensionBonusRate 및 총 채굴률 일괄 강등 동기화
-                    const activeStates = await MiningState.find({
-                        extensionBonusRate: { $exists: true, $ne: '0.00000000000000000000000000000000000000000000000000' }
-                    });
-
-                    let updatedUserCount = 0;
-                    for (const state of activeStates) {
-                        const currentExt = parseFloat(state.extensionBonusRate || '0');
-                        if (currentExt > 0) {
-                            state.extensionBonusRate = newTargetRateStr;
-
-                            // 채굴률 재계산 (50자리 초정밀 연산)
-                            const baseRate = new Decimal(state.currentBaseRate || '0.25');
-                            const attendanceRate = state.isAttendanceActive ? new Decimal(0.05) : new Decimal(0);
-                            const referralRate = new Decimal(state.referralBonusRate || '0');
-                            const partnerRate = (state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED')
-                                ? new Decimal(state.partnerBonusRate || '0.3')
-                                : new Decimal(0);
-                            const extensionRate = new Decimal(newTargetRate);
-
-                            state.currentTotalRate = baseRate
-                                .mul(new Decimal(1).plus(attendanceRate))
-                                .mul(new Decimal(1).plus(referralRate))
-                                .mul(new Decimal(1).plus(partnerRate))
-                                .mul(new Decimal(1).plus(extensionRate))
-                                .toFixed(50);
-
-                            await state.save();
-                            updatedUserCount++;
-                        }
-                    }
-
-                    console.log(`[ExtensionBetaPatrol] ✅ 무인 자동 전환 완료! 전체 활성 마이너 ${updatedUserCount}명 요율 10% 정상 동기화 완료.`);
+                    console.log(
+                        `[ExtensionBetaPatrol] ✅ 무인 자동 전환 완료! 확장프로그램 활성 대상 ${syncStats.syncedUsers}명 갱신 ` +
+                        `(전체 채굴자 ${syncStats.totalMiners}명 중 / 미활성 ${syncStats.inactiveExtUsers}명 제외)`
+                    );
                     console.log(`═══════════════════════════════════════════════════════════════════════════════\n`);
                     return true;
                 }
