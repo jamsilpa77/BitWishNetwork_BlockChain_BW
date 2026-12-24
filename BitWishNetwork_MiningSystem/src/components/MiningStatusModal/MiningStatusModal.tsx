@@ -11,6 +11,7 @@ import {
 } from '@/types';
 import './MiningStatusModal.css';
 import AttendanceModal from '../AttendanceModal/AttendanceModal';
+import KycNoticeBanner from '../Common/KycNoticeBanner';
 
 interface MiningStatusModalProps {
     isOpen: boolean;
@@ -547,6 +548,8 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                 <div className="modal-description-text">
                     {getTranslation('bonus.description')}
                 </div>
+
+                <KycNoticeBanner variant="mining" currentLanguage={currentLanguage} />
 
                 <div className="top-buttons-grid">
                     <button className="grid-button attendance" onClick={handleOpenAttendance}>

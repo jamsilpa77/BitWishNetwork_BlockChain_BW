@@ -28,6 +28,7 @@ import { LanguageManager } from '../../utils/LanguageManager/LanguageManager';
 import { Decimal } from 'decimal.js';
 import { RealTimeSyncService } from '../../services/MiningService/RealTimeSyncService';
 import { PrecisionCalculator } from '../../utils/PrecisionCalculator/PrecisionCalculator';
+import KycNoticeBanner from '../Common/KycNoticeBanner';
 import {
     RealTimeMiningStatus,
     NetworkStatus,
@@ -74,24 +75,33 @@ const HomePage: React.FC = () => {
                 } catch (e) { }
             }
 
-            // 2. 서버가 켜져 있다면 서버 데이터를 가져옵니다.
+            // 2. 공개 KYC 공고 API(/api/kyc/config) 조회 — 관리자 401 오류 제거 및 기간 종료 시 기본 문구 자동 복귀
+            const fallbacks: any = {
+                ko: '📢 [공지] BitWish Network에 오신 것을 환영합니다. 실시간 채굴 시스템이 가동 중입니다. 추후 코인 마이그레이션을 위해 KYC 승인을 받아주세요.',
+                en: '📢 [Notice] Welcome to BitWish Network. Real-time mining is currently active. Please complete KYC verification for coin migration.',
+                ja: '📢 [お知らせ] BitWish Networkへようこそ。リアルタイムマイニングが有効です。KYC認証を完了してください。',
+                zh: '📢 [公告] 欢迎来到 BitWish 网络。实时挖矿正在运行。请完成 KYC 验证以进行代币迁移。'
+            };
             try {
-                const response = await fetch('/api/admin/system/config');
-                const data = await response.json();
-                if (data.success && data.config) {
-                    const msg = data.config.ticker[currentLanguage] || data.config.ticker['en'];
-                    setTickerMessage(msg);
+                const response = await fetch('/api/kyc/config');
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data && data.success && data.shouldShowAnnouncement === true) {
+                        const periodText = String(data.periodLabel || '상시');
+                        const kycTickerByLang: Record<string, string> = {
+                            ko: `📢 [KYC 공고] ${data.noticePolicy?.noticeTitle || 'KYC 공식 공지 및 접수 안내'} (${periodText})`,
+                            en: `📢 [KYC Notice] Official KYC Verification Open (${periodText.replace('상시', 'Ongoing')})`,
+                            ja: `📢 [KYCお知らせ] KYC本人認証受付中 (${periodText.replace('상시', '常時')})`,
+                            zh: `📢 [KYC公告] KYC 实名认证开放中 (${periodText.replace('상시', '长期开放')})`
+                        };
+                        setTickerMessage(kycTickerByLang[currentLanguage] || kycTickerByLang['en'] || '');
+                        return;
+                    }
                 }
-            } catch (error) {
-                // 3. 서버가 꺼져 있을 때 기본으로 출력될 4개국어 메시지입니다.
-                const fallbacks: any = {
-                    ko: '📢 [공지] BitWish Network에 오신 것을 환영합니다. 실시간 채굴 시스템이 가동 중입니다. 추후 코인 마이그레이션을 위해 KYC 승인을 받아주세요.',
-                    en: '📢 [Notice] Welcome to BitWish Network. Real-time mining is currently active. Please complete KYC verification for coin migration.',
-                    ja: '📢 [お知らせ] BitWish Networkへようこそ。リアルタイムマイニング가有効です。KYC認証を完了してください。',
-                    zh: '📢 [公告] 欢迎来到 BitWish 网络。实时挖矿正在运行。请完成 KYC 验证以进行代币迁移。'
-                };
-                setTickerMessage(fallbacks[currentLanguage] || fallbacks['en']);
+            } catch {
+                // 네트워크 오류 시 기본 공지 문구로 안전 폴백
             }
+            setTickerMessage(fallbacks[currentLanguage] || fallbacks['en']);
         };
 
         fetchTickerMessage();
@@ -765,6 +775,7 @@ const HomePage: React.FC = () => {
             </div>
             {/* 메인 콘텐츠 */}
             <main className="home-main">
+                <KycNoticeBanner variant="home" currentLanguage={currentLanguage} />
                 <section className="blockchain-status-section">
                     <div className="status-header">
                         <h1 className="status-main-title">

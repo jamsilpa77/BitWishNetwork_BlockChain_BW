@@ -7,6 +7,7 @@ import { Decimal } from 'decimal.js';
 import { PrecisionCalculator } from '../../utils/PrecisionCalculator/PrecisionCalculator';
 import KYCFormModal from './KYCFormModal';
 import TransferModal from './TransferModal';
+import KycNoticeBanner from '../Common/KycNoticeBanner';
 import './MyWalletModal.css';
 
 /**
@@ -929,6 +930,12 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                     </div>
                                 </div>
                             </div>
+
+                            <KycNoticeBanner
+                                variant="wallet"
+                                currentLanguage={currentLanguage}
+                                onOpenKyc={() => setIsKYCModalOpen(true)}
+                            />
 
                             <div className="action-buttons-grid-2x2">
                                 <button

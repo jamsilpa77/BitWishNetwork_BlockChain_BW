@@ -25,6 +25,12 @@
 
     <!-- 메인 컨텐츠 영역 -->
     <main class="popup-main">
+      <!-- [공정 3-20261220B] KYC 신청기간 공고 바 (공개 /api/kyc/config 연동, 기간 종료 시 자동 숨김) -->
+      <div id="kycNoticeBanner" class="hide" style="margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); border: 1px solid rgba(217, 119, 6, 0.45); color: #78350f; font-size: 11px; line-height: 1.4;">
+        <div id="kycNoticeTitle" style="font-weight: 700;"></div>
+        <div id="kycNoticePeriod" style="font-size: 10.5px; color: #92400e;"></div>
+      </div>
+
       <!-- 1. 실시간 네트워크 카드 -->
       <section class="stat-section">
         <h2 class="section-title">📊 실시간 네트워크 현황</h2>

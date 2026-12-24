@@ -32,6 +32,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   const mnemonicBonusTag = document.getElementById("mnemonicBonusTag");
   const mnemonicSubText = document.getElementById("mnemonicSubText");
   const mnemonicSuccessText = document.getElementById("mnemonicSuccessText");
+  const kycNoticeBanner = document.getElementById("kycNoticeBanner");
+  const kycNoticeTitle = document.getElementById("kycNoticeTitle");
+  const kycNoticePeriod = document.getElementById("kycNoticePeriod");
 
   // 마이닝 실시간 데이터 4종 DOM
   const accumulatedRewardEl = document.getElementById("accumulatedReward");
@@ -64,6 +67,7 @@ document.addEventListener("DOMContentLoaded", async () => {
    */
   function initWalletState() {
     fetchExtensionPolicy();
+    fetchKycNotice();
     chrome.storage.local.get(
       ["walletAddress", "authToken", "attendanceBonusActive", "mnemonicBonusActive"],
       async (result) => {
@@ -428,6 +432,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     } else {
       mnemonicInputArea.classList.remove("hide");
       mnemonicSuccessArea.classList.add("hide");
+    }
+  }
+
+  /**
+   * [공정 3-20261220B] 공개 KYC 공고 조회 (/api/kyc/config) — 기간 종료 시 자동 숨김
+   */
+  async function fetchKycNotice() {
+    if (!kycNoticeBanner) return;
+    try {
+      const response = await fetch(`${backendUrl}/api/kyc/config`);
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data && data.success && data.shouldShowAnnouncement === true) {
+        const title = (data.noticePolicy && data.noticePolicy.noticeTitle) || "🛡️ KYC 공식 공지 및 접수 안내";
+        const periodLabel = data.periodLabel || "상시";
+        if (kycNoticeTitle) kycNoticeTitle.innerText = title;
+        if (kycNoticePeriod) kycNoticePeriod.innerText = `접수 기간: ${periodLabel}`;
+        kycNoticeBanner.classList.remove("hide");
+      } else {
+        kycNoticeBanner.classList.add("hide");
+      }
+    } catch (e) {
+      kycNoticeBanner.classList.add("hide");
     }
   }
 

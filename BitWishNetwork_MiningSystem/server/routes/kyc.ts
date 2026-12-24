@@ -211,18 +211,32 @@ router.post('/withdraw', requireWalletAuth, async (req, res) => {
     }
 });
 
+function buildKycPeriodLabel(policy: { startDate?: string; endDate?: string; isAlwaysOpen?: boolean } | null | undefined): string {
+    if (!policy) return '상시';
+    const start = (policy.startDate || '').trim();
+    const end = (policy.endDate || '').trim();
+    if (policy.isAlwaysOpen || !end) {
+        return start ? `${start} ~ 상시` : '상시';
+    }
+    return start ? `${start} ~ ${end}` : `~ ${end}`;
+}
+
 /**
- * [공정 2-3 & 공정 6] KYC 거버넌스 + 공고·접수 기간 설정 조회 (Public)
+ * [공정 2-3 & 공정 6 & 공정 2-20261220B] KYC 거버넌스 + 공고·접수 기간 설정 조회 (Public)
  * GET /api/kyc/config
  */
 router.get('/config', async (req, res) => {
     try {
         const gov = await getGovernanceState();
+        const shouldShowAnnouncement = Boolean(gov.isActive && gov.isWithinPeriod);
+        const periodLabel = buildKycPeriodLabel(gov.noticePolicy);
         return res.json({
             success: true,
             isActive: gov.isActive,
             isWithinPeriod: gov.isWithinPeriod,
             periodReason: gov.periodReason,
+            shouldShowAnnouncement,
+            periodLabel,
             serverTime: new Date().toISOString(),
             noticePolicy: gov.noticePolicy
         });
@@ -233,6 +247,8 @@ router.get('/config', async (req, res) => {
             isActive: true,
             isWithinPeriod: true,
             periodReason: 'OPEN',
+            shouldShowAnnouncement: true,
+            periodLabel: '상시',
             serverTime: new Date().toISOString()
         });
     }
