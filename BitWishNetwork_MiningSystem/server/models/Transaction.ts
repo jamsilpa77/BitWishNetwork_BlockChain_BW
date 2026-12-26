@@ -24,6 +24,8 @@ export interface ITransaction extends Document {
     nonce?: number;             // [공정 2~3] 송신자 트랜잭션 순번
     signature?: string;         // [공정 2~3] ECDSA(secp256k1) 전자서명
     signingPublicKey?: string;  // [공정 2~3] 송신자 압축 공개키
+    sigScheme?: 'ECDSA_SECP256K1_V1' | 'HYBRID_ECDSA_MLDSA65_V1' | 'MLDSA65_V1'; // [공정 B-2] 서명 알고리즘 버전
+    witnessDigest?: string;     // [공정 B-2] SHA-256(ecdsaSig || mlDsa65Sig) 분리 서명 다이제스트
     blockHeight?: number;       // [공정 3] 온체인 봉인 블록 높이
     blockHash?: string;         // [공정 3] 온체인 봉인 블록 해시
     merkleRoot?: string;        // [공정 3] 온체인 블록 머클 루트
@@ -53,6 +55,11 @@ const transactionSchema = new Schema({
     nonce: { type: Number },
     signature: { type: String },
     signingPublicKey: { type: String },
+    sigScheme: {
+        type: String,
+        enum: ['ECDSA_SECP256K1_V1', 'HYBRID_ECDSA_MLDSA65_V1', 'MLDSA65_V1']
+    },
+    witnessDigest: { type: String },
     blockHeight: { type: Number, index: true },
     blockHash: { type: String },
     merkleRoot: { type: String },

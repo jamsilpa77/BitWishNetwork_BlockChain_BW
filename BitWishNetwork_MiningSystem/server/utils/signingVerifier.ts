@@ -14,6 +14,55 @@ const secp256k1 = new EC('secp256k1');
 
 export const COMPRESSED_PUBKEY_REGEX = /^(02|03)[0-9a-fA-F]{64}$/;
 
+// [공정 B-2] 양자내성암호(PQC) 전환용 서명 알고리즘 버전 및 단방향 서열 상수
+export type SignatureScheme =
+    | 'ECDSA_SECP256K1_V1'
+    | 'HYBRID_ECDSA_MLDSA65_V1'
+    | 'MLDSA65_V1';
+
+export const SIG_SCHEME_RANK: Record<SignatureScheme, number> = {
+    ECDSA_SECP256K1_V1: 1,
+    HYBRID_ECDSA_MLDSA65_V1: 2,
+    MLDSA65_V1: 3
+};
+
+export class SignatureDowngradeError extends Error {
+    public readonly code = 'SIG_SCHEME_DOWNGRADE_FORBIDDEN';
+    public readonly statusCode = 403;
+
+    constructor(accountScheme: SignatureScheme, requestScheme: SignatureScheme) {
+        super(`서명 알고리즘 다운그레이드가 금지됩니다. (등록: ${accountScheme}, 요청: ${requestScheme})`);
+        this.name = 'SignatureDowngradeError';
+    }
+}
+
+/**
+ * [공정 B-2] 계정 등록 서명 방식 대비 낮은 서열의 서명 요청을 영구 차단
+ */
+export function assertNoDowngrade(
+    accountScheme: SignatureScheme = 'ECDSA_SECP256K1_V1',
+    requestScheme: SignatureScheme = 'ECDSA_SECP256K1_V1'
+): void {
+    const accountRank = SIG_SCHEME_RANK[accountScheme];
+    const requestRank = SIG_SCHEME_RANK[requestScheme];
+    if (accountRank === undefined || requestRank === undefined) {
+        throw new Error(`유효하지 않은 서명 알고리즘입니다. (account=${accountScheme}, request=${requestScheme})`);
+    }
+    if (requestRank < accountRank) {
+        throw new SignatureDowngradeError(accountScheme, requestScheme);
+    }
+}
+
+/**
+ * [공정 B-2] 대용량 PQC 서명(3.3KB)을 블록 헤더/머클 루트에서 분리하기 위한 Witness 해시 산출
+ * SHA-256(ecdsaSigBytes || mlDsa65SigBytes)
+ */
+export function computeWitnessDigest(ecdsaSigHex: string, mlDsa65SigHex?: string | null): string {
+    const ecdsaBuf = Buffer.from(String(ecdsaSigHex || '').trim(), 'hex');
+    const pqcBuf = mlDsa65SigHex ? Buffer.from(String(mlDsa65SigHex).trim(), 'hex') : Buffer.alloc(0);
+    return crypto.createHash('sha256').update(Buffer.concat([ecdsaBuf, pqcBuf])).digest('hex');
+}
+
 export interface ICanonicalTransferPayload {
     senderAddress: string;
     recipientAddress: string;

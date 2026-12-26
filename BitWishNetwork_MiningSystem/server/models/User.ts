@@ -26,6 +26,9 @@ export interface IUser extends Document {
     otpSecret?: string | null;   // [공정 4] Google OTP 영구 비밀키 (Base32, API 외부 노출 엄금)
     otpTempSecret?: string | null; // [공정 4] Google OTP 등록 검증 전 임시 비밀키 (Base32)
     signingPublicKey?: string | null; // [공정 2] ECDSA secp256k1 압축 공개키 (66자 Hex)
+    sigScheme?: 'ECDSA_SECP256K1_V1' | 'HYBRID_ECDSA_MLDSA65_V1' | 'MLDSA65_V1'; // [공정 B-2] 서명 알고리즘 버전
+    pqcPublicKey?: string | null; // [공정 B-2] ML-DSA-65 공개키 (기본 null, 하위 호환)
+    pqcKeyBoundAt?: Date | null;  // [공정 B-2] PQC 공개키 영구 바인딩 일시
     txNonce?: number;            // [공정 2] 메인넷 송금 순번 카운터 (리플레이 공격 및 이중 지불 방어)
     testnetNonce?: number;       // [공정 1-20261213] 테스트넷 송금 순번 카운터 (메인넷 txNonce와 독립 격리)
     isSystemWallet?: boolean;    // 재단 시스템 공식 지갑 여부
@@ -88,6 +91,13 @@ const UserSchema: Schema = new Schema({
     otpSecret: { type: String, default: null }, // [공정 4] Google OTP 영구 비밀키 (Base32)
     otpTempSecret: { type: String, default: null }, // [공정 4] Google OTP 검증 대기 임시 비밀키 (Base32)
     signingPublicKey: { type: String, default: null }, // [공정 2] ECDSA secp256k1 압축 공개키 (66자 Hex)
+    sigScheme: {
+        type: String,
+        enum: ['ECDSA_SECP256K1_V1', 'HYBRID_ECDSA_MLDSA65_V1', 'MLDSA65_V1'],
+        default: 'ECDSA_SECP256K1_V1'
+    }, // [공정 B-2] 서명 알고리즘 버전 (기본값 V1 하위 호환)
+    pqcPublicKey: { type: String, default: null }, // [공정 B-2] ML-DSA-65 공개키
+    pqcKeyBoundAt: { type: Date, default: null },  // [공정 B-2] PQC 공개키 영구 바인딩 일시
     txNonce: { type: Number, default: 0 }, // [공정 2] 메인넷 송금 순번 카운터 (리플레이 공격 방어)
     testnetNonce: { type: Number, default: 0 }, // [공정 1-20261213] 테스트넷 송금 순번 카운터 (메인넷과 격리)
     isSystemWallet: { type: Boolean, default: false }, // 재단 시스템 공식 지갑 여부
