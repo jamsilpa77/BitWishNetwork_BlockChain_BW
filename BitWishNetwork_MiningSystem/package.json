@@ -42,6 +42,7 @@
   "author": "BitWishNetwork",
   "license": "MIT",
   "dependencies": {
+    "@noble/post-quantum": "0.8.1",
     "@types/multer": "^2.2.0",
     "@types/node-cron": "^3.0.11",
     "@types/react-router-dom": "^5.3.3",

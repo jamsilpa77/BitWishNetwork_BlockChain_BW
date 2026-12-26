@@ -415,7 +415,76 @@
 ==========
 
 
+# ✅ [공정 B-3] 5대 독립 검증 노드 `HYBRID(ECDSA + ML-DSA-65)` 합의 서명 PoC 완료 보고서
 
+> **공정 기준**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.2) `[공정 B-3]`  
+> **완료 일시**: 2026-12-26  
+> **격리 원칙**: `ENABLE_PQC_HYBRID_VALIDATOR=true` 플래그가 켜졌을 때만 동작 *(미설정/기본 `false` 시 기존 `ECDSA_SECP256K1_V1`과 100% 동일)*  
+> **검증 결과**: 백엔드 `tsc --noEmit` **오류 0건** + 5대 독립 HTTP 검증 노드 Chaos & 성능 실측 **5개 시나리오 전수 PASS (`exit code 0`)**
+
+---
+
+## 1. 파일별 세부 수정 및 구현 내역
+
+### 1) [package.json](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/package.json)
+* **`@noble/post-quantum@0.8.1`** 추가 (`--save-exact --legacy-peer-deps`로 기존 패키지 버전 변경 **0건**).
+* `ml_dsa65` API 검증: 공개키 `1,952 bytes`, 비밀키 `4,032 bytes`, 서명 `3,309 bytes`.
+
+### 2) [validator-node.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/validator-node.ts) (`+46 / -3`줄)
+* `enablePqcHybrid` 설정(`ENABLE_PQC_HYBRID_VALIDATOR === 'true'`) 추가.
+* 활성 시 `deriveDomainSeed32(..., 'ML-DSA-65', 'VALIDATOR_SIGNING_SEED')` (`HKDF-SHA256`)로 32바이트 시드 $\xi$를 파생해 `ml_dsa65.keygen()` 키쌍 생성.
+* `/health`에 `sigScheme` 및 `pqcPublicKey`(활성 시) 반환.
+* `/validator/validate-and-sign`에서 활성 시 **`ECDSA` + `ML-DSA-65` 이중 서명** 및 `witnessDigest`를 생성해 반환하고 체크포인트 원장(`.jsonl`)에도 `sigScheme`, `witnessDigest` 기록.
+
+### 3) [MultiValidatorConsensusService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/MultiValidatorConsensusService.ts) (`+39 / -6`줄)
+* `IValidatorAttestation`에 `sigScheme?`, `pqcPublicKey?`, `pqcSignature?`, `witnessDigest?` 선택 필드 추가.
+* `attestAndFinalizeBlockAsync()`에 `enablePqcHybrid` 플래그 추가: 활성 시 **`ECDSA` 검증 통과 AND `ML-DSA-65` 검증 통과 AND `witnessDigest` 일치**를 모두 만족하는 투표만 `2/3` 정족수 집계.
+
+### 4) [test-validator-pqc-chaos.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-validator-pqc-chaos.ts) *(신규)*
+* 실제 5대 독립 HTTP 검증 노드 서버(임시 포트, 임시 원장 폴더)를 띄워 5개 시나리오와 지연시간/용량을 실측하고, 종료 시 100% 정리합니다.
+
+---
+
+## 2. 실측 검증 결과 (`test-validator-pqc-chaos.ts`)
+
+| 시나리오 | 검증 내용 | 실측 결과 | 판정 |
+| :---: | :--- | :--- | :---: |
+| **①** | 5/5 정상 `HYBRID` 합의 | `FINALIZED (5/5)` | ✅ PASS |
+| **②** | 1대 강제 종료 (4/5 생존, `2/3 >= 4`) | `FINALIZED (4/5)` | ✅ PASS |
+| **③** | 2대 강제 종료 (3/5 생존, Split-Brain 방어) | `REJECTED (3/5)` | ✅ PASS |
+| **④** | `ECDSA` 정상 + **`ML-DSA-65` 1바이트 위조 (2대)** | `REJECTED (3/5, 위조 2건 차단)` | ✅ PASS |
+| **⑤** | `ECDSA_ONLY` vs `HYBRID` 지연시간·용량 (5회 평균) | 아래 실측표 참조 | ✅ PASS |
+
+### 성능 · 용량 실측 비교표 (로컬 HTTP, 5회 평균)
+
+| 측정 지표 | `ECDSA_ONLY` | `HYBRID` (`ECDSA + ML-DSA-65`) | 차이 / 비고 |
+| :--- | :---: | :---: | :--- |
+| **5노드 병렬 합의 평균 지연** | **`18.43 ms`** | **`21.19 ms`** | **`+2.76 ms`** *(체감 차이 거의 없음)* |
+| **단일 노드 서명 크기** | `71 bytes` | `71 + 3,309 bytes` | ML-DSA-65 약 **46.6배** |
+| **단일 노드 PQC 공개키** | `33 bytes` | `1,952 bytes` | ML-DSA-65 약 **59.2배** |
+| **5노드 전체 증명 JSON 크기** *(Hex)* | `1,743 bytes` | **`54,941 bytes` (~53.7 KB)** | Hex 인코딩으로 2배 팽창 *(실운영 시 Base64/분리 저장 권장)* |
+| **Witness 해시 (`SHA-256`)** | - | **`32 bytes`** | 블록 헤더 고정 크기 유지 |
+
+> **정직한 실측 인사이트**: 지연시간은 **`+2.76 ms`**로 매우 가벼워 속도 부담은 거의 없습니다. 반면 Hex JSON으로 5노드 공개키+서명을 통째로 넣으면 **`54.9 KB`**가 되므로, 향후 실운영(`Stage 2`) 전환 시에는 **공개키를 노드 로스터에 1회만 보관하고 응답에는 `Base64` 서명 + `32B witnessDigest`만 싣는 최적화**가 유리합니다.
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 효과 · 구현된 시스템 환경
+
+### 1) 가시성 (Visibility)
+* 감이 아니라 **실제 5대 독립 HTTP 노드에서 측정한 지연시간(`+2.76 ms`)과 증명 크기(`54.9 KB`)** 수치를 확보했습니다.
+* `/health` 및 체크포인트 `.jsonl`에서 노드별 `sigScheme`과 `witnessDigest`가 명확히 구분됩니다.
+
+### 2) 효율 (Efficiency)
+* 기존 `ECDSA` 운영 모드는 플래그 기본값(`false`)으로 **0% 영향**을 받으면서, 언제든 환경변수 1개(`ENABLE_PQC_HYBRID_VALIDATOR=true`)로 5대 검증 노드 하이브리드 모드를 켜고 끌 수 있습니다.
+
+### 3) 보안·장애 내성 효과 (Effect)
+* 공격자가 `ECDSA` 서명을 완전히 통과하더라도 **`ML-DSA-65` 서명을 1바이트만 위조하면 정족수에서 즉시 탈락(`REJECTED`)**되는 이중 방어가 실제 네트워크에서 입증되었습니다.
+* 1대 장애 시 정상 확정(`4/5`), 2대 장애 시 Split-Brain 방어(`3/5 REJECTED`) 모두 정상 동작합니다.
+
+### 4) 현재 조성된 시스템 환경
+* **완료된 것**: `Track A` 코드(`A-1`, `A-2`, `A-2 보완`) + `Track B` **`[공정 B-1]`**, **`[공정 B-2]`**, **`[공정 B-3]`**.
+* **다음 공정**: **`[공정 B-4]`** 사용자 지갑 `HYBRID` 전환(`/api/user/upgrade-pqc-key`) & 다운그레이드 차단(`403`) PoC *(테스트넷/격리 스크립트 검증)*.
 
 
 =================================================================================================

@@ -15,7 +15,10 @@ import http from 'http';
 import express from 'express';
 // @ts-ignore
 import { ec as EC } from 'elliptic';
-import { verifyPayloadSignature, buildCanonicalTransferPayload } from './utils/signingVerifier';
+import { verifyPayloadSignature, buildCanonicalTransferPayload, computeWitnessDigest } from './utils/signingVerifier';
+import { deriveDomainSeed32 } from '../../BitWishNetwork_BlockChain/src/core/pqcKdf';
+// @ts-ignore - @noble/post-quantum@0.8.1 내장 타입/ESM 호환
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
@@ -28,6 +31,7 @@ export interface ValidatorNodeConfig {
     privateKey?: string;
     hmacSecret?: string;
     ledgerDir?: string;
+    enablePqcHybrid?: boolean; // [공정 B-3] ENABLE_PQC_HYBRID_VALIDATOR 격리 플래그
 }
 
 function computeMerkleRoot(hashes: string[]): string {
@@ -51,10 +55,13 @@ export async function startValidatorNode(customConfig?: Partial<ValidatorNodeCon
     port: number;
     nodeId: string;
     publicKey: string;
+    pqcPublicKey?: string | null;
+    sigScheme: 'ECDSA_SECP256K1_V1' | 'HYBRID_ECDSA_MLDSA65_V1';
 }> {
     const nodeId = customConfig?.nodeId || process.env.VALIDATOR_NODE_ID || 'Validator-Seoul-1';
     const region = customConfig?.region || process.env.VALIDATOR_REGION || 'KR-Seoul';
     const port = customConfig?.port ?? Number(process.env.VALIDATOR_PORT || 6001);
+    const enablePqcHybrid = customConfig?.enablePqcHybrid ?? (process.env.ENABLE_PQC_HYBRID_VALIDATOR === 'true');
     const clusterSeed = process.env.VALIDATOR_CLUSTER_SEED || 'BITWISH_ENCLOSED_MAINNET_VALIDATOR_CLUSTER_V1';
     const privateKey = customConfig?.privateKey || process.env.VALIDATOR_PRIVATE_KEY || crypto
         .createHash('sha256')
@@ -71,6 +78,23 @@ export async function startValidatorNode(customConfig?: Partial<ValidatorNodeCon
 
     const keyPair = secp256k1.keyFromPrivate(privateKey, 'hex');
     const publicKey = keyPair.getPublic(true, 'hex');
+
+    // [공정 B-3] 격리 플래그 활성 시에만 HKDF-SHA256 표준 시드로 ML-DSA-65 키쌍 파생
+    const sigScheme: 'ECDSA_SECP256K1_V1' | 'HYBRID_ECDSA_MLDSA65_V1' = enablePqcHybrid
+        ? 'HYBRID_ECDSA_MLDSA65_V1'
+        : 'ECDSA_SECP256K1_V1';
+    let pqcKeyPair: { publicKey: Uint8Array; secretKey: Uint8Array } | null = null;
+    let pqcPublicKeyHex: string | null = null;
+    if (enablePqcHybrid) {
+        const bip39StyleSeed64 = crypto
+            .createHash('sha512')
+            .update(`${clusterSeed}:${nodeId}:${region}`)
+            .digest();
+        const pqcSeed32 = deriveDomainSeed32(bip39StyleSeed64, 'ML-DSA-65', 'VALIDATOR_SIGNING_SEED');
+        pqcKeyPair = ml_dsa65.keygen(new Uint8Array(pqcSeed32));
+        pqcPublicKeyHex = Buffer.from(pqcKeyPair.publicKey).toString('hex');
+    }
+
     let lastAttestedHeight = -1;
 
     const app = express();
@@ -82,6 +106,8 @@ export async function startValidatorNode(customConfig?: Partial<ValidatorNodeCon
             nodeId,
             region,
             publicKey,
+            sigScheme,
+            ...(pqcPublicKeyHex ? { pqcPublicKey: pqcPublicKeyHex } : {}),
             lastAttestedHeight,
             status: 'ONLINE'
         });
@@ -143,18 +169,29 @@ export async function startValidatorNode(customConfig?: Partial<ValidatorNodeCon
                 }
             }
 
-            // 3. ECDSA 블록 합의 서명 생성 및 자체 체크포인트 원장 저장
+            // 3. ECDSA (+ 플래그 활성 시 ML-DSA-65) 블록 합의 서명 생성 및 자체 체크포인트 원장 저장
             const attestationPayload = `BITWISH_BLOCK_ATTESTATION:${blockHeight}:${blockHash}:${merkleRoot}`;
             const msgHash = crypto.createHash('sha256').update(attestationPayload, 'utf8').digest('hex');
             const signature = keyPair.sign(msgHash, { canonical: true }).toDER('hex');
             const attestedAt = Date.now();
             lastAttestedHeight = Math.max(lastAttestedHeight, blockHeight);
 
+            let pqcSignatureHex: string | null = null;
+            let witnessDigestHex: string | null = null;
+            if (enablePqcHybrid && pqcKeyPair) {
+                const msgBytes = Buffer.from(msgHash, 'hex');
+                const pqcSigBytes = ml_dsa65.sign(new Uint8Array(msgBytes), pqcKeyPair.secretKey);
+                pqcSignatureHex = Buffer.from(pqcSigBytes).toString('hex');
+                witnessDigestHex = computeWitnessDigest(signature, pqcSignatureHex);
+            }
+
             const checkpointLine = JSON.stringify({
                 nodeId,
                 blockHeight,
                 blockHash,
                 merkleRoot,
+                sigScheme,
+                ...(witnessDigestHex ? { witnessDigest: witnessDigestHex } : {}),
                 txCount: transactions.length,
                 attestedAt
             });
@@ -167,6 +204,12 @@ export async function startValidatorNode(customConfig?: Partial<ValidatorNodeCon
                     region,
                     publicKey,
                     signature,
+                    sigScheme,
+                    ...(pqcPublicKeyHex && pqcSignatureHex && witnessDigestHex ? {
+                        pqcPublicKey: pqcPublicKeyHex,
+                        pqcSignature: pqcSignatureHex,
+                        witnessDigest: witnessDigestHex
+                    } : {}),
                     attestedAt
                 }
             });
@@ -181,7 +224,7 @@ export async function startValidatorNode(customConfig?: Partial<ValidatorNodeCon
     const actualPort = (server.address() as any)?.port ?? port;
     console.log(`🛡️ [Validator Node] ${nodeId} (${region}) 독립 검증 노드 가동 중: http://0.0.0.0:${actualPort}`);
 
-    return { server, port: actualPort, nodeId, publicKey };
+    return { server, port: actualPort, nodeId, publicKey, pqcPublicKey: pqcPublicKeyHex, sigScheme };
 }
 
 // 직접 CLI로 실행된 경우에만 독립 데몬으로 즉시 기동

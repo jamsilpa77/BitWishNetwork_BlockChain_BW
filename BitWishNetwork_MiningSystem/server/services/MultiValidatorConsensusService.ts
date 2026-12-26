@@ -10,6 +10,9 @@
 import crypto from 'crypto';
 // @ts-ignore - elliptic v6.6.1 내장 모듈
 import { ec as EC } from 'elliptic';
+import { computeWitnessDigest, SignatureScheme } from '../utils/signingVerifier';
+// @ts-ignore - @noble/post-quantum@0.8.1 내장 타입/ESM 호환
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 
 const secp256k1 = new EC('secp256k1');
 
@@ -24,6 +27,10 @@ export interface IValidatorAttestation {
     region: string;
     publicKey: string;
     signature: string;
+    sigScheme?: SignatureScheme;
+    pqcPublicKey?: string;
+    pqcSignature?: string;
+    witnessDigest?: string;
     attestedAt: number;
 }
 
@@ -177,7 +184,9 @@ class MultiValidatorConsensusService {
         computedMerkleRoot: string;
         transactions: any[];
         overrideEndpoints?: string[];
+        enablePqcHybrid?: boolean; // [공정 B-3] ENABLE_PQC_HYBRID_VALIDATOR 격리 플래그
     }): Promise<IConsensusResult> {
+        const enablePqcHybrid = params.enablePqcHybrid ?? (process.env.ENABLE_PQC_HYBRID_VALIDATOR === 'true');
         const rawEndpoints = params.overrideEndpoints
             ?? (process.env.VALIDATOR_ENDPOINTS
                 ? process.env.VALIDATOR_ENDPOINTS.split(',').map(s => s.trim()).filter(Boolean)
@@ -242,14 +251,38 @@ class MultiValidatorConsensusService {
             if (!att.nodeId || seenNodeIds.has(att.nodeId)) continue;
             seenNodeIds.add(att.nodeId);
 
-            // 제안 노드 측 2차 ECDSA 서명 진위 검증
+            // 제안 노드 측 2차 ECDSA (+ 플래그 활성 시 ML-DSA-65 AND) 서명 진위 검증
             try {
                 const key = secp256k1.keyFromPublic(att.publicKey, 'hex');
-                if (key.verify(msgHash, att.signature)) {
-                    attestations.push(att);
-                } else {
-                    errors.push(`[${att.nodeId}] 반환 서명 검증 실패`);
+                const ecdsaOk = Boolean(key.verify(msgHash, att.signature));
+                if (!ecdsaOk) {
+                    errors.push(`[${att.nodeId}] 반환 ECDSA 서명 검증 실패`);
+                    continue;
                 }
+
+                if (enablePqcHybrid) {
+                    if (!att.pqcPublicKey || !att.pqcSignature || att.sigScheme !== 'HYBRID_ECDSA_MLDSA65_V1') {
+                        errors.push(`[${att.nodeId}] 하이브리드 모드에서 ML-DSA-65 서명 또는 공개키 누락`);
+                        continue;
+                    }
+                    const msgBytes = new Uint8Array(Buffer.from(msgHash, 'hex'));
+                    const pqcSigBytes = new Uint8Array(Buffer.from(att.pqcSignature, 'hex'));
+                    const pqcPubBytes = new Uint8Array(Buffer.from(att.pqcPublicKey, 'hex'));
+                    const pqcOk = ml_dsa65.verify(pqcSigBytes, msgBytes, pqcPubBytes);
+                    if (!pqcOk) {
+                        errors.push(`[${att.nodeId}] 반환 ML-DSA-65 양자내성 서명 검증 실패`);
+                        continue;
+                    }
+                    if (att.witnessDigest) {
+                        const expectedWitness = computeWitnessDigest(att.signature, att.pqcSignature);
+                        if (att.witnessDigest !== expectedWitness) {
+                            errors.push(`[${att.nodeId}] witnessDigest 불일치`);
+                            continue;
+                        }
+                    }
+                }
+
+                attestations.push(att);
             } catch {
                 errors.push(`[${att.nodeId}] 공개키/서명 포맷 오류`);
             }
