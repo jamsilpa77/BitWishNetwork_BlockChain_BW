@@ -1,0 +1,261 @@
+# [초정밀 작업공정계획서] Track A 선행 운영 보안 차단 및 Track B PQC(`HKDF-SHA256` + `ML-DSA-65` 하이브리드) 격리 PoC
+
+> **문서 번호**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.1 — Stage 2·3 후속 실행 공정 추가)  
+> **수립 일자**: 2026-12-26  
+> **보관 위치**: `c:\BitWishNetwork_BlockChainMainnet\BitWishNetwork_Project_Reports\2026-12월_작업 공정 계획서 및 완료 보고서 보관함\20261226_a_TrackA선행운영보안_및_TrackB_PQC_HKDF_하이브리드서명PoC_초정밀_작업공정계획서.md`  
+> **근거 기술명세서**:  
+> - [`[기술 명세서 20] 제로-트러스트 지갑 JWT 인증 · 공개 API 격리 · 레거시 키 전환 및 Rate-Limit 보안 감사`](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20%EA%B0%81%20%EA%B8%B0%EB%8A%A5%20%EC%8B%9C%EC%8A%A4%ED%85%9C%EB%B3%84%20%EA%B8%B0%EC%88%A0%20%EB%AA%85%EC%84%B8%EC%84%9C%20%EB%B3%B4%EA%B4%80%ED%95%A8/20261226_%EC%B5%9C%EC%A2%85%EC%A0%95%EB%A6%BD_20_%EC%A0%9C%EB%A1%9C%ED%8A%B8%EB%9F%AC%EC%8A%A4%ED%8A%B8_%EC%A7%80%EA%B0%91JWT%EC%9D%B8%EC%A6%9D_%EA%B3%B5%EA%B0%9CAPI%EA%B2%A9%EB%A6%AC_%EB%A0%88%EA%B1%B0%EC%8B%9C%ED%82%A4%EC%A0%84%ED%99%98_%EB%B0%8F_RateLimit_%EB%B3%B4%EC%95%88%EA%B0%90%EC%82%AC_%EA%B8%B0%EC%88%A0%EB%AA%85%EC%84%B8%EC%84%9C.md) (`BW-SPEC-SEC-AUDIT-020`)  
+> - [`[기술 명세서 21] 양자내성암호(PQC) 하이브리드 서명 · HKDF-SHA256 표준 KDF · 단방향 전환 상태 머신`](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20%EA%B0%81%20%EA%B8%B0%EB%8A%A5%20%EC%8B%9C%EC%8A%A4%ED%85%9C%EB%B3%84%20%EA%B8%B0%EC%88%A0%20%EB%AA%85%EC%84%B8%EC%84%9C%20%EB%B3%B4%EA%B4%80%ED%95%A8/20261226_%EC%B5%9C%EC%A2%85%EC%A0%95%EB%A6%BD_21_%EC%96%91%EC%9E%90%EB%82%B4%EC%84%B1%EC%95%94%ED%98%B8_PQC_%ED%95%98%EC%9D%B4%EB%B8%8C%EB%A6%AC%EB%93%9C%EC%84%9C%EB%AA%85_HKDF%ED%91%9C%EC%A4%80KDF_%EC%A0%84%ED%99%98%EC%83%81%ED%83%9C%EB%A8%B8%EC%8B%A0_%EB%B0%8F_%ED%8A%B8%EB%9E%99%EB%B6%84%EB%A6%AC_%EC%95%84%ED%82%A4%ED%85%8D%EC%B2%98_%EA%B8%B0%EC%88%A0%EB%AA%85%EC%84%B8%EC%84%9C.md) (`BW-SPEC-PQC-ARCH-021`)  
+> **현재 상태**: **계획서 수립 완료 / 착수 승인 대기** *(대표님의 공정별 착수 지시 전까지 실제 구동 소스코드 일체 수정 금지)*
+
+
+===========
+
+
+## 0. 트랙 운영 헌장 (혼합 금지 원칙)
+
+1. **Track A(현행 고전·운영 보안 Blocker)**와 **Track B(실험용 PQC PoC)**는 **절대 한 커밋·한 공정에 섞지 않습니다.**
+2. **Track A**가 끝나지 않은 상태에서는 **Track B 결과를 실전 메인넷에 절대 활성화하지 않습니다.** (`ENABLE_PQC_HYBRID_TESTNET=false` 기본 플래그 격리)
+3. **기존 정상 동작 100% 보존**: 기존 `BW + 40Hex` 주소, 24단어 니모닉, `ECDSA_SECP256K1_V1` 지갑, 채굴/추천/KYC/OTP 흐름은 단 1줄도 깨뜨리지 않습니다.
+
+
+==========
+
+
+# 🔴 Track A — 선행 차단 필수 항목 (Classical / Ops Security)
+
+> **목표**: `20번 보안 명세서` 제5장에 기록된 실제 운영·고전 보안 취약점을 먼저 완전히 해소하여, 폐쇄형 메인넷 오픈 자격을 확보합니다.
+
+
+==========
+
+
+### [공정 A-1] `.env` DB 키 통일 · `trust proxy` · `helmet` CSP 점검 (`server/index.ts`)
+* **목적**: 운영 DB 오연결 방지 및 리버스 프록시 뒤 실제 클라이언트 IP 기반 Rate-Limit 정합성 확보.
+* **대상 파일**: `BitWishNetwork_MiningSystem/server/index.ts`, `.env.example` *(신규 가이드용)*
+* **세부 구현 명세**:
+  1. `process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://localhost:27017/bitwish_mining'` 호환 정리 및 실서버용 `.env.example` 표준 키 명문화(`MONGO_URI` 혼선 제거).
+  2. `isProduction` 시 `app.set('trust proxy', 1)` 적용해 Nginx/Cloudflare 뒤에서 `req.ip` 및 `express-rate-limit`이 프록시 IP가 아닌 실제 클라이언트 IP로 동작하도록 정렬.
+  3. `helmet` CSP 적용 시 Report-Only 모드(`contentSecurityPolicy` 사전 점검)를 거쳐 운영 도메인 자산 경로 확정 후 엄격 적용 절차 문서화.
+* **완료 검증 기준**: `PORT=5001` 유지, `tsc --noEmit` 오류 0건, `.env` Git 미추적 유지.
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+### [공정 A-2] 레거시 `POST /api/user/login` 보안 정리 & `AES-256-GCM` 전환 검토
+* **목적**: `secondPasswordHash` 대조 기반 레거시 로그인 경로를 정리해 인증 체계를 ECDSA 챌린지-응답으로 단일화하고, 로컬 니모닉 암호문의 무결성 태그(`GCM`) 보강.
+* **대상 파일**: `server/controllers/UserController.ts`, `src/services/BlockchainService/WalletService.ts`
+* **세부 구현 명세**:
+  1. 레거시 `POST /api/user/login` 호출부 전수 검색 후, 미사용 시 비활성화(또는 `410 GONE` 안내), 사용 중이면 `safeUser` 화이트리스트 적용 + `ECDSA` 전환 일정 명문화.
+  2. `WalletService.ts` 로컬 니모닉 암호화 `AES-256-CBC` → **`AES-256-GCM`** (AuthTag 검증 포함) 버전 접두사(`v2:gcm:...`) 도입 *(기존 `CBC` 암호문 읽기 하위 호환 100% 유지)*.
+* **완료 검증 기준**: 기존 `CBC` 저장 지갑 복호화 성공, 신규 `GCM` 암호문 1바이트 변조 시 복호화 즉시 거부.
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+### [공정 A-3] 인프라 이행 (실서버 배포 시 필수 체크리스트)
+* **대상**: 운영 서버/클라우드 인프라 *(코드 외 운영 항목)*
+  1. `NODE_ENV=production`, 64자 이상 고정 `JWT_SECRET`, `VALIDATOR_ENDPOINTS` + `VALIDATOR_HMAC_SECRET`.
+  2. **MongoDB 3노드 Replica Set** 전환 (`session.withTransaction()` 실제 활성화) + 일일 자동 `npm run db:backup` 크론 등록.
+  3. **HTTPS(TLS 1.3)** 종단 인증서 적용 및 리버스 프록시에서 하이브리드 PQC TLS(`X25519MLKEM768`) 지원 여부 확인.
+  4. 멀티 인스턴스 확장 시 `authChallengeStore` 및 `express-rate-limit` 저장소를 **Redis**로 이전.
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+# 🔵 Track B — 실험용 양자내성암호(PQC) PoC (Testnet / Flag 격리)
+
+> **목표**: `21번 기술 명세서`의 `RFC 5869 HKDF-SHA256` + `ML-DSA-65` 하이브리드 서명 + 단방향 상태 머신을 **기본 비활성 플래그(`ENABLE_PQC_HYBRID_TESTNET=false`)** 아래 테스트넷/격리 스크립트에서 선제 검증합니다.
+
+### [공정 B-1] 표준 `HKDF-SHA256` 파생 모듈 신설 & 테스트 벡터 자동 검증
+* **목적**: 임의 `SHA-256(prefix + seed)`가 아닌 RFC 5869 표준 KDF 모듈을 구현하고 3종 공식 테스트 벡터 1비트 일치를 자동 검증함.
+* **대상 파일**:
+  * `BitWishNetwork_BlockChain/src/core/pqcKdf.ts` *(신규)*
+  * `BitWishNetwork_MiningSystem/server/scripts/test-pqc-hkdf-vectors.ts` *(신규 단위 테스트)*
+* **세부 구현 명세**:
+  1. `deriveDomainSeed32(bip39Seed64, algorithm, purpose, accountIndex?)`:
+     * `salt = 'BitWishNetwork-PQC-KDF-Salt-v1'`
+     * `info = 'BITWISH|V1|' + algorithm + '|' + purpose + (accountIndex !== undefined ? '|ACCT:' + accountIndex : '')`
+     * `crypto.hkdfSync('sha256', ikm, salt, info, 32)` 반환.
+  2. 공식 테스트 벡터 3종 자동 검증:
+     * `USER_SIGNING_SEED` (`ML-DSA-65`) = `7aa7cbcba2bd1f90a420821f05611d011102c05aa163f5a20d8f4b98c771c5f5`
+     * `VALIDATOR_SIGNING_SEED` (`ML-DSA-65`) = `143ed643b98bf484b8f521ea25eca677ecb97040ddbfb9597e56ee8c7fe8ca8e`
+     * `USER_SIGNING_SEED` (`SECP256K1`) = `a55f61c561eee9f62c57ccec2a674ee7da95dc58d063329d9a0b4edcd9c9973c`
+* **완료 검증 기준**: `test-pqc-hkdf-vectors.ts` **3/3 벡터 100% 일치 PASS**, 기존 코드 변경 `0줄`.
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+### [공정 B-2] `sigScheme` / `pqcPublicKey` / Witness 해시 분리 스키마 도입 (하위 호환)
+* **목적**: 기존 `ECDSA_SECP256K1_V1` 데이터를 깨뜨리지 않고 암호 민첩성(Crypto-Agility) 및 `ML-DSA-65` 대용량 서명(3.3KB) 용량 방어 구조를 마련함.
+* **대상 파일**:
+  * `BitWishNetwork_MiningSystem/server/models/User.ts`
+  * `BitWishNetwork_MiningSystem/server/models/Transaction.ts`
+  * `BitWishNetwork_MiningSystem/server/utils/signingVerifier.ts`
+* **세부 구현 명세**:
+  1. `User.ts`: `sigScheme` (기본 `'ECDSA_SECP256K1_V1'`), `pqcPublicKey` (기본 `null`), `pqcKeyBoundAt` (기본 `null`) 추가.
+  2. `Transaction.ts`: `sigScheme`, `witnessDigest` (`SHA-256(ecdsaSig || mlDsa65Sig)`) 선택 필드 추가.
+  3. `signingVerifier.ts`: `SIG_SCHEME_RANK = { ECDSA_SECP256K1_V1: 1, HYBRID_ECDSA_MLDSA65_V1: 2, MLDSA65_V1: 3 }` 상수 및 `assertNoDowngrade(accountScheme, requestScheme)` 헬퍼 구현.
+* **완료 검증 기준**: 기존 `test-onchain-all-phases-e2e.ts` 무수정 **전수 PASS** + `tsc --noEmit` 오류 `0건`.
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+### [공정 B-3] 5대 독립 검증 노드 `HYBRID(ECDSA + ML-DSA-65)` 합의 서명 PoC
+* **목적**: 개수(5대)가 가장 적어 전환 효율이 높은 검증 노드 합의 계층에서 `ML-DSA-65` 라이브러리 성능·서명 크기·장애 내성(Chaos)을 실측 검증함.
+* **대상 파일**:
+  * `BitWishNetwork_MiningSystem/package.json` *(검증된 PQC 패키지 추가 — 사전 승인 필수, 예: `@noble/post-quantum`)*
+  * `BitWishNetwork_MiningSystem/server/validator-node.ts` *(플래그 활성 시에만 하이브리드 서명)*
+  * `BitWishNetwork_MiningSystem/server/services/MultiValidatorConsensusService.ts`
+  * `BitWishNetwork_MiningSystem/server/scripts/test-validator-pqc-chaos.ts` *(신규)*
+* **세부 구현 명세**:
+  1. `ENABLE_PQC_HYBRID_VALIDATOR=true`일 때 각 노드가 `HKDF-SHA256` 시드로 `ML-DSA-65` 키쌍을 파생해 블록 합의에 `ECDSA` + `ML-DSA-65` 이중 서명 반환.
+  2. 제안 노드는 **두 서명이 모두 유효한 투표만** `2/3` 정족수 집계.
+  3. 실측 항목: ① `5/5 FINALIZED`, ② `4/5 FINALIZED`, ③ `3/5 REJECTED`, ④ **`ECDSA`만 정상 / `ML-DSA-65` 위조 시 `REJECTED`**, ⑤ **서명·검증 평균 지연시간(ms) 및 블록 크기 측정**.
+* **완료 검증 기준**: 5개 시나리오 전수 PASS 및 지연시간·용량 실측 리포트 확보.
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+### [공정 B-4] 사용자 지갑 `HYBRID` 전환(`/upgrade-pqc-key`) & 다운그레이드 차단 PoC (테스트넷 전용)
+* **목적**: 기존 `ECDSA_ONLY` 지갑의 무중단 `HYBRID` 업그레이드 및 다운그레이드 영구 차단(`403`)을 테스트넷에서 검증함.
+* **대상 파일**:
+  * `BitWishNetwork_MiningSystem/server/routes/user.ts`
+  * `BitWishNetwork_MiningSystem/server/scripts/test-pqc-upgrade-downgrade.ts` *(신규)*
+* **세부 구현 명세**:
+  1. `POST /api/user/upgrade-pqc-key` 신설 (`requireWalletAuth` + `authRateLimiter`): 기존 `ECDSA` 서명 **AND** 신규 `ML-DSA-65` 소유권 서명 동시 검증 통과 시 `pqcPublicKey` 영구 바인딩 + `sigScheme = 'HYBRID_ECDSA_MLDSA65_V1'`.
+  2. 이미 `pqcPublicKey` 등록 시 **`403 PQC_KEY_IMMUTABLE`** 차단.
+  3. `HYBRID`로 전환된 지갑이 `ECDSA_ONLY` 서명으로 송금/챌린지 시도 시 **`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`** 차단.
+* **완료 검증 기준**: 업그레이드 `200`, 덮어쓰기 `403 PQC_KEY_IMMUTABLE`, 다운그레이드 `403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`, `ECDSA`만 위조 시 `403 INVALID_SIGNATURE`, `ML-DSA`만 위조 시 `403 INVALID_PQC_SIGNATURE`.
+
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+## 검증 및 승인 게이트 요약
+
+```mermaid
+flowchart LR
+    A["Track A (공정 A-1 ~ A-3)<br/>현행 고전·운영 보안 Blocker 해소"] --> G1{"Gate 1:<br/>폐쇄형 메인넷 보안 승인"}
+    B1["Track B-1: HKDF 벡터"] --> B2["Track B-2: sigScheme 스키마"]
+    B2 --> B3["Track B-3: 5대 노드 Hybrid PoC"]
+    B3 --> B4["Track B-4: 지갑 전환·다운그레이드 차단 PoC"]
+    G1 --> G2{"Gate 2:<br/>Stage 2 HYBRID 실전 도입 승인"}
+    B4 --> G2
+```
+
+* **원칙**: `Track B`는 `Track A`를 기다리지 않고 **격리된 PoC**로 병행 검증할 수 있으나, **실전 메인넷 활성화(`Stage 2`)는 반드시 `Gate 1`과 `Gate 2`를 모두 통과한 뒤**에만 집행합니다.
+
+---
+
+# 🟢 Stage 2 — `HYBRID` (`ECDSA + ML-DSA-65`) 실전 도입 공정 (`Gate 1` + `Gate 2` 통과 후 착수)
+
+> **목표**: 실제 웹 지갑 · 백엔드 · 5대 검증 노드에서 `ECDSA + ML-DSA-65` 이중 서명을 정식 운영으로 전환합니다. *(기존 `24단어` 니모닉, `BW...` 주소, PoW 채굴, 추천/KYC/수수료 규칙은 100% 유지)*
+
+### [공정 C-1] 프론트엔드 지갑(`CreateWalletModal`, `WalletService`, `SigningService`) 하이브리드 연동
+* **목적**: 신규 지갑 생성 시 기존 24단어 시드에서 `HKDF-SHA256`으로 `ML-DSA-65` 키쌍을 함께 파생해 공개키를 즉시 영구 등록.
+* **대상 파일**: `SigningService.ts`, `WalletService.ts`, `CreateWalletModal.tsx`, `server/controllers/UserController.ts`
+* **세부 구현 명세**:
+  1. `SigningService`에 `deriveHybridKeyPairFromMnemonic(phrase)` 추가 (`HKDF-SHA256`, `BITWISH|V1|ML-DSA-65|USER_SIGNING_SEED`).
+  2. `sig_policy.newWalletRequireHybrid === true`일 때 `register` 페이로드에 `signingPublicKey`, `proofSignature`, `pqcPublicKey`, `pqcProofSignature`, `sigScheme: 'HYBRID_ECDSA_MLDSA65_V1'`를 함께 전송.
+* **완료 검증 기준**: 신규 지갑 생성 직후 DB `users.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1'` 및 `pqcPublicKey` 영구 저장 확인.
+
+### [공정 C-2] 송금 · 챌린지 로그인 이중 서명(`AND` 검증) 및 다운그레이드 차단 적용
+* **목적**: `HYBRID` 지갑은 `ECDSA`와 `ML-DSA-65` 두 서명이 **모두 유효할 때만** 송금·로그인이 통과되도록 실전 적용.
+* **대상 파일**: `TransferModal.tsx`, `WalletAuthModal.tsx`, `server/routes/user.ts`, `server/services/FeeDistributionEngine.ts`
+* **세부 구현 명세**:
+  1. `POST /api/user/auth/verify` 및 `POST /api/transactions/transfer`에서 `user.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1'`이면 `pqcSignature` 필수(`400 PQC_SIGNATURE_REQUIRED`).
+  2. `ECDSA` 서명 검증 **AND** `ML-DSA-65` 서명 검증 모두 통과 시에만 승인, 한쪽이라도 실패 시 `403` 즉시 거부.
+  3. `HYBRID` 계정이 `ECDSA_ONLY`로 요청 시 **`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`** 영구 차단.
+* **완료 검증 기준**: 정상 이중 서명 `200`, 한쪽 위조 `403`, 다운그레이드 시도 `403` 실측 PASS.
+
+### [공정 C-3] 기존 지갑 자발 전환 UI 및 5대 검증 노드 실전 활성화
+* **목적**: 기존 `ECDSA_ONLY` 지갑 사용자가 원클릭으로 `HYBRID`로 전환하고, 5대 검증 노드가 실운영에서 이중 합의 서명을 집행.
+* **대상 파일**: `MyWalletModal.tsx` (설정 탭), `validator-node.ts`, `MultiValidatorConsensusService.ts`, 실서버 `.env`
+* **세부 구현 명세**:
+  1. `MyWalletModal.tsx` 설정 탭에 **`양자내성(HYBRID) 보안 업그레이드`** 버튼 추가 → `/api/user/upgrade-pqc-key` 호출.
+  2. 5대 검증 노드에 `ENABLE_PQC_HYBRID_VALIDATOR=true` 적용 및 블록 문서 내 `witnessDigest` 분리 저장 실운영 반영.
+  3. 관리자 대시보드에 전체 활성 지갑 대비 `HYBRID` 전환율(%) 모니터링 지표 추가.
+* **완료 검증 기준**: 기존 `ECDSA_ONLY` 지갑 1회 전환 후 재로그인/송금 정상, 검증 노드 `5/5` 및 `4/5` `FINALIZED` 실측.
+
+### [공정 C-4] 관리자 거버넌스 스위치 (`sig_policy`) 및 롤백 안전망
+* **목적**: 코드 재배포 없이 신규 지갑 `HYBRID` 의무화 여부를 제어하고, 라이브러리/성능 이상 시 즉각 안전 완화 가능.
+* **대상 파일**: `server/models/SystemConfig.ts`, `server/routes/admin.ts`
+* **세부 구현 명세**:
+  1. `SystemConfig`에 `sig_policy` (`{ newWalletRequireHybrid: boolean, stage: 'STAGE1_ECDSA' | 'STAGE2_HYBRID' | 'STAGE3_PQC_ONLY' }`) 추가.
+  2. 관리자 전용(`requireAdminAuth`) `GET/POST /api/admin/security/sig-policy` 제공.
+  3. *(단, 이미 `HYBRID`로 전환 완료된 개별 지갑의 다운그레이드는 스위치와 무관하게 계속 금지)*
+* **완료 검증 기준**: 스위치 ON/OFF 시 신규 가입 동작 전환 확인, 기전환 `HYBRID` 지갑 다운그레이드 차단 유지.
+
+---
+
+# 🟣 Stage 3 — `PQC_ONLY` (기존 `ECDSA` 폐기 및 순수 양자내성 전환) 공정 (`Gate 3` 충족 후 착수)
+
+> **발동 조건 (`Gate 3`)**: ① 활성 지갑 `HYBRID` 전환율 목표(예: 90%+) 달성, ② 최소 6개월 이상 공지 유예 기간 경과, ③ NIST/KISA `ECDSA` 폐기 권고 또는 CRQC 위협 임계 도달 + 거버넌스 최종 승인.
+
+### [공정 D-1] `BWQ...` 256비트 PQC 전용 주소 체계 도입
+* **목적**: Grover 충돌 강도를 `2^80`(160비트) → **`2^128`(256비트)**로 상향.
+* **대상 파일**: `BitWishNetwork_BlockChain/src/core/BitWishWallet.ts`, `FeeDistributionEngine.ts`, `ExplorerPage.tsx`, `TransferModal.tsx`
+* **세부 구현 명세**: `BWQ` + `SHA-256(mlDsa65PublicKey)` 64자리 Hex 주소 규격 및 기존 `BW...` → `BWQ...` 1:1 매핑·송금 지원.
+* **완료 검증 기준**: `BWQ` 주소 생성·송금·익스플로러 검색 정상, 기존 `BW` 자산 1:1 이전 테스트 PASS.
+
+### [공정 D-2] `ECDSA_ONLY` 일반 송금·로그인 폐기 (`403 LEGACY_ECDSA_DEPRECATED`)
+* **목적**: 양자 공격자가 노출된 `ECDSA` 공개키로 자산을 탈취하는 경로를 영구 차단.
+* **대상 파일**: `server/routes/user.ts`, `server/services/FeeDistributionEngine.ts`
+* **세부 구현 명세**: `sig_policy.stage === 'STAGE3_PQC_ONLY'` 발효 시 `ECDSA_ONLY` 일반 송금·로그인 차단. 단, 휴면/미전환 유저 자산 유실 방지를 위해 **24단어 니모닉 기반 `PQC_ONLY` 마이그레이션 전용 창구**는 계속 유지.
+* **완료 검증 기준**: `ECDSA_ONLY` 송금/로그인 `403 LEGACY_ECDSA_DEPRECATED`, 마이그레이션 전용 창구로 정상 이전 확인.
+
+### [공정 D-3] 5대 검증 노드 `ML-DSA-65` 단독 합의 전환
+* **목적**: 블록 최종성(Finality) 서명에서 `ECDSA` 의존성 완전 제거.
+* **대상 파일**: `validator-node.ts`, `MultiValidatorConsensusService.ts`
+* **세부 구현 명세**: 합의 서명 및 `2/3` 정족수 검증을 `ML-DSA-65` 단독 모드로 전환하고, 과거 블록(`ECDSA`/`HYBRID`) 조회 검증은 하위 호환 유지.
+* **완료 검증 기준**: 신규 블록 `MLDSA65_V1` `FINALIZED`, 과거 블록 해시/증명 조회 100% 호환 유지.

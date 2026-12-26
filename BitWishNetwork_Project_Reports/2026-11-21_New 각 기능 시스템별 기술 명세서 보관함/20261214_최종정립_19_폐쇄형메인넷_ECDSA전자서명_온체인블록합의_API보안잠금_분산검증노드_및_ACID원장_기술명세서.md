@@ -1,12 +1,16 @@
 # 🛡️ [기술 명세서 19] 폐쇄형 메인넷 ECDSA 전자서명 · 온체인 블록 합의 · API 보안 잠금 · 분산 검증 노드 및 ACID 원장 아키텍처
 
-> **문서 번호**: `BW-SPEC-19-ENCLOSED-MAINNET-CORE` (Rev 1.2)  
-> **최종 정립일**: 2026-12-16  
+> **문서 번호**: `BW-SPEC-19-ENCLOSED-MAINNET-CORE` (Rev 1.3)  
+> **최종 정립일**: 2026-12-26  
 > **근거 공정계획서**:  
 > - [20261212_a_테스트넷정합_전자서명검증_온체인블록연동_폐쇄형메인넷_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261212_a_테스트넷정합_전자서명검증_온체인블록연동_폐쇄형메인넷_초정밀_작업공정계획서.md) (`BW-PLAN-MAINNET-ONCHAIN-20261212-A1`)  
 > - [20261213_a_테스트넷메인넷동일화_API보안잠금_분산검증노드_실전폐쇄형메인넷출범_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261213_a_테스트넷메인넷동일화_API보안잠금_분산검증노드_실전폐쇄형메인넷출범_초정밀_작업공정계획서.md) (`BW-PLAN-ENCLOSED-LAUNCH-20261213-A1`)  
 > - [20261215_a_관리자페이지_KYC거버넌스_403권한인증연동_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261215_a_관리자페이지_KYC거버넌스_403권한인증연동_초정밀_작업공정계획서.md) (`BW-PLAN-ADMIN-RESTORE-20261215-A1`)  
 > - [20261215_b_신규지갑_2차비밀번호_필수설정_24단어정합_및_UI모달_정밀수정_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261215_b_신규지갑_2차비밀번호_필수설정_24단어정합_및_UI모달_정밀수정_초정밀_작업공정계획서.md) (`BW-PLAN-WALLET-UI-SEC-20261215-B1`)  
+> - [20261218_a_블록보상1BW정합_블록높이매칭_익스플로러상세모달_복구_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261218_a_블록보상1BW정합_블록높이매칭_익스플로러상세모달_복구_초정밀_작업공정계획서.md)  
+> - [20261219_b_지갑JWT세션_로그아웃초기화_니모닉재로그인_및_확장프로그램연동_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261219_b_지갑JWT세션_로그아웃초기화_니모닉재로그인_및_확장프로그램연동_초정밀_작업공정계획서.md)  
+> - [20261220_a_dotenv로드_JWT탈취취약점차단_TransferModal초기화_확장프로그램보강_및_18일잔여정리_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261220_a_dotenv로드_JWT탈취취약점차단_TransferModal초기화_확장프로그램보강_및_18일잔여정리_초정밀_작업공정계획서.md) (`BW-PLAN-JWT-SEC-TRANSFER-FIX-20261220-A1` Rev 1.1)  
+> - [20261220_b_확장프로그램부스트종료초단위정합_동기화유저정책_및_KYC공고전역노출자동해제_초정밀_작업공정계획서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-12월_작업%20공정%20계획서%20및%20완료%20보고서%20보관함/20261220_b_확장프로그램부스트종료초단위정합_동기화유저정책_및_KYC공고전역노출자동해제_초정밀_작업공정계획서.md) (`BW-PLAN-EXT-KYC-NOTICE-20261220-B1` Rev 1.0)  
 > **연계 운영 매뉴얼 (동일 보관함)**: [MongoDB_내 PC_백업 및 실전 원상복구 표준 매뉴얼.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB_내%20PC_백업%20및%20실전%20원상복구%20표준%20매뉴얼.md) · [MongoDB 초기화 및 리셋 표준 지침서.md](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_Project_Reports/2026-11-21_New%20각%20기능%20시스템별%20기술%20명세서%20보관함/MongoDB%20초기화%20및%20리셋%20표준%20지침서.md)  
 > **기준 헌장**: `[BitWish Network] 1차 백서 (Whitepaper v1.0)` (총 발행량 `21,000,000,000 BW`, 5대 시스템 지갑, 50자리 소수점 정밀도)
 
@@ -230,6 +234,20 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 - **KYC 제출 버튼 가시성 ([KYCFormModal.css](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/KYCFormModal.css))**: 미정의 CSS 변수를 제거하고 `.kyc-btn-submit`(활성 블루 그라디언트 + `#ffffff`) 및 `:disabled`(`#334155` + `#cbd5e1`) 명시 색상 적용.
 - **OTP 설정 미승인 안내 ([LanguageManager.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/utils/LanguageManager/LanguageManager.ts), [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx))**: `!isKycVerified` 상태에서 `OTP 설정` 클릭 시 `kycNotPeriod` 대신 4개국어 `kycPendingForOtp`(*"현재 KYC 승인 전입니다..."*) 안내 표출, 승인 후에는 `kycCongrats` 확인 → `otpSetup` QR 발급·6자리 TOTP 활성화로 연결.
 
+### 6-5. [Rev 1.3 현행화] `20261218_a ~ 20261220_b` 핵심 보안·정합·거버넌스 보강
+
+- **`dotenv` 로드 & JWT 영속성 (`server/index.ts`)**: 최상단 `dotenv.config({ path: path.resolve(__dirname, '../.env') })` (`override: false`, `PORT=5001` 보존)로 `.env` 고정 64자리 `JWT_SECRET` 실제 활성화.
+- **JWT 탈취 취약점 폐쇄 & 구형 지갑 1회 전환 (`UserController.ts`, `user.ts`, `WalletService.ts`, `WalletAuthModal.tsx`)**:
+  - `GET /api/user/status/:walletAddress`: 화이트리스트 필드만 반환 (`secondPasswordHash`, `encryptedMnemonic`, `otpSecret`, `otpTempSecret`, `kycApplication`, `ipAddress` 차단).
+  - `POST /api/user/auth/verify`: `secondPasswordHash` 단독 발급 폐쇄, ECDSA 서명 전용(`400 SIGNATURE_REQUIRED`).
+  - `POST /api/user/register`: 생성 시 `signingPublicKey` + `proofSignature` 즉시 영구 바인딩 지원.
+  - `POST /api/user/auth/bind-legacy-key`: 구형 지갑(`signingPublicKey === null`) 1회성 전환(`PBKDF2 100,000 / 64바이트 / sha512` + `proofSignature`, 재호출 시 `403 SIGNING_KEY_IMMUTABLE`).
+  - 로그아웃 5종 키 일괄 소거(`MyWalletModal`, `MiningStatusModal`, `WalletService.clearAuthSession()`).
+- **Rate-Limit & 확장프로그램 만료 복구 (`server/index.ts`, `popup.js`)**: `/api/mining/verify-mnemonic`에 `authRateLimiter`(분당 30회) 적용, `popup.js` `handleUnauthorized()` `401` 복구.
+- **`TransferModal.tsx` 정합**: `[isOpen, network, type]` 변경 시 11개 입력·모달 상태 초기화(`receiptModal` 유지), 인증 에러 4종 4개국어 안내, `catch` 실제 에러 메시지 표출.
+- **코어 보상 `1 BW` & 익스플로러 정합 (`20261218_a`, `20261220_a`)**: `BitWishConfig.ts` `REWARD_SCHEDULE` `1 BW` 기준 통일, 구형 `src/core/BitWishBlock.js` 삭제, `ExplorerPage.tsx` `blockReward` 숫자 `0` falsy 오표기 수정.
+- **확장프로그램 `:59`초 정합 & KYC 공고 5대 전역 노출 (`20261220_b`)**: `ExtensionPolicyService.ts`(`normalizeBetaEndDateIso`, `syncExtensionPolicyToMiners`), `GET /api/kyc/config`(`shouldShowAnnouncement`, `periodLabel`), `KycNoticeBanner.tsx`, `HomePage` 전광판 `401` 해소.
+
 ---
 
 ## 7. 실측 검증 기록 및 실서버 출범 필수 체크리스트
@@ -239,7 +257,11 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 | 검증 항목 | 검증 대상 / 스크립트 | 실측 결과 |
 | :--- | :--- | :---: |
 | **TypeScript 컴파일 3종** | `server`, `src`, `BitWishNetwork_BlockChain` (`tsc --noEmit`) | ✅ 오류 0건 |
-| **프로덕션 Webpack 빌드** | `npm run build` (`dist/`) | ✅ `exit code 0` (`9.51s`, `3 warnings`) |
+| **프로덕션 Webpack 빌드** | `npm run build` (`dist/`) | ✅ `exit code 0` (`9788 ms`, `3 warnings`) |
+| **JWT 탈취 차단 & 구형 지갑 1회 전환** | `20261220_a` 공정 5 공격 재현 검증 (`status`, `auth/verify`, `bind-legacy-key`, `verify-mnemonic`) | ✅ `leaked=[]`, `400 SIGNATURE_REQUIRED`, `401`/`200`/`403 SIGNING_KEY_IMMUTABLE`, `429 RATE_LIMIT_EXCEEDED` |
+| **온체인·동시성·격리 회귀 E2E** | `test-onchain-all-phases-e2e.ts` (`$env:PORT='5055'`) | ✅ `exit code 0` (5대 검증 전수 PASS) |
+| **추천 보상 2블록 주조 회귀 E2E** | `test-referral-block-fix-e2e.ts` | ✅ `exit code 0` (부모 `#51`/자식 `#52` 1:1 매칭, 중복 `0건`) |
+| **확장 `:59`초 & KYC 기간 판별 단위** | `normalizeBetaEndDateIso()`, `evaluateKycPeriod()` | ✅ `11/11` 케이스 PASS |
 | **2차 비번 · 24단어 · 재발급 · OTP E2E** | `verify-20261215b-phase3.ts` (`register` · `challenge/verify` · `reset-second-password` · `otp`) | ✅ 4종 강도 검증 · 24단어 전용 로그인 · 위조서명 `403` 차단 · 재발급 `200 OK` · 미KYC `403` / 승인후 OTP `200 OK` |
 | **DB 백업 & 복구 리허설** | `npm run db:backup` & `npm run db:restore-rehearsal` | ✅ SHA-256 · 문서 수 100% 일치 |
 | **실전 DB 원상복구 & 변조 차단** | `npm run db:restore` (`Dry-Run` · `--db-prefix` · 1바이트 변조) | ✅ 17개 컬렉션 SHA-256 통과 · `ObjectId`/`Date` 복원 일치 · 변조 시 `exit 1` 즉시 차단 |
@@ -251,8 +273,9 @@ ${cleanSender}|${cleanRecipient}|${amountFixed50}|${feeFixed50}|${network}|${non
 
 ### 7-2. 실전 폐쇄형 메인넷 오픈 전 인프라·운영 필수 이행 사항
 
-코드와 로컬 검증은 완료되었으나, 실서버 정식 오픈을 위해서는 아래 4가지 운영/인프라 조건이 반드시 충족되어야 합니다.
-1. **실서버 `.env` 필수 설정**: `NODE_ENV=production`, 16자 이상의 고정 `JWT_SECRET`, `VALIDATOR_ENDPOINTS` (3~5개 분리된 검증 노드 URL 및 `VALIDATOR_HMAC_SECRET`).
-2. **MongoDB Replica Set 운영 전환**: 프로덕션 DB를 3노드 Replica Set(또는 MongoDB Atlas M10+)으로 연결해 `session.withTransaction()` 실제 활성화 및 일일 자동 백업 크론 등록.
-3. **실서버 HTTPS(SSL) & 실시간 모니터링**: 도메인 SSL 인증서 적용, 리버스 프록시 `trust proxy` 확인, 서버 예외·합의 실패 시 외부 실시간 경보(Telegram/Slack/Sentry 등) 연동.
-4. **베타테스트 무사고 리허설 완료**: 실제 참여자 대상 테스트넷 P2P · KYC · 15일 타임락 · 1:1 마그 전 주기 리허설 완료 후 `global_migration_status` 활성화.
+코드와 로컬 검증은 완료되었으나, 실서버 정식 오픈을 위해서는 아래 운영/인프라 조건 및 보안 백로그가 반드시 정리되어야 합니다.
+1. **실서버 `.env` 필수 설정 및 키 통일**: `NODE_ENV=production`, 16자 이상의 고정 `JWT_SECRET`, `VALIDATOR_ENDPOINTS` (3~5개 분리된 검증 노드 URL 및 `VALIDATOR_HMAC_SECRET`), **`.env`의 `MONGO_URI` ↔ 코드의 `MONGODB_URI` 키 이름 통일**.
+2. **레거시 보안 백로그**: `POST /api/user/login` 경로는 현재 `secondPasswordHash` 대조를 유지 중(`GET /api/user/status` 노출 차단으로 즉시 탈취는 불가) — 추후 제로-지식/ECDSA 기반 통합 검토 대상.
+3. **MongoDB Replica Set 운영 전환**: 프로덕션 DB를 3노드 Replica Set(또는 MongoDB Atlas M10+)으로 연결해 `session.withTransaction()` 실제 활성화 및 일일 자동 백업 크론 등록.
+4. **실서버 HTTPS(SSL) & 실시간 모니터링**: 도메인 SSL 인증서 적용, 리버스 프록시 `trust proxy` 확인, 서버 예외·합의 실패 시 외부 실시간 경보(Telegram/Slack/Sentry 등) 연동.
+5. **베타테스트 무사고 리허설 완료**: 실제 참여자 대상 테스트넷 P2P · KYC · 15일 타임락 · 1:1 마그 전 주기 리허설 완료 후 `global_migration_status` 활성화.
