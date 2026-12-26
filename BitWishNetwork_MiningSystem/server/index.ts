@@ -384,14 +384,30 @@ bwChainCore.initialize().then(async () => {
 
 const app = express();
 const PORT = process.env.PORT || 5001;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/bitwish_mining';
+// [공정 A-1-20261226] MONGODB_URI 표준 키 우선, 레거시 MONGO_URI 하위 호환 지원
+const MONGODB_URI = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://localhost:27017/bitwish_mining';
 const isProduction = process.env.NODE_ENV === 'production';
+
+// [공정 A-1-20261226] 리버스 프록시(Nginx/Cloudflare) 뒤 실제 클라이언트 IP 식별 (rateLimit·IP 제한 정합)
+if (isProduction) {
+    app.set('trust proxy', 1);
+}
 
 // [보안] Express 프레임워크 정보 노출 차단 (해커에게 서버 기술 스택 은닉)
 app.disable('x-powered-by');
-// [공정 2-20261213] Helmet HTTP 보안 헤더 일괄 적용 (XSS·Clickjacking·MIME 스니핑 방어)
+// [공정 2-20261213 & 공정 A-1-20261226] Helmet HTTP 보안 헤더 + 프로덕션 CSP Report-Only 사전 점검
 app.use(helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: isProduction ? {
+        reportOnly: true,
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'", "'unsafe-inline'"],
+            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+            fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+            imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+            connectSrc: ["'self'", 'https://bitwishnetwork.com', 'https://www.bitwishnetwork.com', 'wss://bitwishnetwork.com']
+        }
+    } : false,
     crossOriginEmbedderPolicy: false
 }));
 
