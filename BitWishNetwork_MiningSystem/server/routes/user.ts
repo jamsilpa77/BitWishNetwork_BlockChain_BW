@@ -91,6 +91,8 @@ router.post('/auth/verify', async (req, res) => {
             return res.status(401).json({ success: false, errorCode: 'INVALID_SIGNATURE', message: '지갑 서명 검증에 실패했습니다.' });
         }
         authChallengeStore.delete(cleanAddress.toLowerCase());
+        user.lastLoginAt = new Date();
+        await user.save();
         const token = signWalletJwt(user.walletAddress, 'USER');
         return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
     } catch (error) {
@@ -165,6 +167,7 @@ router.post('/auth/bind-legacy-key', async (req, res) => {
 
         user.signingPublicKey = cleanPubKey;
         if (typeof user.txNonce !== 'number') user.txNonce = 0;
+        user.lastLoginAt = new Date();
         await user.save();
 
         const token = signWalletJwt(user.walletAddress, 'USER');

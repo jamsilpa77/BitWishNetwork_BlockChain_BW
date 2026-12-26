@@ -279,7 +279,9 @@ export class UserController {
 
             console.log(`[REGISTER] New user registration: ${walletAddress}`);
 
-            const resolvedIp = ipAddress || (Array.isArray(req.headers['x-forwarded-for']) ? req.headers['x-forwarded-for'][0] : (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim()) || req.ip || '127.0.0.1';
+            // [공정 A-2 보완-20261226] 클라이언트 req.body.ipAddress 스푸핑 차단 — 서버 확인 req.ip만 신뢰
+            void ipAddress;
+            const resolvedIp = req.ip || '127.0.0.1';
 
             // [보안 강화] IP당 최대 지갑 생성 개수 제한 (3개)
             const MAX_WALLETS_PER_IP = 10;
@@ -400,37 +402,16 @@ export class UserController {
     }
 
     /**
-     * 사용자 로그인 (지갑 주소로 상태 조회)
+     * [공정 A-2-20261226] 레거시 사용자 로그인 비활성화 (410 GONE)
+     * - 프론트엔드/확장프로그램 전수 검색 결과 미사용 확인
+     * - secondPasswordHash 대조 기반 JWT 발급 경로를 폐쇄하고 ECDSA 챌린지-응답으로 단일화
      */
-    public async login(req: Request, res: Response): Promise<void> {
-        try {
-            const { walletAddress, secondPasswordHash } = req.body;
-
-            const user = await User.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') });
-            if (!user) {
-                res.status(404).json({ success: false, message: 'User not found' });
-                return;
-            }
-
-            // 2차 비밀번호 검증 (클라이언트에서 해시해서 보냄)
-            if (user.secondPasswordHash !== secondPasswordHash) {
-                res.status(401).json({ success: false, message: 'Invalid second password' });
-                return;
-            }
-
-            // 로그인 시간 업데이트
-            user.lastLoginAt = new Date();
-            await user.save();
-
-            const safeUser = user.toObject();
-            delete (safeUser as any).otpSecret;
-            delete (safeUser as any).otpTempSecret;
-
-            res.status(200).json({ success: true, data: safeUser, token: signWalletJwt(user.walletAddress, 'USER') });
-        } catch (error) {
-            console.error('Login error:', error);
-            res.status(500).json({ success: false, message: 'Internal server error' });
-        }
+    public async login(_req: Request, res: Response): Promise<void> {
+        res.status(410).json({
+            success: false,
+            errorCode: 'LEGACY_LOGIN_DEPRECATED',
+            message: '레거시 로그인 엔드포인트(/api/user/login)는 보안 정책에 따라 폐기되었습니다. /api/user/auth/challenge 및 /api/user/auth/verify (ECDSA 서명 인증)를 사용해 주십시오.'
+        });
     }
 
     /**

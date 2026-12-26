@@ -1,6 +1,6 @@
 # [초정밀 작업공정계획서] Track A 선행 운영 보안 차단 및 Track B PQC(`HKDF-SHA256` + `ML-DSA-65` 하이브리드) 격리 PoC
 
-> **문서 번호**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.1 — Stage 2·3 후속 실행 공정 추가)  
+> **문서 번호**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.2 — 감사 누락 보완 위치 명시)  
 > **수립 일자**: 2026-12-26  
 > **보관 위치**: `c:\BitWishNetwork_BlockChainMainnet\BitWishNetwork_Project_Reports\2026-12월_작업 공정 계획서 및 완료 보고서 보관함\20261226_a_TrackA선행운영보안_및_TrackB_PQC_HKDF_하이브리드서명PoC_초정밀_작업공정계획서.md`  
 > **근거 기술명세서**:  
@@ -43,7 +43,73 @@
 ==========
 
 
+# ✅ [공정 A-1] `.env` DB 키 통일 · `trust proxy` · `helmet` CSP Report-Only 설정 완료 보고서
 
+> **공정 기준**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.1) `[공정 A-1]`  
+> **완료 일시**: 2026-12-26  
+> **대상 파일**:  
+> - [server/index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts#L385-L413) *(최소 변경 `+19 / -3`줄)*  
+> - [.env.example](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/.env.example) *(신규 가이드 파일 — 시크릿 미포함)*  
+> **검증 결과**: 백엔드 `tsc --noEmit` **오류 0건 (`exit code 0`)** · `.env` Git 미추적 유지 · `PORT=5001` 변경 없음
+
+---
+
+## 1. 실제 변경 내역
+
+### 1) `server/index.ts`
+* **DB URI 키 호환 정리 (`L388`)**:
+  ```ts
+  const MONGODB_URI = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://localhost:27017/bitwish_mining';
+  ```
+  표준 키 **`MONGODB_URI`**를 최우선으로 읽되, 기존 로컬/레거시 `.env`의 `MONGO_URI`도 호환 지원해 오연결 위험을 제거했습니다.
+* **리버스 프록시 실제 IP 식별 (`L392-394`)**:
+  ```ts
+  if (isProduction) {
+      app.set('trust proxy', 1);
+  }
+  ```
+  운영 환경(`NODE_ENV=production`)에서 Nginx/Cloudflare 뒤의 모든 요청이 프록시 IP 1개로 뭉개지던 문제를 예방하여, `req.ip`·`express-rate-limit`·IP당 지갑 생성 제한이 **실제 클라이언트 IP** 기준으로 동작합니다.
+* **`helmet` CSP Report-Only 사전 점검 모드 (`L399-412`)**:
+  * 개발 환경에서는 `contentSecurityPolicy: false`를 유지해 로컬 Webpack/HMR에 영향이 없습니다.
+  * 운영 환경에서는 **`reportOnly: true`**로 동작해 기존 화면·폰트·이미지를 차단하지 않으면서 콘솔에서 CSP 위반 사항을 사전 점검할 수 있습니다.
+  * 허용 지시문: `defaultSrc 'self'`, `scriptSrc 'self' 'unsafe-inline'`, `styleSrc 'self' 'unsafe-inline' fonts.googleapis.com`, `fontSrc 'self' fonts.gstatic.com data:`, `imgSrc 'self' data: blob: https:`, `connectSrc 'self' bitwishnetwork.com www.bitwishnetwork.com wss://bitwishnetwork.com`.
+
+### 2) `.env.example` *(신규)*
+* 표준 환경변수 키(`NODE_ENV`, `PORT=5001`, `MONGODB_URI`, `JWT_SECRET`, `VALIDATOR_ENDPOINTS`, `VALIDATOR_HMAC_SECRET`, Track B 격리 플래그 기본 `false`) 및 **CSP `reportOnly: true → false` 전환 절차**를 명문화했습니다. *(실제 시크릿 값 없음)*
+
+---
+
+## 2. 검증 결과
+
+| 검증 항목 | 실측 결과 |
+| :--- | :---: |
+| **백엔드 TypeScript 컴파일** (`npx tsc --project server/tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **`.env` Git 추적 여부** (`git ls-files BitWishNetwork_MiningSystem/.env`) | ✅ 미추적(안전) |
+| **`PORT=5001` 기본값 유지 여부** | ✅ 유지 |
+| **로컬 개발 모드 영향 여부** | ✅ `isProduction === false` 시 `trust proxy` / `CSP` 미개입 (무영향) |
+
+> **정직한 검증 범위 고지**: `trust proxy`와 `CSP reportOnly`는 `NODE_ENV=production` 분기이므로 실제 효과는 실서버 배포 환경(`NODE_ENV=production` + Nginx/Cloudflare)에서 `Content-Security-Policy-Report-Only` 헤더 및 실제 클라이언트 IP 로그로 최종 확인합니다.
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 효과 · 시스템 환경
+
+### 1) 가시성 (Visibility)
+* `.env.example` 파일 1개만 보면 신규 운영자/서버 배포자가 어떤 환경변수를 필수 설정해야 하는지 한눈에 알 수 있습니다.
+* 운영 환경에서 `CSP Report-Only` 헤더를 통해 잠재적 비인가 외부 스크립트·리소스 호출을 서비스 중단 없이 사전 관측할 수 있습니다.
+
+### 2) 효율 (Efficiency)
+* `.env` 키 이름 불일치(`MONGO_URI` vs `MONGODB_URI`)로 인한 배포 장애 디버깅 시간을 사전에 없앴습니다.
+
+### 3) 보안·운영 정합성 효과 (Effect)
+* 리버스 프록시 환경에서 한 명의 어뷰저 때문에 전체 사용자가 동시에 `429 RATE_LIMIT_EXCEEDED`에 걸리거나, 모든 유저가 동일 프록시 IP로 잡혀 지갑 생성 제한(IP당 10개)에 오차단되는 실서비스 사고를 원천 차단합니다.
+
+### 4) 현재 조성된 시스템 환경
+* **완료된 것**: `20261226_a` Track A **`[공정 A-1]`**.
+* **다음 공정**:
+  * **`[공정 A-2]`**: 레거시 `POST /api/user/login` 보안 정리 & 로컬 니모닉 `AES-256-CBC → AES-256-GCM` 전환(기존 `CBC` 하위 호환 유지).
+  * **`[공정 A-3]`**: 실서버 인프라 이행 체크리스트(배포 시점).
+  * **Track B (`B-1 ~ B-4`)**: 실험용 PQC `HKDF-SHA256` · `sigScheme` · 5대 노드/지갑 하이브리드 PoC.
 
 
 =================================================================================================
@@ -57,11 +123,84 @@
   2. `WalletService.ts` 로컬 니모닉 암호화 `AES-256-CBC` → **`AES-256-GCM`** (AuthTag 검증 포함) 버전 접두사(`v2:gcm:...`) 도입 *(기존 `CBC` 암호문 읽기 하위 호환 100% 유지)*.
 * **완료 검증 기준**: 기존 `CBC` 저장 지갑 복호화 성공, 신규 `GCM` 암호문 1바이트 변조 시 복호화 즉시 거부.
 
+---
+
+### [공정 A-2 보완] 재감사 적발 누락분 핀포인트 수정 (대기 중)
+> **원칙**: 지시 전까지 실제 소스코드 미수정. **테스트용 IP당 지갑 생성 한도(`MAX_WALLETS_PER_IP = 10`)는 건드리지 않음** *(추후 실전 오픈 직전에 `3`으로 축소)*.
+* **정확한 수정 대상 위치 (딱 3곳)**:
+  1. **`BitWishNetwork_MiningSystem/server/controllers/UserController.ts` (`L282`, `register()`)**
+     * **현재 문제**: `req.body.ipAddress`를 `req.ip`보다 먼저 신뢰해 방문자가 가짜 IP를 보내면 실제 IP 추적이 우회됨.
+     * **수정 내용**: `req.body.ipAddress` 우선 참조를 제거하고, `req.ip` (리버스 프록시 `trust proxy: 1` 적용값) → `'127.0.0.1'` 순으로 서버가 직접 확인한 진짜 IP만 기록.
+  2. **`BitWishNetwork_MiningSystem/server/routes/user.ts` (`POST /api/user/auth/verify`, `POST /api/user/auth/bind-legacy-key`)**
+     * **현재 문제**: 구형 `/api/user/login` 폐기 후 실제 로그인 경로 2곳에 마지막 접속 시간(`lastLoginAt`) 갱신이 없음.
+     * **수정 내용**:
+       - `/auth/verify` 서명 검증 통과 직후: `user.lastLoginAt = new Date(); await user.save();` 추가.
+       - `/auth/bind-legacy-key` 저장(`await user.save()`) 직전: `user.lastLoginAt = new Date();` 추가.
+  3. **`BitWishNetwork_MiningSystem/server/index.ts` (`L467`)** *(선택 정리)*
+     * 폐기된 `app.use('/api/user/login', authRateLimiter);` 1줄 제거.
+* **완료 검증 기준**: 백엔드 `tsc --noEmit` 오류 0건, 지갑 생성 시 DB `users.ipAddress`에 가짜 요청값이 아닌 실제 `req.ip` 저장 확인, 로그인 성공 시 `lastLoginAt` 갱신 확인.
+
 
 ==========
 
 
+# ✅ [공정 A-2] + [공정 A-2 보완] 통합 초정밀 완료 보고서
 
+> **공정 기준**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.2) `[공정 A-2]` & `[공정 A-2 보완]`  
+> **완료 일시**: 2026-12-26  
+> **테스트용 한도 보존**: `MAX_WALLETS_PER_IP = 10` **변경 없음** *(추후 실전 오픈 직전에 `3`으로 축소)*  
+> **검증 결과**: 백엔드(`server/tsconfig.json`) · 프론트엔드(`tsconfig.json`) `tsc --noEmit` **오류 0건 (`exit code 0`)**
+
+---
+
+## 1. 실제 변경 내역 (4개 파일, 최소 핀포인트 수정)
+
+| 파일 | 공정 | 실제 변경 내용 |
+| :--- | :---: | :--- |
+| **[UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts#L282-L284)** | `A-2 보완` | `register()`에서 클라이언트가 보낸 가짜 `req.body.ipAddress` 및 임의 헤더 우선 참조를 제거하고, **서버가 직접 확인한 `req.ip || '127.0.0.1'`만 기록**하도록 차단 *(테스트용 `10개` 한도 유지)* |
+| **[UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts#L409-L415)** | `A-2` | 호출부 0곳인 구형 `POST /api/user/login`을 **`410 GONE` (`LEGACY_LOGIN_DEPRECATED`)**으로 폐기하여 `secondPasswordHash` 대조 기반 JWT 발급 경로 차단 |
+| **[server/routes/user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts#L93-L96)** | `A-2 보완` | 실제 사용하는 로그인 경로 2곳(`POST /api/user/auth/verify`, `POST /api/user/auth/bind-legacy-key`)에 **`user.lastLoginAt = new Date()`** 갱신 반영 *(`/signing-key`는 미변경 확인)* |
+| **[server/index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts#L467)** | `A-2 보완` | 폐기된 `/api/user/login`에 걸려 있던 미사용 `authRateLimiter` 1줄 제거 |
+| **[WalletService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/BlockchainService/WalletService.ts#L670-L718)** | `A-2` | 로컬 니모닉 암호화를 **`v2:gcm:` `AES-256-GCM`(12B IV + 16B AuthTag)**으로 강화하고, 기존 `AES-256-CBC` 암호문 복호화는 **100% 하위 호환 유지** |
+
+---
+
+## 2. 검증 결과 (실측 팩트)
+
+| 검증 항목 | 실측 결과 |
+| :--- | :---: |
+| **백엔드 TypeScript 컴파일** (`npx tsc --project server/tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **프론트엔드 TypeScript 컴파일** (`npx tsc --project tsconfig.json --noEmit`) | ✅ 오류 0건 (`exit code 0`) |
+| **프론트엔드 Webpack 프로덕션 빌드** (`[공정 A-2]` 실행 시점) | ✅ 성공 (`9538 ms`, `exit code 0`) |
+| **구형 `/api/user/login` 응답** | ✅ `410 LEGACY_LOGIN_DEPRECATED` |
+| **브라우저 `crypto-browserify` GCM 지원 확인** | ✅ `BROWSERIFY_GCM_OK=true` |
+| **기존 `CBC` 호환 · 신규 `GCM` 복호화 · 1바이트 변조 차단** | ✅ `CBC_COMPAT_OK=true`, `GCM_DECRYPT_OK=true`, `GCM_TAMPER_REJECTED=true` |
+| **`git diff` 범위 대조** (`/signing-key` 오수정 여부 등) | ✅ 위 4개 파일·지정 위치 외 변경 0줄 |
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 보안 효과 · 구현된 시스템
+
+### 1) 가시성 (Visibility)
+* **접속 이력 정확화**: 이제 사용자가 24단어 ECDSA 로그인 또는 구형 지갑 1회 전환 로그인을 할 때마다 DB `users.lastLoginAt`이 실제 최신 시각으로 갱신됩니다.
+* **암호화 버전 식별**: 저장된 니모닉 암호문 접두사(`v2:gcm:`)만 보면 신형 `GCM`인지 구형 `CBC`인지 바로 구분됩니다.
+* **폐기 안내 명확화**: 외부에서 폐기된 `/api/user/login`을 호출하면 `410 LEGACY_LOGIN_DEPRECATED`와 대체 경로가 명확히 반환됩니다.
+
+### 2) 효율 (Efficiency)
+* 안 쓰는 구형 로그인 경로와 그에 묶인 미사용 `rateLimit` 1줄이 정리되어, **사용자 JWT 발급 경로가 ECDSA 서명 인증으로 깔끔하게 단일화**되었습니다.
+* 기존 `CBC` 지갑을 강제로 다시 만들거나 이전할 필요 없이, 신규 저장분부터 자연스럽게 `GCM`으로 업그레이드됩니다.
+
+### 3) 보안 효과 (Effect)
+* **가짜 IP 스푸핑 차단**: 방문자가 요청 본문(`req.body.ipAddress`)에 가짜 IP를 적어 보내서 IP당 지갑 생성 한도(`10개`, 추후 오픈 시 `3개`)를 우회하던 구멍이 막혔습니다.
+* **구형 로그인 경로 완전 폐쇄**: `secondPasswordHash` 문자열 대조로 JWT를 내주던 레거시 경로가 완전히 차단되었습니다.
+* **로컬 니모닉 1바이트 변조 방어**: 브라우저에 저장된 `v2:gcm:` 암호문이나 태그가 1바이트라도 바뀌면 복호화 단계에서 즉시 거부됩니다.
+
+### 4) 현재 조성된 시스템 환경 (정직한 현위치)
+* **`Track A` 코드 작업 완료**: `[공정 A-1]` + `[공정 A-2]` + `[공정 A-2 보완]` 모두 완료.
+* **남은 항목**:
+  * **`[공정 A-3]`**: 실서버 배포 시점 인프라 이행 (HTTPS/TLS, 3노드 Replica Set, 검증 노드 분리, Redis).
+  * **오픈 직전 1줄 조정**: `UserController.ts` `MAX_WALLETS_PER_IP`를 `10` → `3`으로 축소.
+  * **`Track B` (`B-1 ~ B-4`)**: 실험용 양자내성암호(`HKDF-SHA256` · `sigScheme` · 5대 노드/지갑 하이브리드) PoC *(플래그 격리, 브라우저용 HKDF 주의 사항 계획서 반영 완료)*.
 
 
 =================================================================================================
@@ -78,7 +217,7 @@
 ==========
 
 
-
+- 모든 작업 끝나면 체크리스트 테스트 진행.
 
 
 =================================================================================================
@@ -87,6 +226,10 @@
 # 🔵 Track B — 실험용 양자내성암호(PQC) PoC (Testnet / Flag 격리)
 
 > **목표**: `21번 기술 명세서`의 `RFC 5869 HKDF-SHA256` + `ML-DSA-65` 하이브리드 서명 + 단방향 상태 머신을 **기본 비활성 플래그(`ENABLE_PQC_HYBRID_TESTNET=false`)** 아래 테스트넷/격리 스크립트에서 선제 검증합니다.
+
+
+==========
+
 
 ### [공정 B-1] 표준 `HKDF-SHA256` 파생 모듈 신설 & 테스트 벡터 자동 검증
 * **목적**: 임의 `SHA-256(prefix + seed)`가 아닌 RFC 5869 표준 KDF 모듈을 구현하고 3종 공식 테스트 벡터 1비트 일치를 자동 검증함.
@@ -97,7 +240,8 @@
   1. `deriveDomainSeed32(bip39Seed64, algorithm, purpose, accountIndex?)`:
      * `salt = 'BitWishNetwork-PQC-KDF-Salt-v1'`
      * `info = 'BITWISH|V1|' + algorithm + '|' + purpose + (accountIndex !== undefined ? '|ACCT:' + accountIndex : '')`
-     * `crypto.hkdfSync('sha256', ikm, salt, info, 32)` 반환.
+     * **백엔드(Node.js)**: `crypto.hkdfSync('sha256', ikm, salt, info, 32)` 사용.
+     * **브라우저(프론트엔드 주의)**: `crypto-browserify@3.12.1`에서 `hkdfSync` 미지원 가능성이 높으므로, 프론트엔드 연동 시에는 반드시 **WebCrypto `crypto.subtle.deriveBits('HKDF', ...)`** 또는 **`@noble/hashes/hkdf`**를 사용하도록 구현 분리.
   2. 공식 테스트 벡터 3종 자동 검증:
      * `USER_SIGNING_SEED` (`ML-DSA-65`) = `7aa7cbcba2bd1f90a420821f05611d011102c05aa163f5a20d8f4b98c771c5f5`
      * `VALIDATOR_SIGNING_SEED` (`ML-DSA-65`) = `143ed643b98bf484b8f521ea25eca677ecb97040ddbfb9597e56ee8c7fe8ca8e`
@@ -108,7 +252,67 @@
 ==========
 
 
+# ✅ [공정 B-1] 표준 `HKDF-SHA256` 파생 모듈 신설 & 테스트 벡터 자동 검증 완료 보고서
 
+> **공정 기준**: `BW-PLAN-PQC-DUALTRACK-20261226-A1` (Rev 1.2) `[공정 B-1]`  
+> **완료 일시**: 2026-12-26  
+> **기존 코드 변경**: **0줄** *(신규 파일 2개만 생성)*  
+> **검증 결과**: 공식 테스트 벡터 **3/3 (Node.js + WebCrypto 양쪽 100% 일치) PASS** · `BitWishNetwork_BlockChain` & 백엔드 `tsc --noEmit` **오류 0건 (`exit code 0`)**
+
+---
+
+## 1. 신규 생성 파일 및 세부 구현 내역
+
+### 1) [pqcKdf.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_BlockChain/src/core/pqcKdf.ts) *(신규)*
+* **표준 규격**: RFC 5869 `HKDF-SHA256` (`Extract-then-Expand`), 출력 길이 **`32바이트(256비트)`** (`ML-DSA-65` 내부 시드 $\xi$ 규격 직결).
+* **고정 파라미터**:
+  * `salt`: `'BitWishNetwork-PQC-KDF-Salt-v1'`
+  * `info`: `'BITWISH|V1|' + algorithm + '|' + purpose + (accountIndex !== undefined ? '|ACCT:' + accountIndex : '')`
+* **환경 분리 이중 구현** *(외부 패키지 설치 없음)*:
+  * **백엔드 / 검증 노드(Node.js)**: `deriveDomainSeed32(...)` — `crypto.hkdfSync('sha256', ikm, salt, info, 32)` 사용.
+  * **브라우저 / 프론트엔드**: `deriveDomainSeed32WebCrypto(...)` — WebCrypto `crypto.subtle.importKey` + `deriveBits({ name: 'HKDF', ... })` 사용 (`crypto-browserify@3.12.1`의 `hkdfSync` 미지원 문제 원천 우회).
+* **입력 안전 가드**:
+  * BIP-39 시드가 정확히 **64바이트**가 아니면 즉시 예외 차단.
+  * `accountIndex`가 0 이상의 정수가 아니면 즉시 예외 차단.
+
+### 2) [test-pqc-hkdf-vectors.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-pqc-hkdf-vectors.ts) *(신규 단위 테스트)*
+* DB 및 기존 운영 서비스와 완전히 분리된 순수 단위 검증 스크립트.
+* Salt Hex 일치, 공식 테스트 벡터 3종(Node.js + WebCrypto 교차 일치), `accountIndex` 도메인 분리, 잘못된 입력 차단을 자동 검증합니다.
+
+---
+
+## 2. 실측 검증 결과
+
+| 검증 항목 | 실측 결과 |
+| :--- | :---: |
+| **`Salt` Hex 일치** | ✅ `426974576973684e6574776f726b2d5051432d4b44462d53616c742d7631` |
+| **`Vector 1/3` `USER_SIGNING_SEED (ML-DSA-65)`** | ✅ Node=`OK` · WebCrypto=`OK` · `7aa7cbcba2bd1f90a420821f05611d011102c05aa163f5a20d8f4b98c771c5f5` |
+| **`Vector 2/3` `VALIDATOR_SIGNING_SEED (ML-DSA-65)`** | ✅ Node=`OK` · WebCrypto=`OK` · `143ed643b98bf484b8f521ea25eca677ecb97040ddbfb9597e56ee8c7fe8ca8e` |
+| **`Vector 3/3` `USER_SIGNING_SEED (SECP256K1)`** | ✅ Node=`OK` · WebCrypto=`OK` · `a55f61c561eee9f62c57ccec2a674ee7da95dc58d063329d9a0b4edcd9c9973c` |
+| **`accountIndex` 도메인 분리 (`base`/`ACCT:0`/`ACCT:1`)** | ✅ 3종 모두 서로 다른 32바이트 시드 생성 확인 |
+| **잘못된 입력 차단 (짧은 시드 / 음수 인덱스)** | ✅ 즉시 예외 차단 확인 |
+| **`BitWishNetwork_BlockChain` `tsc --noEmit`** | ✅ 오류 0건 (`exit code 0`) |
+| **`BitWishNetwork_MiningSystem` 백엔드 `tsc --noEmit`** | ✅ 오류 0건 (`exit code 0`) |
+
+> **정직한 상태 구분**: `[공정 B-1]`에서 기존 구동 코드는 **단 0줄도 수정하지 않았습니다.** (`git status`에 남아 있는 `M` 표시 4개는 직전 `[공정 A-2]` / `[공정 A-2 보완]`의 미커밋 변경분입니다.)
+
+---
+
+## 3. 이 작업으로 달라지는 가시성 · 효율 · 효과 · 구현된 시스템 환경
+
+### 1) 가시성 (Visibility)
+* 양자내성 키 시드 파생 규격이 문서 속 설명이 아니라 **실행 가능한 코드(`pqcKdf.ts`) + 언제든 재실행 가능한 3종 자동 테스트(`test-pqc-hkdf-vectors.ts`)**로 확정되었습니다.
+
+### 2) 효율 (Efficiency)
+* 추가 외부 암호 패키지 설치 없이 Node.js 내장 `hkdfSync`와 브라우저 표준 WebCrypto만으로 구현되어, **번들 크기 증가가 0바이트**이고 Node.js·브라우저 양쪽 모두 동일한 출력이 검증되었습니다.
+
+### 3) 보안·정합성 효과 (Effect)
+* 임의의 `SHA-256(prefix + seed)` 대신 국제 표준 **RFC 5869 `HKDF-SHA256`**을 사용해, 향후 `ML-DSA-65` 도입 시 도메인 간 키 혼동(Key Confusion) 없이 사용자 지갑·검증 노드·계정별 시드를 안전하게 분리할 수 있는 기반이 마련되었습니다.
+* 기존 `ECDSA_SECP256K1_V1` 주소 및 지갑 생성 동작에는 **전혀 영향을 주지 않습니다.**
+
+### 4) 현재 조성된 시스템 환경
+* **완료된 것**: `Track A` 코드(`A-1`, `A-2`, `A-2 보완`) + `Track B` **`[공정 B-1]`**.
+* **다음 공정**: **`[공정 B-2]`** `sigScheme` / `pqcPublicKey` / `witnessDigest` 하위 호환 스키마 도입 (`User.ts`, `Transaction.ts`, `signingVerifier.ts`).
 
 
 =================================================================================================

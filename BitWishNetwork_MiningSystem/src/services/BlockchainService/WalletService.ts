@@ -668,24 +668,45 @@ export class WalletService {
   }
 
   /**
-   * 니모닉 복호화 (AES-256-CBC)
+   * [공정 A-2-20261226] 니모닉 암호화 (AES-256-GCM, 무결성 AuthTag 포함)
+   * - 저장 포맷: v2:gcm:<saltHex>:<ivHex(12B)>:<authTagHex(16B)>:<cipherHex>
    */
   private encryptMnemonic(mnemonic: string, password: string): string {
     const salt = crypto.randomBytes(16);
     const key = crypto.pbkdf2Sync(password, salt, this.PBKDF2_ITERATIONS, this.KEY_LENGTH, 'sha256');
-    const iv = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(12);
 
-    const cipher = crypto.createCipheriv(this.ALGORITHM, key, iv);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     let encrypted = cipher.update(mnemonic, 'utf8', 'hex');
     encrypted += cipher.final('hex');
+    const authTag = cipher.getAuthTag();
 
-    return `${salt.toString('hex')}:${iv.toString('hex')}:${encrypted}`;
+    return `v2:gcm:${salt.toString('hex')}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
   }
 
   /**
-   * 니모닉 복호화
+   * [공정 A-2-20261226] 니모닉 복호화 (v2 AES-256-GCM 우선, 기존 AES-256-CBC 100% 하위 호환)
    */
   public decryptMnemonic(encryptedData: string, password: string): string {
+    if (encryptedData.startsWith('v2:gcm:')) {
+      const parts = encryptedData.split(':');
+      if (parts.length !== 6) throw new Error('Invalid GCM format');
+      const [, , saltHex, ivHex, authTagHex, encryptedHex] = parts;
+      if (!saltHex || !ivHex || !authTagHex || !encryptedHex) throw new Error('Invalid GCM format');
+
+      const salt = Buffer.from(saltHex, 'hex');
+      const iv = Buffer.from(ivHex, 'hex');
+      const authTag = Buffer.from(authTagHex, 'hex');
+      const key = crypto.pbkdf2Sync(password, salt, this.PBKDF2_ITERATIONS, this.KEY_LENGTH, 'sha256');
+
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(authTag);
+      let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
+      decrypted += decipher.final('utf8');
+      return decrypted;
+    }
+
+    // 레거시 AES-256-CBC 하위 호환 복호화
     const [saltHex, ivHex, encryptedHex] = encryptedData.split(':');
     if (!saltHex || !ivHex || !encryptedHex) throw new Error('Invalid format');
 

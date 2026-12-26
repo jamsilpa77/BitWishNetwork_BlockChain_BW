@@ -464,7 +464,6 @@ const sensitiveActionLimiter = rateLimit({
     message: { success: false, errorCode: 'RATE_LIMIT_EXCEEDED', message: '단시간 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주십시오.' }
 });
 
-app.use('/api/user/login', authRateLimiter);
 app.use('/api/user/register', authRateLimiter);
 app.use('/api/user/auth', authRateLimiter);
 app.use('/api/mining/verify-mnemonic', authRateLimiter);
