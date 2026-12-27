@@ -17,7 +17,10 @@ import {
     savePartnerPolicy,
     getKycNoticePolicy,
     saveKycNoticePolicy,
-    evaluateKycPeriod
+    evaluateKycPeriod,
+    getSigPolicy,
+    saveSigPolicy,
+    SigPolicyStage
 } from '../models/SystemConfig';
 import { settlementWorker } from '../cron/SettlementWorker';
 import { systemWalletService } from '../services/SystemWalletService';
@@ -45,11 +48,16 @@ function formatDateRange(dateString: string | Date): string {
  */
 router.get('/dashboard/stats', async (req, res) => {
     try {
-        const [totalUsers, activeMiners, pendingKyc] = await Promise.all([
+        const [totalUsers, activeMiners, pendingKyc, hybridWallets] = await Promise.all([
             User.countDocuments({}),
             MiningState.countDocuments({ isMining: true }),
-            User.countDocuments({ 'kycApplication.status': 'PENDING' })
+            User.countDocuments({ 'kycApplication.status': 'PENDING' }),
+            User.countDocuments({ sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' })
         ]);
+        const legacyWallets = Math.max(0, totalUsers - hybridWallets);
+        const hybridAdoptionRate = totalUsers > 0
+            ? Number(((hybridWallets / totalUsers) * 100).toFixed(2))
+            : 0;
 
         // 1. 기초 채굴 보상 합계
         const miningRewardAgg = await MiningState.aggregate([
@@ -103,7 +111,10 @@ router.get('/dashboard/stats', async (req, res) => {
                 totalUsers,
                 activeMiners,
                 totalIssued,
-                pendingKyc
+                pendingKyc,
+                hybridWallets,
+                legacyWallets,
+                hybridAdoptionRate
             }
         });
     } catch (error) {
@@ -112,6 +123,91 @@ router.get('/dashboard/stats', async (req, res) => {
             success: false,
             message: '대시보드 통계 집계 중 오류 발생: ' + (error as any).message
         });
+    }
+});
+
+/**
+ * [공정 C-4] GET /api/admin/security/sig-policy
+ * 관리자 전용 서명 체계 전환 거버넌스 스위치 조회 API (requireAdminAuth 적용)
+ */
+router.get('/security/sig-policy', async (_req, res) => {
+    try {
+        const [policy, totalUsers, hybridWallets] = await Promise.all([
+            getSigPolicy(),
+            User.countDocuments({}),
+            User.countDocuments({ sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' })
+        ]);
+        const hybridAdoptionRate = totalUsers > 0
+            ? Number(((hybridWallets / totalUsers) * 100).toFixed(2))
+            : 0;
+        return res.status(200).json({
+            success: true,
+            data: {
+                ...policy,
+                stats: {
+                    totalUsers,
+                    hybridWallets,
+                    legacyWallets: Math.max(0, totalUsers - hybridWallets),
+                    hybridAdoptionRate
+                }
+            }
+        });
+    } catch (error) {
+        console.error('[Admin Sig Policy GET Error]:', error);
+        return res.status(500).json({ success: false, message: '서명 정책 조회 중 오류가 발생했습니다.' });
+    }
+});
+
+/**
+ * [공정 C-4] POST /api/admin/security/sig-policy
+ * 관리자 전용 서명 체계 전환 거버넌스 스위치 변경 및 즉시 롤백 API (requireAdminAuth 적용)
+ * - 주의: 이미 HYBRID로 전환 완료된 개별 지갑의 다운그레이드는 본 스위치와 무관하게 계속 차단됨
+ */
+router.post('/security/sig-policy', async (req, res) => {
+    try {
+        const { newWalletRequireHybrid, stage, allowLegacyUpgrade } = req.body;
+        const allowedStages: SigPolicyStage[] = ['STAGE1_ECDSA', 'STAGE2_HYBRID', 'STAGE3_PQC_ONLY'];
+
+        const patch: Record<string, any> = {};
+        if (typeof newWalletRequireHybrid === 'boolean') {
+            patch.newWalletRequireHybrid = newWalletRequireHybrid;
+        }
+        if (stage !== undefined) {
+            if (typeof stage !== 'string' || !allowedStages.includes(stage as SigPolicyStage)) {
+                return res.status(400).json({
+                    success: false,
+                    errorCode: 'INVALID_SIG_POLICY_STAGE',
+                    message: '유효하지 않은 stage 값입니다. (허용: STAGE1_ECDSA, STAGE2_HYBRID, STAGE3_PQC_ONLY)'
+                });
+            }
+            patch.stage = stage as SigPolicyStage;
+        }
+        if (typeof allowLegacyUpgrade === 'boolean') {
+            patch.allowLegacyUpgrade = allowLegacyUpgrade;
+        }
+
+        if (Object.keys(patch).length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: '변경할 정책 항목(newWalletRequireHybrid, stage, allowLegacyUpgrade)이 없습니다.'
+            });
+        }
+
+        const adminEmail = (req as any).adminUser?.email || 'salmani1@naver.com';
+        const updated = await saveSigPolicy(patch, adminEmail);
+        console.log(`[Admin Sig Policy] 🛡️ 서명 정책 변경 완료 by ${adminEmail}:`, {
+            newWalletRequireHybrid: updated.newWalletRequireHybrid,
+            stage: updated.stage,
+            allowLegacyUpgrade: updated.allowLegacyUpgrade
+        });
+        return res.status(200).json({
+            success: true,
+            data: updated,
+            message: '서명 체계 전환 정책(sig_policy)이 업데이트되었습니다. (기전환 HYBRID 지갑 다운그레이드 금지는 계속 유지됩니다.)'
+        });
+    } catch (error) {
+        console.error('[Admin Sig Policy POST Error]:', error);
+        return res.status(500).json({ success: false, message: '서명 정책 업데이트 중 오류가 발생했습니다.' });
     }
 });
 

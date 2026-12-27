@@ -564,6 +564,8 @@ export class BlockMiningService {
                     data: typeof sealedBlock.toJSON === 'function' ? sealedBlock.toJSON() : sealedBlock,
                     consensus: {
                         finalityStatus: consensus.finalityStatus,
+                        sigScheme: consensus.sigScheme || 'ECDSA_SECP256K1_V1',
+                        ...(consensus.witnessDigest ? { witnessDigest: consensus.witnessDigest } : {}),
                         quorumRequired: consensus.quorumRequired,
                         approvedCount: consensus.approvedCount,
                         totalValidators: consensus.totalValidators,

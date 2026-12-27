@@ -37,6 +37,8 @@ export interface IValidatorAttestation {
 export interface IConsensusResult {
     finalityStatus: 'FINALIZED' | 'REJECTED';
     consensusMode?: 'DISTRIBUTED_HTTP' | 'IN_PROCESS_DEV';
+    sigScheme?: SignatureScheme;
+    witnessDigest?: string;
     quorumMet: boolean;
     totalValidators: number;
     quorumRequired: number;
@@ -289,9 +291,23 @@ class MultiValidatorConsensusService {
         }
 
         const quorumMet = attestations.length >= quorumRequired;
+        const blockWitnessDigest = attestations.length > 0
+            ? crypto
+                .createHash('sha256')
+                .update(
+                    attestations
+                        .map((a) => `${a.nodeId}:${a.witnessDigest || computeWitnessDigest(a.signature, a.pqcSignature || null)}`)
+                        .sort()
+                        .join('|'),
+                    'utf8'
+                )
+                .digest('hex')
+            : undefined;
         return {
             finalityStatus: quorumMet ? 'FINALIZED' : 'REJECTED',
             consensusMode: 'DISTRIBUTED_HTTP',
+            sigScheme: enablePqcHybrid ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1',
+            ...(blockWitnessDigest ? { witnessDigest: blockWitnessDigest } : {}),
             quorumMet,
             totalValidators,
             quorumRequired,

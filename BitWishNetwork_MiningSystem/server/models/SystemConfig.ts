@@ -483,12 +483,16 @@ export async function saveNetworkPhasePolicy(
 }
 
 /**
- * [공정 C-1] 지갑 서명 체계 전환 정책 (sig_policy)
+ * [공정 C-1 & 공정 C-4] 지갑 서명 체계 전환 정책 (sig_policy)
  * - newWalletRequireHybrid: 신규 지갑 생성 시 HYBRID(ECDSA + ML-DSA-65) 공개키 즉시 등록 필수 여부
- * - Stage 2 [공정 C-2] 프론트엔드 이중 서명 로그인/송금 연동 완료 전까지 안전한 기본값 false 유지
+ * - stage: 전체 전환 단계 ('STAGE1_ECDSA' | 'STAGE2_HYBRID' | 'STAGE3_PQC_ONLY')
+ * - 이미 HYBRID로 전환된 개별 지갑의 다운그레이드는 본 정책과 무관하게 항상 금지됨
  */
+export type SigPolicyStage = 'STAGE1_ECDSA' | 'STAGE2_HYBRID' | 'STAGE3_PQC_ONLY';
+
 export interface ISigPolicyConfig {
     newWalletRequireHybrid: boolean;
+    stage: SigPolicyStage;
     allowLegacyUpgrade: boolean;
     updatedAt?: Date;
     updatedBy?: string;
@@ -498,6 +502,7 @@ export const SIG_POLICY_KEY = 'sig_policy';
 
 export const DEFAULT_SIG_POLICY: ISigPolicyConfig = {
     newWalletRequireHybrid: false,
+    stage: 'STAGE1_ECDSA',
     allowLegacyUpgrade: true
 };
 

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import crypto from 'crypto';
 import { QRCodeSVG } from 'qrcode.react';
 import { walletService, validateSecondPasswordStrength } from '../../services/BlockchainService/WalletService';
+import { signingService } from '../../services/BlockchainService/SigningService';
 import { apiService } from '../../services/ApiService';
 import { LanguageManager } from '@/utils/LanguageManager/LanguageManager';
 import { Decimal } from 'decimal.js';
@@ -56,6 +58,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
         referralReward: Decimal;
         referralBonus: Decimal;
         isOTPEnabled: boolean;
+        sigScheme?: string;
         isKycVerified: boolean;
         kycVerifiedDate?: string | null;
         myReferralCode?: string;
@@ -70,6 +73,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
         referralReward: new Decimal(0),
         referralBonus: new Decimal(0),
         isOTPEnabled: false,
+        sigScheme: 'ECDSA_SECP256K1_V1',
         isKycVerified: false,
         kycVerifiedDate: null,
         myReferralCode: '',
@@ -102,6 +106,12 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
     const [resetPwError, setResetPwError] = useState('');
     const [resetPwSuccess, setResetPwSuccess] = useState('');
     const [resetPwLoading, setResetPwLoading] = useState(false);
+
+    // [공정 C-3] 설정 탭 기존 ECDSA_ONLY 지갑 자발 HYBRID(ECDSA + ML-DSA-65) 업그레이드 상태
+    const [pqcUpgradePw, setPqcUpgradePw] = useState('');
+    const [pqcUpgradeLoading, setPqcUpgradeLoading] = useState(false);
+    const [pqcUpgradeError, setPqcUpgradeError] = useState('');
+    const [pqcUpgradeSuccess, setPqcUpgradeSuccess] = useState('');
     const [otpError, setOtpError] = useState('');
     const [otpSuccessMsg, setOtpSuccessMsg] = useState('');
     const [otpCopied, setOtpCopied] = useState(false);
@@ -371,6 +381,7 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                     referralReward: new Decimal(r?.referralRewardStorage || u?.referralRewardStorage || '0'),
                     referralBonus: new Decimal(r?.referralBonusStorage || u?.referralBonusStorage || '0'),
                     isOTPEnabled: u?.isOTPEnabled || false,
+                    sigScheme: u?.sigScheme || 'ECDSA_SECP256K1_V1',
                     isKycVerified: u?.isKycVerified || false,
                     kycVerifiedDate: u?.kycVerifiedDate || u?.approvedAt || null,
                     myReferralCode: r?.referralCode || u?.myReferralCode || '',
@@ -1601,6 +1612,104 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                 >
                                     {resetPwLoading ? '...' : (currentLanguage === 'en' ? 'Reset Second Password' : currentLanguage === 'ja' ? '第2パスワード再発行' : currentLanguage === 'zh' ? '重置二级密码' : '2차 비밀번호 재발급')}
                                 </button>
+                            </div>
+
+                            {/* [공정 C-3] 기존 ECDSA_ONLY 지갑 자발 HYBRID(ECDSA + ML-DSA-65) 업그레이드 */}
+                            <div style={{ marginTop: '18px', paddingTop: '18px', borderTop: '1px solid #1E293B' }}>
+                                <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#F8FAFC' }}>
+                                    🛡️ {currentLanguage === 'en' ? 'Quantum-Safe (HYBRID) Security Upgrade' : currentLanguage === 'ja' ? '耐量子(HYBRID)セキュリティアップグレード' : currentLanguage === 'zh' ? '后量子(HYBRID)安全升级' : '양자내성(HYBRID) 보안 업그레이드'}
+                                </h3>
+                                <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#94A3B8', lineHeight: 1.5 }}>
+                                    {walletData.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1'
+                                        ? (currentLanguage === 'en' ? 'This wallet is permanently protected by ECDSA + ML-DSA-65 dual signatures.' : '이 지갑은 ECDSA + ML-DSA-65 이중 서명(HYBRID)으로 영구 보호되고 있습니다.')
+                                        : (currentLanguage === 'en' ? 'Upgrade once from ECDSA_ONLY to HYBRID (ECDSA + ML-DSA-65). Cannot be downgraded after upgrade.' : '기존 ECDSA 단일 서명 지갑을 1회성으로 HYBRID(ECDSA + ML-DSA-65) 이중 서명으로 전환합니다. 전환 후에는 구형으로 되돌릴 수 없습니다.')}
+                                </p>
+
+                                {walletData.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1' || pqcUpgradeSuccess ? (
+                                    <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.15)', border: '1px solid #10B981', color: '#34D399', fontSize: '13px', fontWeight: 700 }}>
+                                        ✅ {pqcUpgradeSuccess || (currentLanguage === 'en' ? 'HYBRID_ECDSA_MLDSA65_V1 Active' : 'HYBRID_ECDSA_MLDSA65_V1 양자내성 보안 적용 완료')}
+                                    </div>
+                                ) : (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                        <input
+                                            type="password"
+                                            value={pqcUpgradePw}
+                                            onChange={(e) => setPqcUpgradePw(e.target.value)}
+                                            placeholder={currentLanguage === 'en' ? 'Enter second password to authorize upgrade' : '업그레이드 승인용 2차 비밀번호 입력'}
+                                            style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #334155', backgroundColor: '#1E293B', color: '#F8FAFC', fontSize: '13px', boxSizing: 'border-box' }}
+                                        />
+                                        {pqcUpgradeError && (
+                                            <div style={{ fontSize: '12px', color: '#FCA5A5', backgroundColor: 'rgba(239,68,68,0.15)', padding: '8px 10px', borderRadius: '6px' }}>
+                                                ⚠️ {pqcUpgradeError}
+                                            </div>
+                                        )}
+                                        <button
+                                            type="button"
+                                            disabled={pqcUpgradeLoading}
+                                            onClick={async () => {
+                                                setPqcUpgradeError('');
+                                                setPqcUpgradeSuccess('');
+                                                if (!pqcUpgradePw.trim()) {
+                                                    setPqcUpgradeError(currentLanguage === 'en' ? 'Please enter your second password.' : '2차 비밀번호를 입력해 주십시오.');
+                                                    return;
+                                                }
+                                                const localWallet = walletService.getWalletFromStorage();
+                                                if (!localWallet?.encryptedMnemonic) {
+                                                    setPqcUpgradeError('로컬 지갑 암호화 키를 찾을 수 없습니다. 다시 로그인해 주십시오.');
+                                                    return;
+                                                }
+                                                setPqcUpgradeLoading(true);
+                                                try {
+                                                    const decryptedMnemonic = await walletService.verifyAndDecryptMnemonicForTransfer(
+                                                        localWallet,
+                                                        walletAddress,
+                                                        pqcUpgradePw.trim()
+                                                    );
+                                                    const cleanAddr = walletAddress.trim().toUpperCase();
+                                                    const hybridPair = await signingService.deriveHybridKeyPairFromMnemonic(decryptedMnemonic);
+                                                    const timestamp = Date.now();
+                                                    const pubKeyHash = crypto
+                                                        .createHash('sha256')
+                                                        .update(Buffer.from(hybridPair.pqcPublicKey, 'hex'))
+                                                        .digest('hex');
+                                                    const upgradePayload = `BITWISH_UPGRADE_PQC:${cleanAddr}:${timestamp}:${pubKeyHash}`;
+                                                    const signature = signingService.signPayload(upgradePayload, hybridPair.signingPrivateKey);
+                                                    const pqcProofSignature = signingService.signPqcPayload(upgradePayload, hybridPair.pqcSecretKey);
+                                                    const token = typeof window !== 'undefined' ? localStorage.getItem('bw_auth_token') : null;
+
+                                                    const resp = await fetch('/api/user/upgrade-pqc-key', {
+                                                        method: 'POST',
+                                                        headers: {
+                                                            'Content-Type': 'application/json',
+                                                            ...(token ? { Authorization: `Bearer ${token}` } : {})
+                                                        },
+                                                        body: JSON.stringify({
+                                                            walletAddress: cleanAddr,
+                                                            signature,
+                                                            pqcPublicKey: hybridPair.pqcPublicKey,
+                                                            pqcProofSignature,
+                                                            timestamp
+                                                        })
+                                                    });
+                                                    const json = await resp.json();
+                                                    if (!resp.ok || !json.success) {
+                                                        throw new Error(json.message || 'HYBRID 보안 업그레이드에 실패했습니다.');
+                                                    }
+                                                    setWalletData(prev => ({ ...prev, sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' }));
+                                                    setPqcUpgradeSuccess('양자내성(HYBRID_ECDSA_MLDSA65_V1) 보안 업그레이드가 영구 완료되었습니다.');
+                                                    setPqcUpgradePw('');
+                                                } catch (err: any) {
+                                                    setPqcUpgradeError(err?.message || '양자내성 보안 업그레이드 중 오류가 발생했습니다.');
+                                                } finally {
+                                                    setPqcUpgradeLoading(false);
+                                                }
+                                            }}
+                                            style={{ padding: '11px 16px', borderRadius: '8px', border: 'none', backgroundColor: '#059669', color: '#FFFFFF', fontWeight: 700, fontSize: '13px', cursor: pqcUpgradeLoading ? 'not-allowed' : 'pointer' }}
+                                        >
+                                            {pqcUpgradeLoading ? '...' : (currentLanguage === 'en' ? 'Quantum-Safe (HYBRID) Security Upgrade' : currentLanguage === 'ja' ? '耐量子(HYBRID)セキュリティアップグレード' : currentLanguage === 'zh' ? '后量子(HYBRID)安全升级' : '양자내성(HYBRID) 보안 업그레이드')}
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

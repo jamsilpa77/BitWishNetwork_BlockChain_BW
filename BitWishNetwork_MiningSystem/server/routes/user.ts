@@ -59,6 +59,7 @@ router.get('/sig-policy', async (_req, res) => {
             success: true,
             data: {
                 newWalletRequireHybrid: Boolean(policy.newWalletRequireHybrid),
+                stage: policy.stage || 'STAGE1_ECDSA',
                 allowLegacyUpgrade: Boolean(policy.allowLegacyUpgrade)
             }
         });

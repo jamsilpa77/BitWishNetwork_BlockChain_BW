@@ -730,7 +730,71 @@ flowchart LR
 ==========
 
 
+**[공정 C-2] 송금 · 챌린지 로그인 이중 서명(`AND` 검증) 및 다운그레이드 차단 적용** 작업과 통합 검증을 완료했습니다.
 
+---
+
+### 1. 수정 파일 및 핵심 변경 내용
+
+| 구분 | 파일 | 핵심 변경 내용 |
+| :--- | :--- | :--- |
+| 수정 | [UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts) | `GET /api/user/status/:walletAddress` 화이트리스트 응답에 `sigScheme` 추가 *(클라이언트가 해당 지갑이 `HYBRID`인지 정확히 식별)* |
+| 수정 | [user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts) | `POST /api/user/auth/verify` 보강:<br>• `HYBRID` 명시 요청 + `pqcSignature` 누락 → **`400 PQC_SIGNATURE_REQUIRED`**<br>• `ECDSA_ONLY` 또는 `sigScheme` 생략(다운그레이드 시도) → **`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`**<br>• `HYBRID` 지갑에서 `ECDSA` 위조 → **`403 INVALID_SIGNATURE`**<br>• `HYBRID` 지갑에서 `ML-DSA-65` 위조 → **`403 INVALID_PQC_SIGNATURE`**<br>• 두 서명 모두 유효 시에만 JWT 발급(`200`) |
+| 수정 | [FeeDistributionEngine.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/FeeDistributionEngine.ts) | **`TESTNET` + `MAINNET` 양쪽 모두**에 동일 규칙 적용:<br>• `HYBRID` 명시 요청 + `pqcSignature` 누락 → **`400 PQC_SIGNATURE_REQUIRED`**<br>• `ECDSA_ONLY` 다운그레이드 시도 → **`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`**<br>• `ECDSA` 위조 → **`403 INVALID_SIGNATURE`**, `ML-DSA-65` 위조 → **`403 INVALID_PQC_SIGNATURE`**<br>• `MAINNET` `Transaction` 문서에도 `sigScheme` 및 `witnessDigest` 저장 |
+| 수정 | [WalletService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/BlockchainService/WalletService.ts) | `restoreWalletWithMnemonicOnly()`에서 `serverData?.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1'`일 때 `deriveHybridKeyPairFromMnemonic()`으로 `ECDSA` + `ML-DSA-65` **이중 서명**을 생성해 `/api/user/auth/verify`에 전송 |
+| 수정 | [TransferModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/TransferModal.tsx) | 송금 시 `serverUser.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1'`이면 `ECDSA` + `ML-DSA-65` **이중 서명**을 생성해 `/api/transactions/transfer`에 전송 + `PQC_SIGNATURE_REQUIRED`, `INVALID_PQC_SIGNATURE`, `SIG_SCHEME_DOWNGRADE_FORBIDDEN` 4개국어 에러 안내 추가 |
+| 보강 | [test-pqc-upgrade-downgrade.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-pqc-upgrade-downgrade.ts) | `5-1`(로그인 `pqcSignature` 누락 `400`), `5-2`(로그인 `ECDSA` 위조 `403`), `8-1`(`TESTNET` 송금 `pqcSignature` 누락 `400`) 검증 3건 추가 |
+
+> **※ `WalletAuthModal.tsx` 미수정 사유 (정직한 사실)**: `WalletAuthModal.tsx`는 로그인 시 `walletService.restoreWalletWithMnemonicOnly()`를 호출하고 오류 메시지를 그대로 표출하는 구조입니다. 따라서 실제 서명·검증 호출이 있는 `WalletService.ts`를 수정함으로써 모달 UI 변경 없이 이중 서명 로그인이 그대로 작동합니다.
+
+---
+
+### 2. 검증 결과
+
+1. **백엔드 타입체크** (`npx tsc --project server/tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+2. **프론트엔드 타입체크** (`npx tsc --project tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+3. **웹팩 프로덕션 빌드** (`npm run build`): **컴파일 성공 (`exit 0`)** *(기존 이미지/번들 크기 경고 3건 외 신규 오류 0건)*
+4. **이중 서명 및 다운그레이드 차단 통합 검증** (`test-pqc-upgrade-downgrade.ts`): **14/14 PASS (`exit 0`)**
+
+| # | 검증 시나리오 | 기대 결과 | 실측 결과 |
+| :-: | :--- | :--- | :--- |
+| 1 | `upgrade-pqc-key`: 위조 `ML-DSA-65` | `403 INVALID_PQC_SIGNATURE` | **PASS** |
+| 2 | `upgrade-pqc-key`: 위조 `ECDSA` | `403 INVALID_SIGNATURE` | **PASS** |
+| 3 | `upgrade-pqc-key`: 유효 이중 서명 | `200` / `HYBRID_ECDSA_MLDSA65_V1` | **PASS** |
+| 4 | `upgrade-pqc-key`: 덮어쓰기 재호출 | `403 PQC_KEY_IMMUTABLE` | **PASS** |
+| 5 | 로그인: `HYBRID` 지갑 `ECDSA_ONLY` 다운그레이드 | `403 SIG_SCHEME_DOWNGRADE_FORBIDDEN` | **PASS** |
+| 5-1 | 로그인: `HYBRID` 명시 + `pqcSignature` 누락 | `400 PQC_SIGNATURE_REQUIRED` | **PASS** |
+| 5-2 | 로그인: `HYBRID` + 위조 `ECDSA` | `403 INVALID_SIGNATURE` | **PASS** |
+| 6 | 로그인: `HYBRID` + 위조 `ML-DSA-65` | `403 INVALID_PQC_SIGNATURE` | **PASS** |
+| 7 | 로그인: `HYBRID` + 유효 이중 서명 | `200` (JWT 발급) | **PASS** |
+| 8 | `TESTNET` 송금: `ECDSA_ONLY` 다운그레이드 | `403 SIG_SCHEME_DOWNGRADE_FORBIDDEN` | **PASS** |
+| 8-1 | `TESTNET` 송금: `HYBRID` 명시 + `pqcSignature` 누락 | `400 PQC_SIGNATURE_REQUIRED` | **PASS** |
+| 9 | `TESTNET` 송금: 위조 `ML-DSA-65` | `403 INVALID_PQC_SIGNATURE` | **PASS** |
+| 10 | `TESTNET` 송금: 유효 이중 서명 | `200` (`txHash` 생성) | **PASS** |
+| 11 | `Transaction` 문서 `sigScheme`·`witnessDigest` 저장 | `HYBRID` + 32B 해시 일치 | **PASS** |
+
+> ※ 참고: 로컬 MongoDB 접속이 필요한 검증 스크립트는 승인 실행(`BypassSandbox`)으로 수행했습니다. `MAINNET` 송금 분기는 코드 수준으로 동일 적용·타입체크 완료했으며, 실전 `MAINNET` 잔액 송금 E2E는 테스트 데이터 보호를 위해 별도 모의 스크립트로 실행하지 않았습니다.
+
+---
+
+### 3. 작업 결과 분석 (가시성 · 효율 · 효과 · 구현된 시스템 환경)
+
+* **가시성 (Visibility)**
+  * `GET /api/user/status/:walletAddress`에서 `sigScheme`이 반환되어 프론트엔드와 운영 점검 시 어떤 지갑이 `HYBRID`인지 즉시 구분됩니다.
+  * `TransferModal.tsx`에서 `PQC_SIGNATURE_REQUIRED`, `INVALID_PQC_SIGNATURE`, `SIG_SCHEME_DOWNGRADE_FORBIDDEN` 3종 오류를 **한·영·일·중 4개국어**로 명확하게 안내합니다.
+  * `TESTNET`과 `MAINNET` 트랜잭션 문서 모두에 `sigScheme`과 `witnessDigest`(32바이트)가 기록됩니다.
+
+* **효율 (Efficiency)**
+  * 기존 `ECDSA_SECP256K1_V1` 지갑은 `ML-DSA-65` 키 파생이나 검증을 전혀 수행하지 않으므로 **기존 지갑의 속도·동작에 변화가 없습니다.**
+  * `HYBRID` 지갑만 로그인·송금 시 브라우저에서 `deriveHybridKeyPairFromMnemonic()`으로 이중 서명을 생성해 전송합니다.
+
+* **효과 (Effect / Security)**
+  * **`AND` 이중 서명 강제**: `HYBRID` 지갑은 `ECDSA`와 `ML-DSA-65` 두 서명이 **모두 유효**해야만 로그인과 송금(`TESTNET`·`MAINNET`)이 통과됩니다. 어느 한쪽이라도 위조되면 즉시 **`403`** 거부됩니다.
+  * **누락·다운그레이드 분리 차단**: `HYBRID` 요청에서 양자 서명을 빼면 **`400 PQC_SIGNATURE_REQUIRED`**, 구형 `ECDSA_ONLY` 방식으로 내려보내면 **`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`**으로 영구 차단됩니다.
+
+* **현재 구현된 시스템 환경**
+  * 완료: `Track A (A-1, A-2, A-2 보완)` + `Track B (B-1~B-4)` + **`Stage 2 [공정 C-1]`** + **`Stage 2 [공정 C-2]`**.
+  * 이제 **신규 지갑 `HYBRID` 등록(`C-1`) + `HYBRID` 로그인/송금 이중 서명(`C-2`)** 양쪽이 모두 프론트엔드와 백엔드에 연결되었습니다.
 
 
 =================================================================================================
@@ -749,7 +813,66 @@ flowchart LR
 ==========
 
 
+**[공정 C-3] 기존 지갑 자발 전환 UI · 블록 `witnessDigest` 저장 · 5대 검증 노드 하이브리드 합의 · 관리자 전환율 모니터링** 작업과 검증을 완료했습니다.
 
+---
+
+### 1. 수정 파일 및 핵심 변경 내용
+
+| 구분 | 파일 | 핵심 변경 내용 |
+| :--- | :--- | :--- |
+| 수정 | [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx) | • `walletData` 상태에 `sigScheme` 추가 (`GET /api/user/status` 연동)<br>• **설정 탭**에 **`양자내성(HYBRID) 보안 업그레이드`** 섹션 및 원클릭 버튼 신설<br>• 2차 비밀번호로 브라우저 메모리에서만 니모닉 복호화 → `deriveHybridKeyPairFromMnemonic()`으로 `ECDSA` + `ML-DSA-65` 이중 소유권 서명 생성 → `POST /api/user/upgrade-pqc-key` (`Authorization: Bearer <token>`) 호출<br>• 이미 전환된 지갑은 버튼 대신 `HYBRID_ECDSA_MLDSA65_V1 양자내성 보안 적용 완료` 초록 배지 표시 |
+| 수정 | [MultiValidatorConsensusService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/MultiValidatorConsensusService.ts) | • `IConsensusResult`에 `sigScheme?`, `witnessDigest?` 필드 추가<br>• 각 검증 노드 합의 결과를 정렬·해시해 블록 단위 `witnessDigest`(`SHA-256`) 산출 후 반환 |
+| 수정 | [BlockMiningService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/BlockMiningService.ts) | • `blocks` 컬렉션 저장 시 `consensus.sigScheme` 및 `consensus.witnessDigest` 분리 저장 반영 |
+| 수정 | [admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts) | • `GET /api/admin/dashboard/stats`에 `hybridWallets`, `legacyWallets`, `hybridAdoptionRate`(%) 집계 추가 |
+| 수정 | [AdminPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/AdminPage/AdminPage.tsx) | • 관리자 대시보드에 **`HYBRID 양자보안 전환율 (전환 수 / 전체)`** 모니터링 카드 추가 |
+
+---
+
+### 2. 검증 결과
+
+1. **백엔드 타입체크** (`npx tsc --project server/tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+2. **프론트엔드 타입체크** (`npx tsc --project tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+3. **웹팩 프로덕션 빌드** (`npm run build`): **컴파일 성공 (`exit 0`)** *(기존 이미지/번들 크기 경고 3건 외 신규 오류 0건)*
+4. **5대 독립 검증 노드 `HYBRID` 합의 실측** (`test-validator-pqc-chaos.ts`): **5/5 시나리오 PASS (`exit 0`)**
+
+| 시나리오 | 검증 내용 | 실측 결과 | 판정 |
+| :-: | :--- | :--- | :---: |
+| 1 | 5/5 정상 `HYBRID` 합의 | `FINALIZED (5/5)` | **PASS** |
+| 2 | 1대 장애 (4/5 생존) | `FINALIZED (4/5)` | **PASS** |
+| 3 | 2대 장애 (3/5 생존, Split-Brain 방어) | `REJECTED (3/5)` | **PASS** |
+| 4 | `ECDSA` 정상 + `ML-DSA-65` 위조 (2대) | `REJECTED (3/5, 위조 2건 차단)` | **PASS** |
+| 5 | 평균 지연시간 · 용량 실측 (5회 평균) | `ECDSA_ONLY` **`14.90 ms`** (`1,743 B`) vs `HYBRID` **`18.25 ms`** (`54,941 B`, Witness **`32 B`**) | **PASS** |
+
+> **※ `.env` 변경 여부 정직 보고**: 로컬 `.env` 파일의 비밀값 보호 및 기존 개발 환경 안전을 위해 제가 `.env`를 임의로 수정하지 않았습니다. 실제 5대 검증 노드 하이브리드 모드를 켜실 때에는 `.env` *(또는 실서버 환경변수)*에 아래 1줄을 추가하고 검증 노드를 재시작하시면 됩니다.
+> ```env
+> ENABLE_PQC_HYBRID_VALIDATOR=true
+> ```
+
+---
+
+### 3. 작업 결과 분석 (가시성 · 효율 · 효과 · 구현된 시스템 환경)
+
+* **가시성 (Visibility)**
+  * **사용자**: `나의 지갑 → 설정` 탭에서 내 지갑이 구형(`ECDSA_ONLY`)인지 양자내성(`HYBRID`)으로 보호 중인지 배지로 즉시 확인할 수 있습니다.
+  * **관리자**: `관리자 페이지 → 대시보드`에서 전체 지갑 중 몇 명(`%`)이 `HYBRID`로 전환했는지 실시간으로 볼 수 있습니다.
+  * **블록 원장**: 확정 블록의 `consensus` 영역에 `sigScheme`과 `witnessDigest`(32바이트)가 기록되어 합의 체계를 추적할 수 있습니다.
+
+* **효율 (Efficiency)**
+  * 기존 `ECDSA_ONLY` 사용자는 별도 새 지갑을 만들거나 코인을 옮길 필요 없이 **기존 지갑 설정 탭에서 2차 비밀번호 입력 1회만으로** `HYBRID` 전환이 끝납니다.
+  * 5대 검증 노드 `HYBRID` 합의 평균 지연 증가는 약 **`+3.35 ms`**(`14.90 ms → 18.25 ms`)로 체감 속도에 거의 영향이 없습니다.
+
+* **효과 (Effect / Security)**
+  * **전체 생명주기 완성**: **지갑 생성(`C-1`) → 로그인/송금 이중 서명 및 다운그레이드 차단(`C-2`) → 기존 지갑 자발 업그레이드 UI · 5대 노드 이중 합의 · 관리자 전환율 관제(`C-3`)**까지 `Stage 2` 전 구간이 연결되었습니다.
+  * **1회성 불변 업그레이드**: `MyWalletModal`에서 업그레이드된 지갑은 즉시 DB `sigScheme = 'HYBRID_ECDSA_MLDSA65_V1'`로 고정되며, 이후 구형 `ECDSA_ONLY`로 내려가는 시도는 `403`으로 영구 차단됩니다.
+
+* **현재 구현된 시스템 환경 & 대표님 눈 확인 순서**
+  * **구현 완료**: `Track A (A-1, A-2, A-2 보완)` + `Track B (B-1~B-4)` + **`Stage 2 (C-1, C-2, C-3)`** 코드·빌드·자동 검증 전체 완료.
+  * **브라우저 직접 확인 순서** *(원하실 때 테스트)*:
+    1. 기존 지갑 로그인 → `나의 지갑 → 설정` 탭 하단의 **`양자내성(HYBRID) 보안 업그레이드`** 섹션에서 2차 비밀번호 입력 후 버튼 클릭 → 초록색 완료 배지 확인.
+    2. 로그아웃 → 24단어 재로그인 → 정상 진입 확인 *(내부적으로 `ECDSA + ML-DSA-65` 이중 서명 인증 작동)*.
+    3. `TESTNET` 송금 → 정상 체결 확인.
+    4. 관리자 페이지 대시보드 → **`HYBRID 양자보안 전환율`** 카드 수치 증가 확인.
 
 
 =================================================================================================
