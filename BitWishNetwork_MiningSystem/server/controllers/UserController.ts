@@ -15,12 +15,18 @@ import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
 import MonthlySettlement from '../models/MonthlySettlement';
 import { Transaction } from '../models/Transaction';
-import SystemConfig from '../models/SystemConfig';
+import SystemConfig, { getSigPolicy } from '../models/SystemConfig';
 import Decimal from 'decimal.js';
 import { BlockMiningService } from '../services/BlockMiningService';
 import { migrationAirdropService } from '../services/MigrationAirdropService';
 import { signWalletJwt } from '../middleware/authWallet';
 import { COMPRESSED_PUBKEY_REGEX, buildBindingProofPayload, verifyPayloadSignature } from '../utils/signingVerifier';
+// @ts-ignore - @noble/post-quantum ESM 서브경로 타입 호환
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+
+const ML_DSA65_PUBLIC_KEY_BYTES = 1952;
+const ML_DSA65_SIGNATURE_BYTES = 3309;
+const HEX_ONLY_REGEX = /^[0-9a-fA-F]+$/;
 
 export class UserController {
 
@@ -274,7 +280,10 @@ export class UserController {
                 referrerCode,
                 ipAddress,
                 signingPublicKey,
-                proofSignature
+                proofSignature,
+                pqcPublicKey,
+                pqcProofSignature,
+                sigScheme
             } = req.body;
 
             console.log(`[REGISTER] New user registration: ${walletAddress}`);
@@ -315,6 +324,66 @@ export class UserController {
                 }
             }
 
+            // [공정 C-1] HYBRID(ECDSA + ML-DSA-65) 공개키 즉시 영구 바인딩 검증
+            const sigPolicy = await getSigPolicy();
+            let verifiedPqcPublicKey: string | null = null;
+            const hasPqcInput = (
+                typeof pqcPublicKey === 'string' && pqcPublicKey.trim().length > 0 &&
+                typeof pqcProofSignature === 'string' && pqcProofSignature.trim().length > 0
+            );
+
+            if (hasPqcInput) {
+                const cleanPqcPub = pqcPublicKey.trim().toLowerCase();
+                const cleanPqcSig = pqcProofSignature.trim().toLowerCase();
+                const validFormat = (
+                    HEX_ONLY_REGEX.test(cleanPqcPub) &&
+                    HEX_ONLY_REGEX.test(cleanPqcSig) &&
+                    cleanPqcPub.length === ML_DSA65_PUBLIC_KEY_BYTES * 2 &&
+                    cleanPqcSig.length === ML_DSA65_SIGNATURE_BYTES * 2
+                );
+                if (!validFormat || !verifiedSigningPublicKey || !walletAddress) {
+                    res.status(400).json({
+                        success: false,
+                        errorCode: 'INVALID_PQC_PUBLIC_KEY',
+                        message: '유효한 HYBRID(ECDSA + ML-DSA-65) 공개키 및 소유권 서명 형식이 아닙니다.'
+                    });
+                    return;
+                }
+                const proofPayload = buildBindingProofPayload(walletAddress.trim());
+                const msgHash = crypto.createHash('sha256').update(proofPayload, 'utf8').digest();
+                let isPqcValid = false;
+                try {
+                    isPqcValid = Boolean(
+                        ml_dsa65.verify(
+                            new Uint8Array(Buffer.from(cleanPqcSig, 'hex')),
+                            new Uint8Array(msgHash),
+                            new Uint8Array(Buffer.from(cleanPqcPub, 'hex'))
+                        )
+                    );
+                } catch {
+                    isPqcValid = false;
+                }
+                if (!isPqcValid) {
+                    res.status(403).json({
+                        success: false,
+                        errorCode: 'INVALID_PQC_SIGNATURE',
+                        message: 'ML-DSA-65 공개키 소유권 서명 검증에 실패했습니다.'
+                    });
+                    return;
+                }
+                verifiedPqcPublicKey = cleanPqcPub;
+            } else if (sigPolicy.newWalletRequireHybrid) {
+                res.status(400).json({
+                    success: false,
+                    errorCode: 'PQC_KEY_REQUIRED',
+                    message: '현재 보안 정책(sig_policy)에 따라 신규 지갑은 HYBRID(ECDSA + ML-DSA-65) 공개키 등록이 필수입니다.'
+                });
+                return;
+            }
+
+            void sigScheme;
+            const resolvedSigScheme = verifiedPqcPublicKey ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1';
+
             // [핵심 수정] findOneAndUpdate + upsert 방식으로 Race Condition 완전 차단
             // 동시에 2번 호출되더라도 절대 2개 문서가 생성되지 않음
             const result = await User.findOneAndUpdate(
@@ -328,7 +397,9 @@ export class UserController {
                         myReferralCode,
                         referrerCode,
                         ipAddress: resolvedIp,
-                        ...(verifiedSigningPublicKey ? { signingPublicKey: verifiedSigningPublicKey } : {})
+                        sigScheme: resolvedSigScheme,
+                        ...(verifiedSigningPublicKey ? { signingPublicKey: verifiedSigningPublicKey } : {}),
+                        ...(verifiedPqcPublicKey ? { pqcPublicKey: verifiedPqcPublicKey, pqcKeyBoundAt: new Date() } : {})
                     }
                 },
                 { upsert: true, new: true, rawResult: true }

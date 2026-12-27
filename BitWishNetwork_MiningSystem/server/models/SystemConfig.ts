@@ -482,4 +482,67 @@ export async function saveNetworkPhasePolicy(
     };
 }
 
+/**
+ * [공정 C-1] 지갑 서명 체계 전환 정책 (sig_policy)
+ * - newWalletRequireHybrid: 신규 지갑 생성 시 HYBRID(ECDSA + ML-DSA-65) 공개키 즉시 등록 필수 여부
+ * - Stage 2 [공정 C-2] 프론트엔드 이중 서명 로그인/송금 연동 완료 전까지 안전한 기본값 false 유지
+ */
+export interface ISigPolicyConfig {
+    newWalletRequireHybrid: boolean;
+    allowLegacyUpgrade: boolean;
+    updatedAt?: Date;
+    updatedBy?: string;
+}
+
+export const SIG_POLICY_KEY = 'sig_policy';
+
+export const DEFAULT_SIG_POLICY: ISigPolicyConfig = {
+    newWalletRequireHybrid: false,
+    allowLegacyUpgrade: true
+};
+
+export async function getSigPolicy(): Promise<ISigPolicyConfig> {
+    try {
+        const configDoc = await SystemConfig.findOne({ key: SIG_POLICY_KEY });
+        if (!configDoc || !configDoc.value) {
+            return { ...DEFAULT_SIG_POLICY };
+        }
+        return {
+            ...DEFAULT_SIG_POLICY,
+            ...configDoc.value,
+            updatedAt: configDoc.updatedAt
+        };
+    } catch (err) {
+        console.error('[SystemConfig] 서명 정책(sig_policy) 조회 실패 (안전 기본값 적용):', err);
+        return { ...DEFAULT_SIG_POLICY };
+    }
+}
+
+export async function saveSigPolicy(
+    config: Partial<ISigPolicyConfig>,
+    adminEmail: string = 'salmani1@naver.com'
+): Promise<ISigPolicyConfig> {
+    const current = await getSigPolicy();
+    const updatedValue: ISigPolicyConfig = {
+        ...current,
+        ...config,
+        updatedBy: adminEmail
+    };
+
+    const doc = await SystemConfig.findOneAndUpdate(
+        { key: SIG_POLICY_KEY },
+        {
+            key: SIG_POLICY_KEY,
+            value: updatedValue,
+            updatedAt: new Date()
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return {
+        ...updatedValue,
+        updatedAt: doc.updatedAt
+    };
+}
+
 export default SystemConfig;

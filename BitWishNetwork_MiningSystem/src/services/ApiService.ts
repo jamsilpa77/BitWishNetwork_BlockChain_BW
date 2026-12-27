@@ -151,6 +151,23 @@ class ApiService {
      * 사용자 등록 (지갑 생성 시)
      * @param userData 사용자 등록 정보
      */
+    /**
+     * [공정 C-1] 공개 서명 정책(sig_policy) 조회
+     */
+    public async getSigPolicy(): Promise<{ newWalletRequireHybrid: boolean; allowLegacyUpgrade: boolean }> {
+        try {
+            const response = await this.client.get('/user/sig-policy');
+            const data = response.data?.data;
+            return {
+                newWalletRequireHybrid: Boolean(data?.newWalletRequireHybrid),
+                allowLegacyUpgrade: data?.allowLegacyUpgrade !== false
+            };
+        } catch (error) {
+            console.warn('[ApiService] sig-policy 조회 실패 (안전 기본값 false 적용):', error);
+            return { newWalletRequireHybrid: false, allowLegacyUpgrade: true };
+        }
+    }
+
     public async registerUser(userData: any): Promise<any> {
         try {
             const response = await this.client.post('/user/register', userData);

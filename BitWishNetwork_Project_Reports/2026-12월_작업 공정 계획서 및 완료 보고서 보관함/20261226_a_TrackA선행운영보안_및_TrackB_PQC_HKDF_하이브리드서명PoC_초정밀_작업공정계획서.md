@@ -634,6 +634,10 @@ flowchart LR
 
 > **목표**: 실제 웹 지갑 · 백엔드 · 5대 검증 노드에서 `ECDSA + ML-DSA-65` 이중 서명을 정식 운영으로 전환합니다. *(기존 `24단어` 니모닉, `BW...` 주소, PoW 채굴, 추천/KYC/수수료 규칙은 100% 유지)*
 
+
+==========
+
+
 ### [공정 C-1] 프론트엔드 지갑(`CreateWalletModal`, `WalletService`, `SigningService`) 하이브리드 연동
 * **목적**: 신규 지갑 생성 시 기존 24단어 시드에서 `HKDF-SHA256`으로 `ML-DSA-65` 키쌍을 함께 파생해 공개키를 즉시 영구 등록.
 * **대상 파일**: `SigningService.ts`, `WalletService.ts`, `CreateWalletModal.tsx`, `server/controllers/UserController.ts`

@@ -4,6 +4,7 @@ import Decimal from 'decimal.js';
 import { userController } from '../controllers/UserController';
 import User from '../models/User'; // [추가] 추천 코드 DB 저장을 위한 모델 임포트
 import { Transaction } from '../models/Transaction';
+import { getSigPolicy } from '../models/SystemConfig';
 import {
     COMPRESSED_PUBKEY_REGEX,
     SignatureScheme,
@@ -49,6 +50,29 @@ const router = express.Router();
 
 // 사용자 등록 (지갑 생성)
 router.post('/register', (req, res) => userController.register(req, res));
+
+// [공정 C-1] 공개 서명 정책 조회 (신규 지갑 HYBRID 전환 여부)
+router.get('/sig-policy', async (_req, res) => {
+    try {
+        const policy = await getSigPolicy();
+        return res.status(200).json({
+            success: true,
+            data: {
+                newWalletRequireHybrid: Boolean(policy.newWalletRequireHybrid),
+                allowLegacyUpgrade: Boolean(policy.allowLegacyUpgrade)
+            }
+        });
+    } catch (error) {
+        console.error('[Sig Policy Error]:', error);
+        return res.status(200).json({
+            success: true,
+            data: {
+                newWalletRequireHybrid: false,
+                allowLegacyUpgrade: true
+            }
+        });
+    }
+});
 
 // 로그인 (지갑 복구/인증)
 router.post('/login', (req, res) => userController.login(req, res));

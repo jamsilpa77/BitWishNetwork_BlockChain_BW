@@ -143,16 +143,33 @@ export class WalletService {
       ...(referralCode ? { usedReferralCode: referralCode } : {})
     };
 
-    // 5. 서버 영구 저장 (MongoDB) — [공정 2-20261220] 생성 시점 ECDSA 서명 공개키 즉시 바인딩
+    // 5. 서버 영구 저장 (MongoDB) — [공정 2-20261220 & 공정 C-1] 생성 시점 ECDSA(+정책 활성 시 ML-DSA-65 HYBRID) 공개키 즉시 바인딩
+    let requireHybridPolicy = false;
     try {
+      const sigPolicy = await apiService.getSigPolicy();
+      requireHybridPolicy = Boolean(sigPolicy?.newWalletRequireHybrid);
+
       let signingPublicKey: string | undefined;
       let proofSignature: string | undefined;
-      try {
-        const keyPair = await signingService.deriveKeyPairFromMnemonic(phrase);
-        signingPublicKey = keyPair.signingPublicKey;
-        proofSignature = signingService.signBindingProof(address, keyPair.signingPrivateKey);
-      } catch (keyErr) {
-        console.warn('[WalletService] signingPublicKey derivation warning during createWallet:', keyErr);
+      let pqcPublicKey: string | undefined;
+      let pqcProofSignature: string | undefined;
+      let sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' | undefined;
+
+      if (requireHybridPolicy) {
+        const hybridPair = await signingService.deriveHybridKeyPairFromMnemonic(phrase);
+        signingPublicKey = hybridPair.signingPublicKey;
+        proofSignature = signingService.signBindingProof(address, hybridPair.signingPrivateKey);
+        pqcPublicKey = hybridPair.pqcPublicKey;
+        pqcProofSignature = signingService.signPqcBindingProof(address, hybridPair.pqcSecretKey);
+        sigScheme = hybridPair.sigScheme;
+      } else {
+        try {
+          const keyPair = await signingService.deriveKeyPairFromMnemonic(phrase);
+          signingPublicKey = keyPair.signingPublicKey;
+          proofSignature = signingService.signBindingProof(address, keyPair.signingPrivateKey);
+        } catch (keyErr) {
+          console.warn('[WalletService] signingPublicKey derivation warning during createWallet:', keyErr);
+        }
       }
 
       await apiService.registerUser({
@@ -163,10 +180,14 @@ export class WalletService {
         myReferralCode,
         referrerCode: referralCode || null,
         ipAddress: '127.0.0.1',
-        ...(signingPublicKey && proofSignature ? { signingPublicKey, proofSignature } : {})
+        ...(signingPublicKey && proofSignature ? { signingPublicKey, proofSignature } : {}),
+        ...(pqcPublicKey && pqcProofSignature && sigScheme ? { pqcPublicKey, pqcProofSignature, sigScheme } : {})
       });
     } catch (error) {
       console.error('[WalletService] Server registration failed:', error);
+      if (requireHybridPolicy) {
+        throw error;
+      }
     }
 
     // 6. [FIX] 추천인 보너스 시스템 연동 (누락된 연결고리 복구)
