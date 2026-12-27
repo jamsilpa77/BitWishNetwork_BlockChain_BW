@@ -48,15 +48,18 @@ function formatDateRange(dateString: string | Date): string {
  */
 router.get('/dashboard/stats', async (req, res) => {
     try {
-        const [totalUsers, activeMiners, pendingKyc, hybridWallets] = await Promise.all([
+        // [공정 C-5] 전환 대상이 아닌 시스템 금고 지갑(isSystemWallet: true)은 HYBRID 전환율 모수에서 제외
+        const eligibleUserFilter = { isSystemWallet: { $ne: true } };
+        const [totalUsers, eligibleUsers, activeMiners, pendingKyc, hybridWallets] = await Promise.all([
             User.countDocuments({}),
+            User.countDocuments(eligibleUserFilter),
             MiningState.countDocuments({ isMining: true }),
             User.countDocuments({ 'kycApplication.status': 'PENDING' }),
-            User.countDocuments({ sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' })
+            User.countDocuments({ ...eligibleUserFilter, sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' })
         ]);
-        const legacyWallets = Math.max(0, totalUsers - hybridWallets);
-        const hybridAdoptionRate = totalUsers > 0
-            ? Number(((hybridWallets / totalUsers) * 100).toFixed(2))
+        const legacyWallets = Math.max(0, eligibleUsers - hybridWallets);
+        const hybridAdoptionRate = eligibleUsers > 0
+            ? Number(((hybridWallets / eligibleUsers) * 100).toFixed(2))
             : 0;
 
         // 1. 기초 채굴 보상 합계
@@ -109,6 +112,7 @@ router.get('/dashboard/stats', async (req, res) => {
             success: true,
             data: {
                 totalUsers,
+                eligibleUsers,
                 activeMiners,
                 totalIssued,
                 pendingKyc,
@@ -132,13 +136,15 @@ router.get('/dashboard/stats', async (req, res) => {
  */
 router.get('/security/sig-policy', async (_req, res) => {
     try {
-        const [policy, totalUsers, hybridWallets] = await Promise.all([
+        const eligibleUserFilter = { isSystemWallet: { $ne: true } };
+        const [policy, totalUsers, eligibleUsers, hybridWallets] = await Promise.all([
             getSigPolicy(),
             User.countDocuments({}),
-            User.countDocuments({ sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' })
+            User.countDocuments(eligibleUserFilter),
+            User.countDocuments({ ...eligibleUserFilter, sigScheme: 'HYBRID_ECDSA_MLDSA65_V1' })
         ]);
-        const hybridAdoptionRate = totalUsers > 0
-            ? Number(((hybridWallets / totalUsers) * 100).toFixed(2))
+        const hybridAdoptionRate = eligibleUsers > 0
+            ? Number(((hybridWallets / eligibleUsers) * 100).toFixed(2))
             : 0;
         return res.status(200).json({
             success: true,
@@ -146,8 +152,9 @@ router.get('/security/sig-policy', async (_req, res) => {
                 ...policy,
                 stats: {
                     totalUsers,
+                    eligibleUsers,
                     hybridWallets,
-                    legacyWallets: Math.max(0, totalUsers - hybridWallets),
+                    legacyWallets: Math.max(0, eligibleUsers - hybridWallets),
                     hybridAdoptionRate
                 }
             }

@@ -1619,15 +1619,62 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                 <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#F8FAFC' }}>
                                     🛡️ {currentLanguage === 'en' ? 'Quantum-Safe (HYBRID) Security Upgrade' : currentLanguage === 'ja' ? '耐量子(HYBRID)セキュリティアップグレード' : currentLanguage === 'zh' ? '后量子(HYBRID)安全升级' : '양자내성(HYBRID) 보안 업그레이드'}
                                 </h3>
-                                <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#94A3B8', lineHeight: 1.5 }}>
+                                <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#94A3B8', lineHeight: 1.6 }}>
                                     {walletData.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1'
-                                        ? (currentLanguage === 'en' ? 'This wallet is permanently protected by ECDSA + ML-DSA-65 dual signatures.' : '이 지갑은 ECDSA + ML-DSA-65 이중 서명(HYBRID)으로 영구 보호되고 있습니다.')
-                                        : (currentLanguage === 'en' ? 'Upgrade once from ECDSA_ONLY to HYBRID (ECDSA + ML-DSA-65). Cannot be downgraded after upgrade.' : '기존 ECDSA 단일 서명 지갑을 1회성으로 HYBRID(ECDSA + ML-DSA-65) 이중 서명으로 전환합니다. 전환 후에는 구형으로 되돌릴 수 없습니다.')}
+                                        ? (currentLanguage === 'en'
+                                            ? 'Dual-signature protection (ECDSA + ML-DSA-65) is permanently enabled on this wallet.'
+                                            : currentLanguage === 'ja'
+                                                ? 'このウォレットはECDSA + ML-DSA-65二重署名(HYBRID)で永久保護されています。'
+                                                : currentLanguage === 'zh'
+                                                    ? '此钱包已永久启用 ECDSA + ML-DSA-65 双重签名(HYBRID)保护。'
+                                                    : '이 지갑은 기존 서명(ECDSA) + 양자내성 서명(ML-DSA-65) 이중 보안이 영구 적용되어 있습니다.')
+                                        : (currentLanguage === 'en'
+                                            ? 'Your second password is only used to verify ownership. After upgrading, your existing second password, 24-word mnemonic, and BW address remain unchanged. Signing upgrades from single (ECDSA) to dual (ECDSA + ML-DSA-65) and cannot be downgraded.'
+                                            : currentLanguage === 'ja'
+                                                ? '第2パスワードは本人確認のみに使用され、アップグレード後も既存の第2パスワード・24単語リカバリーフレーズ・BWアドレスはそのまま維持されます。従来の単独署名(ECDSA)から二重署名(ECDSA + ML-DSA-65)へ強化されます（元の形式には戻せません）。'
+                                                : currentLanguage === 'zh'
+                                                    ? '二级密码仅用于身份验证，升级后原有的二级密码、24词助记词及 BW 地址保持不变。签名将从单一(ECDSA)升级为双重(ECDSA + ML-DSA-65)，升级后不可降级。'
+                                                    : '2차 비밀번호는 본인 확인용으로만 사용되며, 업그레이드 후에도 기존 2차 비밀번호 · 24단어 니모닉 · 지갑 주소(BW...)는 그대로 유지됩니다. 기존 단일 서명(ECDSA)에서 기존 서명 + 양자내성 서명(ML-DSA-65) 이중 보안으로 강화됩니다. (전환 후 구형으로 되돌릴 수 없음)')}
                                 </p>
 
                                 {walletData.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1' || pqcUpgradeSuccess ? (
-                                    <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.15)', border: '1px solid #10B981', color: '#34D399', fontSize: '13px', fontWeight: 700 }}>
-                                        ✅ {pqcUpgradeSuccess || (currentLanguage === 'en' ? 'HYBRID_ECDSA_MLDSA65_V1 Active' : 'HYBRID_ECDSA_MLDSA65_V1 양자내성 보안 적용 완료')}
+                                    <div style={{ padding: '12px 14px', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.15)', border: '1px solid #10B981', color: '#A7F3D0', fontSize: '12.5px', lineHeight: 1.65 }}>
+                                        <div style={{ fontWeight: 700, color: '#34D399', marginBottom: '6px', fontSize: '13px' }}>
+                                            ✅ {currentLanguage === 'en'
+                                                ? 'Quantum-Safe Dual Security Active (HYBRID)'
+                                                : currentLanguage === 'ja'
+                                                    ? '耐量子二重セキュリティ適用完了 (HYBRID)'
+                                                    : currentLanguage === 'zh'
+                                                        ? '后量子双重安全已启用 (HYBRID)'
+                                                        : '양자내성 이중 보안 적용 완료 (HYBRID)'}
+                                        </div>
+                                        <div>
+                                            {currentLanguage === 'en'
+                                                ? '• Your existing second password, 24-word mnemonic, and BW wallet address remain unchanged.'
+                                                : currentLanguage === 'ja'
+                                                    ? '• 既存の第2パスワード・24単語リカバリーフレーズ・BWアドレスはそのまま維持されます。'
+                                                    : currentLanguage === 'zh'
+                                                        ? '• 原有二级密码、24词助记词及 BW 钱包地址保持不变。'
+                                                        : '• 기존 2차 비밀번호 · 24단어 니모닉 · 지갑 주소(BW...)는 그대로 유지됩니다.'}
+                                        </div>
+                                        <div>
+                                            {currentLanguage === 'en'
+                                                ? '• Login and transfers automatically verify both ECDSA and ML-DSA-65 signatures.'
+                                                : currentLanguage === 'ja'
+                                                    ? '• ログインおよび送金時に、既存署名 + 耐量子署名(ML-DSA-65)の2重確認が自動で作動します。'
+                                                    : currentLanguage === 'zh'
+                                                        ? '• 登录和转账时将自动执行原有签名 + 后量子签名(ML-DSA-65)双重验证。'
+                                                        : '• 로그인 및 송금 시 자동으로 기존 서명 + 양자내성 서명(ML-DSA-65) 2중 확인이 작동합니다.'}
+                                        </div>
+                                        <div>
+                                            {currentLanguage === 'en'
+                                                ? '• Your 24-word mnemonic remains the master key. Please keep it safe as before.'
+                                                : currentLanguage === 'ja'
+                                                    ? '• 24単語リカバリーフレーズが引き続きマスターキーです。これまで通り安全に保管してください。'
+                                                    : currentLanguage === 'zh'
+                                                        ? '• 24词助记词仍是您的原始主密钥，请继续妥善保管。'
+                                                        : '• 24단어 니모닉이 여전히 원본 마스터 키이므로 기존처럼 안전하게 보관해 주십시오.'}
+                                        </div>
                                     </div>
                                 ) : (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

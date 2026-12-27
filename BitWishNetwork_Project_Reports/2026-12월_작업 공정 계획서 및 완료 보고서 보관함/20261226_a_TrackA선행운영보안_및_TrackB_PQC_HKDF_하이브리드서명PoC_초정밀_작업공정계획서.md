@@ -891,7 +891,114 @@ flowchart LR
 ==========
 
 
+**[공정 C-4] 관리자 거버넌스 스위치(`sig_policy`) 및 롤백 안전망** 작업과 통합 검증을 완료했습니다.
 
+---
+
+### 1. 수정 · 신설 파일
+
+| 구분 | 파일 | 핵심 변경 내용 |
+| :--- | :--- | :--- |
+| 수정 | [SystemConfig.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/SystemConfig.ts) | `SigPolicyStage` 타입(`'STAGE1_ECDSA' \| 'STAGE2_HYBRID' \| 'STAGE3_PQC_ONLY'`) 및 `ISigPolicyConfig.stage` 추가 *(기본값 `'STAGE1_ECDSA'`, `newWalletRequireHybrid: false`)* |
+| 수정 | [admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts) | `requireAdminAuth` 보호 하에 **`GET /api/admin/security/sig-policy`**(정책 + 전환율 `stats` 반환) 및 **`POST /api/admin/security/sig-policy`**(유효성 검사·변경 이력 로깅·즉시 롤백) 신설 |
+| 수정 | [user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts) | 공개 `GET /api/user/sig-policy` 응답에 `stage` 필드 포함 |
+| 신설 | [test-c4-sig-policy-switch.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-c4-sig-policy-switch.ts) | 9개 시나리오 자동 검증 스크립트 (`finally`에서 테스트 지갑·정책 원상 복구) |
+
+---
+
+### 2. 검증 결과
+
+1. **백엔드 타입체크** (`npx tsc --project server/tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+2. **거버넌스 스위치 & 롤백 안전망 통합 검증** (`test-c4-sig-policy-switch.ts`): **9/9 PASS (`exit 0`)**
+
+| # | 검증 시나리오 | 기대 결과 | 실측 결과 |
+| :-: | :--- | :--- | :--- |
+| 1 | 무인증 `GET /api/admin/security/sig-policy` | `401` (`requireAdminAuth` 차단) | **PASS** (`401`) |
+| 2 | 유효하지 않은 `stage` 값 전송 | `400 INVALID_SIG_POLICY_STAGE` | **PASS** (`400`) |
+| 3 | 관리자 스위치 `ON` (`STAGE2_HYBRID`, `true`) | `200` 반영 | **PASS** (`200`, `STAGE2_HYBRID`) |
+| 3-1 | 공개 `GET /api/user/sig-policy` 동기화 확인 | `true` / `STAGE2_HYBRID` | **PASS** |
+| 4 | 스위치 `ON` 중 PQC 누락 신규 가입 | `400 PQC_KEY_REQUIRED` | **PASS** (`400`) |
+| 5 | 관리자 스위치 `OFF` 롤백 (`STAGE1_ECDSA`, `false`) | `200` 반영 | **PASS** (`200`, `STAGE1_ECDSA`) |
+| 6 | 스위치 `OFF` 중 `ECDSA_ONLY` 신규 가입 | `201` 허용 | **PASS** (`201`) |
+| 7 | **롤백(`STAGE1_ECDSA`) 중 기전환 `HYBRID` 지갑 `ECDSA_ONLY` 로그인** | **`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`** | **PASS** (`403`) |
+| 8 | 관리자 `GET` 전환율 `stats` 반환 | `totalUsers`, `hybridWallets`, `hybridAdoptionRate` | **PASS** |
+
+> ※ 참고: 로컬 MongoDB 접속이 필요한 검증 스크립트는 승인 실행(`BypassSandbox`, `$env:PORT='5056'`)으로 수행했습니다.
+
+---
+
+### 3. 작업 결과 분석 (가시성 · 효율 · 효과 · 구현된 시스템 환경)
+
+* **가시성 (Visibility)**
+  * 관리자는 `GET /api/admin/security/sig-policy` 호출 한 번으로 현재 전환 단계(`stage`), 신규 `HYBRID` 의무화 여부(`newWalletRequireHybrid`), 전체 지갑 대비 전환율(`stats`)을 동시에 확인합니다.
+  * 정책 변경 시 서버 콘솔에 `[Admin Sig Policy]` 로그로 변경자 이메일과 변경 값이 즉시 기록됩니다.
+
+* **효율 (Efficiency)**
+  * **코드 재배포·서버 재시작 없이** API 호출 한 번으로 신규 지갑의 `HYBRID` 의무화 `ON/OFF` 및 롤백을 즉시 제어할 수 있습니다.
+  * 라이브러리 오류나 예상치 못한 성능 이슈 발생 시 `STAGE1_ECDSA`로 즉시 완화해 **신규 가입 장애를 차단**할 수 있습니다.
+
+* **효과 (Effect / Security)**
+  * **관리자 권한 격리**: `requireAdminAuth`로 보호되어 비인가 외부인의 정책 변경은 **`401`/`403`**으로 차단됩니다.
+  * **롤백 시에도 보안 불변성 유지**: 스위치를 `STAGE1_ECDSA`로 되돌려 신규 가입만 완화하더라도, **이미 `HYBRID`로 전환 완료된 개별 지갑은 다운그레이드가 계속 금지(`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`)**됩니다.
+
+* **현재 구현된 시스템 환경 (`Stage 2` 완료)**
+  * `Track A` (`A-1`, `A-2`, `A-2 보완`, `A-3 점검표/지침서 Rev 1.1`)
+  * `Track B` (`B-1`, `B-2`, `B-3`, `B-4`)
+  * **`Stage 2` (`C-1`, `C-2`, `C-3`, `C-4`) 전체 완료**
+  * 기본 정책 상태는 안전하게 `stage: 'STAGE1_ECDSA'`, `newWalletRequireHybrid: false`로 유지되어 있습니다. 실전 전환 시점에 관리자가 `POST /api/admin/security/sig-policy`로 `newWalletRequireHybrid: true`, `stage: 'STAGE2_HYBRID'`를 켜면 즉시 전 신규 지갑에 적용됩니다.
+
+
+=================================================================================================
+
+
+### [공정 C-5] `MyWalletModal` 양자내성(`HYBRID`) 업그레이드 UX 안내 문구 개선 (4개국어) 및 관리자 전환율 모수 정합화(시스템 금고 제외)
+* **수립 일자**: 2026-12-27 *(대표님 실전 화면 확인 중 발견 2건 통합)*
+* **근본 원인**:
+  1. [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx) 설정 탭의 **`양자내성(HYBRID) 보안 업그레이드`** 완료 배지가 전문 용어(`HYBRID_ECDSA_MLDSA65_V1`)만 단문으로 표시하여, 일반 사용자가 *"내 2차 비밀번호는 사라진 건가? 24단어 니모닉보다 양자 설정이 위인가? 실제로 뭐가 바뀐 건가?"*라고 오해할 수 있는 UX 공백이 존재함.
+  2. [admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts) (`GET /api/admin/dashboard/stats`, `GET /api/admin/security/sig-policy`)가 `HYBRID` 전환율 분모로 `User.countDocuments({})`(시스템 금고 지갑 `5개` 포함, 총 `8개`)를 사용하여, 실제 일반 사용자 전환율(`1 / 3 = 33.33%`)이 아닌 **`1 / 8 (12.50%)`**로 왜곡 표시됨.
+* **목적**:
+  * 일반 사용자와 비개발자도 한눈에 이해할 수 있도록 **4개국어(한국어·영어·일본어·중국어)** 안내 문구와 전환 전/후 핵심 정보를 명확히 표출함.
+  * 관리자 `HYBRID` 전환율 집계에서 **전환 대상이 아닌 시스템 금고 지갑(`isSystemWallet: true`)을 제외**해 정확한 일반 사용자 전환율을 제공함.
+* **대상 파일**:
+  * `BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx` *(설정 탭 PQC 업그레이드 섹션 UI 텍스트만 수정)*
+  * `BitWishNetwork_MiningSystem/server/routes/admin.ts` *(`GET /dashboard/stats`, `GET /security/sig-policy` 집계 쿼리만 수정)*
+  * `BitWishNetwork_MiningSystem/src/components/AdminPage/AdminPage.tsx` *(전환율 카드 분모 필드 연결 및 가독성 색상 정리)*
+* **세부 구현 명세**:
+  1. **`MyWalletModal.tsx` 업그레이드 전(입력창 상단) 안내 문구 보강 (4개국어)**:
+     * *"2차 비밀번호는 본인 확인용으로만 사용되며, 업그레이드 후에도 **기존 2차 비밀번호 · 24단어 니모닉 · 지갑 주소(`BW...`)는 그대로 유지**됩니다."*
+     * *"기존 단일 서명(`ECDSA`)에서 **기존 서명 + 양자내성 서명(`ML-DSA-65`) 이중 보안**으로 강화됩니다. (전환 후 구형으로 되돌릴 수 없음)"*
+  2. **`MyWalletModal.tsx` 업그레이드 완료 후 녹색 배지 문구 개편 (4개국어)**:
+     * 제목: **`✅ 양자내성 이중 보안 적용 완료 (HYBRID)`**
+     * 항목 3줄 명확 표기:
+       1. `• 기존 2차 비밀번호 · 24단어 니모닉 · 지갑 주소(BW...)는 그대로 유지됩니다.`
+       2. `• 로그인 및 송금 시 자동으로 기존 서명 + 양자내성 서명(ML-DSA-65) 2중 확인이 작동합니다.`
+       3. `• 24단어 니모닉이 여전히 원본 마스터 키이므로 기존처럼 안전하게 보관해 주십시오.`
+  3. **`server/routes/admin.ts` 시스템 금고 지갑 제외 집계**:
+     * `eligibleUserFilter = { isSystemWallet: { $ne: true } }` 조건으로 일반 사용자 수(`eligibleUsers`) 및 전환 완료 수(`hybridWallets`)를 산출.
+     * `hybridAdoptionRate = eligibleUsers > 0 ? Number(((hybridWallets / eligibleUsers) * 100).toFixed(2)) : 0`
+     * 기존 `totalUsers` 필드는 그대로 유지하고, 응답에 `eligibleUsers` 및 `legacyWallets`(`eligibleUsers - hybridWallets`)를 정합 반환.
+  4. **`AdminPage.tsx` 전환율 카드 표기 정리**:
+     * 분모를 `dashboardStats.totalUsers` 대신 **`dashboardStats.eligibleUsers`**(시스템 금고 제외 일반 사용자 수)로 표출하고, 카드 숫자 대비(가독성)를 보라색 배경에 잘 보이도록 정리.
+  5. **로직 보존 원칙**:
+     * `/api/user/upgrade-pqc-key` 호출 로직, 2차 비밀번호 검증, 서명 생성 코드, DB 스키마는 **일절 수정하지 않음**.
+* **완료 검증 기준**:
+  * 백엔드 `npx tsc --project server/tsconfig.json --noEmit` 및 프론트엔드 `npx tsc --project tsconfig.json --noEmit` 오류 **0건**, `npm run build` 성공.
+  * **브라우저 눈 확인**:
+    1. `나의 지갑 → 설정` 탭에서 업그레이드 전/후 안내가 한·영·일·중 4개국어로 명확히 표출됨.
+    2. 관리자 대시보드 `HYBRID 양자보안 전환율`이 시스템 금고 5개를 제외한 **`33.33% (1 / 3)`**로 정확히 표출됨.
+* **현재 상태**: **공정 C-5 계획서 작성 완료 / 착수 승인 대기** *(대표님 지시 전까지 실제 구동 소스코드 미수정)*
+
+
+==========
+
+
+
+
+
+=================================================================================================
+
+
+- 아래 Stage 3는 추 후 양자내성 암호가 더욱 필요성이 커질때 작업 할 것으로 뒤로 미뤄둔다.
 
 
 =================================================================================================

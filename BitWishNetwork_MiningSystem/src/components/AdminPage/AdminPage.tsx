@@ -62,9 +62,10 @@ const AdminPage: React.FC = () => {
     };
     // --------------------------------------------------
 
-    // [공정 1 & 공정 C-3] 대시보드 핵심 지표 MongoDB 원천 실시간 state (PQC HYBRID 전환율 포함)
+    // [공정 1 & 공정 C-3 & C-5] 대시보드 핵심 지표 MongoDB 원천 실시간 state (시스템 금고 제외 HYBRID 전환율 포함)
     const [dashboardStats, setDashboardStats] = useState({
         totalUsers: 0,
+        eligibleUsers: 0,
         activeMiners: 0,
         totalIssued: '0.00000000',
         pendingKyc: 0,
@@ -1336,11 +1337,11 @@ const AdminPage: React.FC = () => {
                                 <div className="card-label">대기 중인 KYC</div>
                             </div>
                             <div className="dashboard-card">
-                                <div className="card-value" style={{ color: '#059669' }}>
+                                <div className="card-value" style={{ color: '#A7F3D0', textShadow: '0 1px 4px rgba(0, 0, 0, 0.35)' }}>
                                     {(dashboardStats.hybridAdoptionRate ?? 0).toFixed(2)}%
                                 </div>
-                                <div className="card-label">
-                                    HYBRID 양자보안 전환율 ({(dashboardStats.hybridWallets ?? 0).toLocaleString()} / {dashboardStats.totalUsers.toLocaleString()})
+                                <div className="card-label" style={{ color: '#F8FAFC' }}>
+                                    HYBRID 양자보안 전환율 ({(dashboardStats.hybridWallets ?? 0).toLocaleString()} / {(dashboardStats.eligibleUsers ?? 0).toLocaleString()})
                                 </div>
                             </div>
                         </div>
