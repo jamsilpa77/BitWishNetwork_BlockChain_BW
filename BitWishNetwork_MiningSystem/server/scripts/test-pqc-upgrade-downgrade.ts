@@ -213,6 +213,23 @@ async function run(): Promise<void> {
         });
         assert(r5.status === 403 && r5.json?.errorCode === 'SIG_SCHEME_DOWNGRADE_FORBIDDEN', '5. 로그인 ECDSA_ONLY 다운그레이드 차단', `status=${r5.status}, code=${r5.json?.errorCode}`);
 
+        // 5-1) HYBRID 지갑 명시 요청 + pqcSignature 누락 → 400 PQC_SIGNATURE_REQUIRED
+        const r5b = await postJson(baseUrl, '/api/user/auth/verify', {
+            walletAddress: senderAddr,
+            signature: signEcdsaHex(ch1.json.challenge, ecdsaKey),
+            sigScheme: 'HYBRID_ECDSA_MLDSA65_V1'
+        });
+        assert(r5b.status === 400 && r5b.json?.errorCode === 'PQC_SIGNATURE_REQUIRED', '5-1. 로그인 pqcSignature 누락 차단', `status=${r5b.status}, code=${r5b.json?.errorCode}`);
+
+        // 5-2) HYBRID 지갑 + 위조 ECDSA + 유효 ML-DSA-65 로그인 → 403 INVALID_SIGNATURE
+        const r5c = await postJson(baseUrl, '/api/user/auth/verify', {
+            walletAddress: senderAddr,
+            signature: signEcdsaHex(ch1.json.challenge, otherEcdsaKey),
+            pqcSignature: signMlDsa65Hex(ch1.json.challenge, pqcKeyPair.secretKey),
+            sigScheme: 'HYBRID_ECDSA_MLDSA65_V1'
+        });
+        assert(r5c.status === 403 && r5c.json?.errorCode === 'INVALID_SIGNATURE', '5-2. 로그인 위조 ECDSA 차단', `status=${r5c.status}, code=${r5c.json?.errorCode}`);
+
         // 6) HYBRID 지갑 + 위조 ML-DSA-65 로그인 → 403 INVALID_PQC_SIGNATURE
         const r6 = await postJson(baseUrl, '/api/user/auth/verify', {
             walletAddress: senderAddr,
@@ -254,6 +271,19 @@ async function run(): Promise<void> {
             signature: txEcdsaSig
         }, token);
         assert(r8.status === 403 && r8.json?.errorCode === 'SIG_SCHEME_DOWNGRADE_FORBIDDEN', '8. TESTNET 송금 ECDSA_ONLY 다운그레이드 차단', `status=${r8.status}, code=${r8.json?.errorCode}`);
+
+        // 8-1) TESTNET 송금: HYBRID 명시 요청 + pqcSignature 누락 → 400 PQC_SIGNATURE_REQUIRED
+        const r8b = await postJson(baseUrl, '/api/transactions/transfer', {
+            senderAddress: senderAddr,
+            recipientAddress: recipientAddr,
+            amount: '1.5',
+            network: 'TESTNET',
+            nonce: 0,
+            timestamp: txTs,
+            signature: txEcdsaSig,
+            sigScheme: 'HYBRID_ECDSA_MLDSA65_V1'
+        }, token);
+        assert(r8b.status === 400 && r8b.json?.errorCode === 'PQC_SIGNATURE_REQUIRED', '8-1. TESTNET 송금 pqcSignature 누락 차단', `status=${r8b.status}, code=${r8b.json?.errorCode}`);
 
         // 9) TESTNET 송금: 위조 ML-DSA-65 → 403 INVALID_PQC_SIGNATURE
         const r9 = await postJson(baseUrl, '/api/transactions/transfer', {

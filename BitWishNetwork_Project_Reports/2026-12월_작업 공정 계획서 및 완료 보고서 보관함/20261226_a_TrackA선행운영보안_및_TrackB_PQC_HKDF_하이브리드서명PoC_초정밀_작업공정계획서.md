@@ -650,7 +650,68 @@ flowchart LR
 ==========
 
 
+**[공정 C-1] 프론트엔드 지갑(`SigningService`, `WalletService`, `ApiService`) 및 백엔드(`SystemConfig`, `UserController`, `user.ts`) 하이브리드 연동** 초정밀 작업 완료 보고서를 보고드립니다.
 
+---
+
+### 1. 수정 · 신설 파일
+
+| 구분 | 파일 | 핵심 변경 내용 |
+| :--- | :--- | :--- |
+| 수정 | [SystemConfig.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/models/SystemConfig.ts) | `ISigPolicyConfig`, `SIG_POLICY_KEY` (`sig_policy`), `DEFAULT_SIG_POLICY` (`newWalletRequireHybrid: false`, `allowLegacyUpgrade: true`), `getSigPolicy()`, `saveSigPolicy()` 추가 |
+| 수정 | [user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts) | 공개 정책 조회 API **`GET /api/user/sig-policy`** 신설 (`newWalletRequireHybrid`, `allowLegacyUpgrade` 반환) |
+| 수정 | [UserController.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/controllers/UserController.ts) | `register()`에서 `pqcPublicKey`, `pqcProofSignature`, `sigScheme` 수신 및 검증: 형식(`1952B`/`3309B` Hex) 및 `ML-DSA-65` 소유권 서명 검증 통과 시 `$setOnInsert`에 `sigScheme: 'HYBRID_ECDSA_MLDSA65_V1'`, `pqcPublicKey`, `pqcKeyBoundAt` 영구 저장. `sig_policy.newWalletRequireHybrid === true`일 때 PQC 키 누락 시 **`400 PQC_KEY_REQUIRED`**, 서명 위조 시 **`403 INVALID_PQC_SIGNATURE`** 차단 *(정책 `false`일 때는 기존 `ECDSA_ONLY` 하위 호환 100% 보존)* |
+| 수정 | [SigningService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/BlockchainService/SigningService.ts) | 브라우저 WebCrypto API(`crypto.subtle` `HKDF-SHA256`, `salt='BitWishNetwork-PQC-KDF-Salt-v1'`, `info='BITWISH\|V1\|ML-DSA-65\|USER_SIGNING_SEED'`) 기반 `deriveHybridKeyPairFromMnemonic(phrase)`, `signPqcPayload()`, `signPqcBindingProof()` 추가 *(기존 `deriveKeyPairFromMnemonic()` 무변경)* |
+| 수정 | [ApiService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/ApiService.ts) | `getSigPolicy()` 추가 (조회 실패 시 안전 기본값 `newWalletRequireHybrid: false` 폴백) |
+| 수정 | [WalletService.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/services/BlockchainService/WalletService.ts) | `createWallet()`에서 `apiService.getSigPolicy()` 조회 후, `newWalletRequireHybrid === true`이면 `deriveHybridKeyPairFromMnemonic()`으로 `ECDSA` + `ML-DSA-65` 키쌍 및 소유권 증명 서명을 함께 생성해 `/api/user/register`로 전송 *(정책 `true` 상태에서 등록 실패 시 예외 전파, `false`면 기존과 동일하게 동작)* |
+| 신설 | [test-c1-hybrid-register.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-c1-hybrid-register.ts) | 6개 시나리오 자동 검증 스크립트 (`finally`에서 생성한 테스트 지갑·`MiningState`·`Transaction` 및 `sig_policy` 원상 복구) |
+
+> **※ `CreateWalletModal.tsx` 미수정 사유 (정직한 사실)**: `CreateWalletModal.tsx`는 이미 `walletService.createWallet(seedPhrase, chosenPassword, referralCode)`만 호출하고 오류(`err.message`)를 화면에 그대로 표시하는 구조입니다. 따라서 별도 UI 수정 없이도 `WalletService.ts` 연동만으로 정책 전환 및 에러 표출이 그대로 동작합니다.
+
+---
+
+### 2. 검증 결과
+
+1. **백엔드 타입체크** (`npx tsc --project server/tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+2. **프론트엔드 타입체크** (`npx tsc --project tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+3. **웹팩 프로덕션 빌드** (`npm run build`): **컴파일 성공 (`exit 0`, `@noble/post-quantum` + WebCrypto HKDF 브라우저 번들링 통과)**
+   *(기존 이미지/번들 크기 경고 3건은 이전부터 있던 사항이며 신규 오류 0건)*
+4. **신규 지갑 HYBRID 등록 통합 검증** (`test-c1-hybrid-register.ts`): **6/6 PASS (`exit 0`)**
+
+| # | 검증 시나리오 | 기대 결과 | 실측 결과 |
+| :-: | :--- | :--- | :--- |
+| 1 | `GET /api/user/sig-policy` 안전 기본값 조회 | `200` / `newWalletRequireHybrid: false` | **PASS** (`200`, `false`) |
+| 2 | 정책 `ON` 상태에서 PQC 키 누락 `register` | `400 PQC_KEY_REQUIRED` | **PASS** (`400 PQC_KEY_REQUIRED`) |
+| 3 | 정책 `ON` 상태에서 위조 `ML-DSA-65` 소유권 서명 | `403 INVALID_PQC_SIGNATURE` | **PASS** (`403 INVALID_PQC_SIGNATURE`) |
+| 4 | 정책 `ON` 상태에서 유효 `HYBRID` 신규 지갑 등록 | `201 Created` | **PASS** (`201`) |
+| 5 | DB `users.sigScheme` / `pqcPublicKey` / `pqcKeyBoundAt` 영구 저장 | `HYBRID_ECDSA_MLDSA65_V1` / `3904`자 Hex / 날짜 기록 | **PASS** (`sigScheme=HYBRID_ECDSA_MLDSA65_V1`, `pubLen=3904`) |
+| 6 | 정책 `OFF` 복귀 후 기존 `ECDSA_ONLY` 신규 등록 | `201` / `ECDSA_SECP256K1_V1` | **PASS** (`201`, `sigScheme=ECDSA_SECP256K1_V1`) |
+
+> ※ 참고: 로컬 MongoDB 접속이 필요한 검증 스크립트는 승인 실행(`BypassSandbox`)으로 수행했습니다.
+
+---
+
+### 3. 작업 결과 분석 (가시성 · 효율 · 효과 · 구현된 시스템 환경)
+
+* **가시성 (Visibility)**
+  * DB `systemconfigs` 컬렉션의 `sig_policy` 문서와 공개 API `GET /api/user/sig-policy`로 **신규 지갑 `HYBRID` 강제 적용 여부**를 언제든 한눈에 확인할 수 있습니다.
+  * 신규 지갑 등록 직후 DB `users` 문서에 `sigScheme`, `pqcPublicKey`(`3904`자 Hex), `pqcKeyBoundAt`이 명확히 기록되어 구형 지갑과 즉시 구분됩니다.
+  * 실패 사유가 `PQC_KEY_REQUIRED`(키 누락), `INVALID_PQC_SIGNATURE`(서명 위조), `INVALID_PQC_PUBLIC_KEY`(형식 불일치)로 분리됩니다.
+
+* **효율 (Efficiency)**
+  * 기존 `24단어` 니모닉과 `BW...` 주소 생성 체계를 바꾸지 않고, 브라우저 표준 WebCrypto `HKDF-SHA256`으로 `ML-DSA-65` 키쌍을 결정론적으로 파생합니다. *(서버로 니모닉이나 개인키가 전송되지 않음)*
+  * `DEFAULT_SIG_POLICY.newWalletRequireHybrid` 기본값이 `false`이므로, 다음 공정(`[공정 C-2]` 이중 서명 로그인/송금 UI 연동)이 끝나기 전까지 **현재 사이트에서 지갑 생성·열기·송금에 아무런 오류가 나지 않습니다.**
+
+* **효과 (Effect / Security)**
+  * **생성 시점부터 양자내성 공개키 바인딩**: `sig_policy.newWalletRequireHybrid = true` 전환 즉시 모든 신규 지갑이 생성 시점부터 `ECDSA` + `ML-DSA-65` 공개키를 동시에 영구 등록합니다.
+  * **위조 차단**: `ML-DSA-65` 소유권 증명 서명을 1바이트라도 위조하면 DB에 아예 저장되지 않고 `403 INVALID_PQC_SIGNATURE`로 거부됩니다.
+  * **동일 키 복원 보장**: `pqcKdf.ts`(백엔드 Node.js `crypto.hkdfSync`)와 `SigningService.ts`(프론트엔드 브라우저 `crypto.subtle`)가 동일한 `salt`/`info` 규격을 사용하므로, 나중에 24단어로 복원해도 똑같은 양자 키쌍이 재파생됩니다.
+
+* **현재 구현된 시스템 환경 (정직한 범위 명시)**
+  * 완료: `Track A (A-1, A-2, A-2 보완)` + `Track B (B-1~B-4)` + **`Stage 2 [공정 C-1]`**.
+  * 현재 `sig_policy.newWalletRequireHybrid`는 **`false` (안전 대기)** 상태입니다.
+    *(이유: 바로 `true`로 켜면 아직 로그인/송금 화면이 이중 서명을 안 보내는 `[공정 C-2]` 완료 전까지 신규 지갑이 로그인·송금을 못 하게 되기 때문입니다.)*
+  * 다음 차례: **`[공정 C-2]`** (`WalletAuthModal`, `TransferModal` 및 백엔드 로그인/송금 이중 서명 `AND` 검증 연동) → **`[공정 C-3]`** (기존 지갑 자발 업그레이드 버튼 + 5대 검증 노드 활성화). 다음 지시 대기하겠습니다.
 
 
 =================================================================================================

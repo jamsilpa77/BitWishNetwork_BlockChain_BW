@@ -295,6 +295,24 @@ const TransferModal: React.FC<TransferModalProps> = ({
                 ja: '受取人のウォレットアカウントが見つかりません。アドレスをご確認ください。',
                 zh: '未找到接收方钱包账户，请重新核对地址。'
             },
+            PQC_SIGNATURE_REQUIRED: {
+                ko: 'HYBRID 양자내성 지갑은 ML-DSA-65 이중 서명이 필수입니다.',
+                en: 'ML-DSA-65 post-quantum signature is required for HYBRID wallets.',
+                ja: 'HYBRIDウォレットにはML-DSA-65二重署名が必須です。',
+                zh: 'HYBRID量子安全钱包必须提供ML-DSA-65双重签名。'
+            },
+            INVALID_PQC_SIGNATURE: {
+                ko: 'ML-DSA-65 양자내성 서명 검증에 실패했습니다.',
+                en: 'ML-DSA-65 post-quantum signature verification failed.',
+                ja: 'ML-DSA-65耐量子署名の検証に失敗しました。',
+                zh: 'ML-DSA-65后量子签名验证失败。'
+            },
+            SIG_SCHEME_DOWNGRADE_FORBIDDEN: {
+                ko: 'HYBRID 지갑은 구형 ECDSA 단일 서명으로 다운그레이드할 수 없습니다.',
+                en: 'Downgrading a HYBRID wallet to ECDSA-only signing is forbidden.',
+                ja: 'HYBRIDウォレットのECDSA単独署名へのダウングレードは禁止されています。',
+                zh: '禁止将HYBRID钱包降级为单一ECDSA签名。'
+            },
             KYC_REQUIRED_SENDER: {
                 ko: '송신자 KYC 인증이 완료되지 않아 메인넷 P2P 송금을 이용할 수 없습니다.',
                 en: 'Sender KYC verification is required for Mainnet P2P transfers.',
@@ -566,6 +584,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                 throw new Error(translateTransferError('INVALID_SIGNATURE'));
             }
 
+            const isHybridSender = serverUser.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1';
             const nonce = resolvedNonce;
             const timestamp = Date.now();
             const canonicalPayload = signingService.buildCanonicalTransferPayload({
@@ -577,7 +596,18 @@ const TransferModal: React.FC<TransferModalProps> = ({
                 nonce,
                 timestamp
             });
-            const signature = signingService.signPayload(canonicalPayload, signingPrivateKey);
+
+            let signature = '';
+            let pqcSignature: string | undefined;
+            let reqSigScheme: 'HYBRID_ECDSA_MLDSA65_V1' | undefined;
+            if (isHybridSender) {
+                const hybridPair = await signingService.deriveHybridKeyPairFromMnemonic(decryptedMnemonic);
+                signature = signingService.signPayload(canonicalPayload, hybridPair.signingPrivateKey);
+                pqcSignature = signingService.signPqcPayload(canonicalPayload, hybridPair.pqcSecretKey);
+                reqSigScheme = 'HYBRID_ECDSA_MLDSA65_V1';
+            } else {
+                signature = signingService.signPayload(canonicalPayload, signingPrivateKey);
+            }
 
             const res = await fetch('/api/transactions/transfer', {
                 method: 'POST',
@@ -590,7 +620,8 @@ const TransferModal: React.FC<TransferModalProps> = ({
                     network: targetNetwork,
                     signature,
                     nonce,
-                    timestamp
+                    timestamp,
+                    ...(pqcSignature && reqSigScheme ? { pqcSignature, sigScheme: reqSigScheme } : {})
                 })
             });
 

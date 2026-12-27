@@ -932,12 +932,27 @@ export class WalletService {
         if (!chRes.ok || !chJson.success || !chJson.challenge) {
           throw new Error(chJson.message || '인증 챌린지 발급에 실패했습니다.');
         }
-        const { signingPrivateKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
-        const sig = signingService.signPayload(chJson.challenge, signingPrivateKey);
+        const isHybridWallet = serverData?.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1';
+        let verifyBody: Record<string, any>;
+        if (isHybridWallet) {
+          const hybridPair = await signingService.deriveHybridKeyPairFromMnemonic(normalized);
+          const sig = signingService.signPayload(chJson.challenge, hybridPair.signingPrivateKey);
+          const pqcSignature = signingService.signPqcPayload(chJson.challenge, hybridPair.pqcSecretKey);
+          verifyBody = {
+            walletAddress: address,
+            signature: sig,
+            pqcSignature,
+            sigScheme: 'HYBRID_ECDSA_MLDSA65_V1'
+          };
+        } else {
+          const { signingPrivateKey } = await signingService.deriveKeyPairFromMnemonic(normalized);
+          const sig = signingService.signPayload(chJson.challenge, signingPrivateKey);
+          verifyBody = { walletAddress: address, signature: sig };
+        }
         const verRes = await fetch('/api/user/auth/verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ walletAddress: address, signature: sig })
+          body: JSON.stringify(verifyBody)
         });
         const verJson = await verRes.json();
         if (!verRes.ok || !verJson.success || !verJson.token) {

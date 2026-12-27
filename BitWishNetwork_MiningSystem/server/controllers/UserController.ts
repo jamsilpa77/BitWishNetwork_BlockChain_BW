@@ -243,6 +243,7 @@ export class UserController {
                     kycVerifiedDate: safeUser.kycVerifiedDate || null,
                     isOTPEnabled: Boolean(safeUser.isOTPEnabled),
                     signingPublicKey: safeUser.signingPublicKey || null,
+                    sigScheme: safeUser.sigScheme || 'ECDSA_SECP256K1_V1',
                     txNonce: typeof safeUser.txNonce === 'number' ? safeUser.txNonce : 0,
                     testnetNonce: typeof safeUser.testnetNonce === 'number' ? safeUser.testnetNonce : 0,
                     isSystemWallet: Boolean(safeUser.isSystemWallet),

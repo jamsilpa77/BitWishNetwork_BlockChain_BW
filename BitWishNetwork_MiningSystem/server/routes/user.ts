@@ -147,14 +147,26 @@ router.post('/auth/verify', async (req, res) => {
             return res.status(403).json({ success: false, errorCode: 'SIGNING_KEY_REQUIRED', message: '서명 공개키가 등록되지 않은 지갑입니다.' });
         }
 
-        // [공정 B-4] HYBRID/PQC 전환 지갑의 ECDSA_ONLY 다운그레이드 영구 차단
+        // [공정 B-4 & C-2] HYBRID/PQC 전환 지갑 이중 서명(AND) 및 다운그레이드 영구 차단
         const accountScheme: SignatureScheme = (user.sigScheme || 'ECDSA_SECP256K1_V1') as SignatureScheme;
         const hasPqcSig = typeof pqcSignature === 'string' && pqcSignature.trim().length > 0;
-        const requestedScheme: SignatureScheme = (
+        const explicitScheme = (
             sigScheme === 'HYBRID_ECDSA_MLDSA65_V1' || sigScheme === 'MLDSA65_V1' || sigScheme === 'ECDSA_SECP256K1_V1'
                 ? sigScheme
-                : (hasPqcSig ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1')
-        ) as SignatureScheme;
+                : undefined
+        ) as SignatureScheme | undefined;
+
+        if (accountScheme === 'HYBRID_ECDSA_MLDSA65_V1' && !hasPqcSig && explicitScheme === 'HYBRID_ECDSA_MLDSA65_V1') {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'PQC_SIGNATURE_REQUIRED',
+                message: 'HYBRID 지갑 인증에는 ML-DSA-65 양자내성 서명(pqcSignature)이 필수입니다.'
+            });
+        }
+
+        const requestedScheme: SignatureScheme = explicitScheme
+            ? explicitScheme
+            : (hasPqcSig ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1');
 
         try {
             assertNoDowngrade(accountScheme, requestedScheme);
@@ -171,7 +183,11 @@ router.post('/auth/verify', async (req, res) => {
 
         const isValid = verifyPayloadSignature(entry.challenge, signature.trim(), user.signingPublicKey);
         if (!isValid) {
-            return res.status(401).json({ success: false, errorCode: 'INVALID_SIGNATURE', message: '지갑 서명 검증에 실패했습니다.' });
+            return res.status(accountScheme === 'HYBRID_ECDSA_MLDSA65_V1' ? 403 : 401).json({
+                success: false,
+                errorCode: 'INVALID_SIGNATURE',
+                message: '지갑 ECDSA 서명 검증에 실패했습니다.'
+            });
         }
 
         if (accountScheme === 'HYBRID_ECDSA_MLDSA65_V1') {

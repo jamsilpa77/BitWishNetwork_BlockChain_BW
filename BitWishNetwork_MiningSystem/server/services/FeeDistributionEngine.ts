@@ -335,9 +335,16 @@ export class FeeDistributionEngine {
                 timestamp: parsedTestTimestamp
             });
 
-            // [공정 B-4] HYBRID 지갑 다운그레이드 차단 및 ML-DSA-65 이중 서명 검증
+            // [공정 B-4 & C-2] HYBRID 지갑 다운그레이드 차단 및 ML-DSA-65 이중 서명 검증
             const senderScheme: SignatureScheme = (senderUser.sigScheme || 'ECDSA_SECP256K1_V1') as SignatureScheme;
             const cleanTestPqcSig = String(params.pqcSignature || '').trim().toLowerCase();
+            if (senderScheme === 'HYBRID_ECDSA_MLDSA65_V1' && !cleanTestPqcSig && params.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1') {
+                throw new TransferSecurityError(
+                    'PQC_SIGNATURE_REQUIRED',
+                    400,
+                    'HYBRID 지갑 송금에는 ML-DSA-65 양자내성 서명(pqcSignature)이 필수입니다.'
+                );
+            }
             const requestedTestScheme: SignatureScheme = (
                 params.sigScheme || (cleanTestPqcSig ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1')
             ) as SignatureScheme;
@@ -591,6 +598,29 @@ export class FeeDistributionEngine {
             timestamp: parsedTimestamp
         });
 
+        // [공정 C-2] MAINNET HYBRID 지갑 이중 서명(AND) 및 다운그레이드 영구 차단
+        const mainnetSenderScheme: SignatureScheme = (senderUser.sigScheme || 'ECDSA_SECP256K1_V1') as SignatureScheme;
+        const cleanMainnetPqcSig = String(params.pqcSignature || '').trim().toLowerCase();
+        if (mainnetSenderScheme === 'HYBRID_ECDSA_MLDSA65_V1' && !cleanMainnetPqcSig && params.sigScheme === 'HYBRID_ECDSA_MLDSA65_V1') {
+            throw new TransferSecurityError(
+                'PQC_SIGNATURE_REQUIRED',
+                400,
+                'HYBRID 지갑 송금에는 ML-DSA-65 양자내성 서명(pqcSignature)이 필수입니다.'
+            );
+        }
+        const requestedMainnetScheme: SignatureScheme = (
+            params.sigScheme || (cleanMainnetPqcSig ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1')
+        ) as SignatureScheme;
+
+        try {
+            assertNoDowngrade(mainnetSenderScheme, requestedMainnetScheme);
+        } catch (err) {
+            if (err instanceof SignatureDowngradeError) {
+                throw new TransferSecurityError('SIG_SCHEME_DOWNGRADE_FORBIDDEN', 403, err.message);
+            }
+            throw err;
+        }
+
         const isSignatureValid = verifyPayloadSignature(
             canonicalPayload,
             cleanSignature,
@@ -603,6 +633,41 @@ export class FeeDistributionEngine {
                 '지갑 전자서명 검증에 실패했습니다. 위변조되었거나 본인 지갑의 서명이 아닙니다.'
             );
         }
+
+        if (mainnetSenderScheme === 'HYBRID_ECDSA_MLDSA65_V1') {
+            if (!cleanMainnetPqcSig) {
+                throw new TransferSecurityError(
+                    'SIG_SCHEME_DOWNGRADE_FORBIDDEN',
+                    403,
+                    'HYBRID 지갑 송금은 ECDSA와 ML-DSA-65 이중 서명이 모두 필요합니다.'
+                );
+            }
+            let isMainnetPqcValid = false;
+            try {
+                const pqcPubHex = String(senderUser.pqcPublicKey || '').trim().toLowerCase();
+                if (/^[0-9a-f]+$/.test(cleanMainnetPqcSig) && /^[0-9a-f]+$/.test(pqcPubHex) && cleanMainnetPqcSig.length === 3309 * 2 && pqcPubHex.length === 1952 * 2) {
+                    const msgHash = crypto.createHash('sha256').update(canonicalPayload, 'utf8').digest();
+                    isMainnetPqcValid = Boolean(
+                        ml_dsa65.verify(
+                            new Uint8Array(Buffer.from(cleanMainnetPqcSig, 'hex')),
+                            new Uint8Array(msgHash),
+                            new Uint8Array(Buffer.from(pqcPubHex, 'hex'))
+                        )
+                    );
+                }
+            } catch {
+                isMainnetPqcValid = false;
+            }
+            if (!isMainnetPqcValid) {
+                throw new TransferSecurityError(
+                    'INVALID_PQC_SIGNATURE',
+                    403,
+                    'ML-DSA-65 양자내성 서명 검증에 실패했습니다.'
+                );
+            }
+        }
+
+        const mainnetWitnessDigest = computeWitnessDigest(cleanSignature, cleanMainnetPqcSig || null);
 
         // 3. 송신자 잔액 확인 (사용 가능 금액 availableBalance >= Amount + Fee)
         const senderAccounting = await userController.calculateWalletAccounting(cleanSender);
@@ -635,6 +700,8 @@ export class FeeDistributionEngine {
             nonce: parsedNonce,
             signature: cleanSignature,
             signingPublicKey: senderUser.signingPublicKey,
+            sigScheme: mainnetSenderScheme,
+            witnessDigest: mainnetWitnessDigest,
             network: 'MAINNET',
             timestamp: now
         });
