@@ -4,8 +4,44 @@ import Decimal from 'decimal.js';
 import { userController } from '../controllers/UserController';
 import User from '../models/User'; // [추가] 추천 코드 DB 저장을 위한 모델 임포트
 import { Transaction } from '../models/Transaction';
-import { COMPRESSED_PUBKEY_REGEX, buildBindingProofPayload, verifyPayloadSignature } from '../utils/signingVerifier';
+import {
+    COMPRESSED_PUBKEY_REGEX,
+    SignatureScheme,
+    SignatureDowngradeError,
+    assertNoDowngrade,
+    buildBindingProofPayload,
+    verifyPayloadSignature
+} from '../utils/signingVerifier';
 import { requireWalletAuth, signWalletJwt } from '../middleware/authWallet';
+// @ts-ignore - @noble/post-quantum ESM 서브경로 타입 호환
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+
+const ML_DSA65_PUBLIC_KEY_BYTES = 1952;
+const ML_DSA65_SIGNATURE_BYTES = 3309;
+const HEX_ONLY_REGEX = /^[0-9a-fA-F]+$/;
+
+function buildPqcUpgradePayload(walletAddress: string, timestamp: number, pqcPublicKeyHex: string): string {
+    const pubKeyHash = crypto.createHash('sha256').update(Buffer.from(pqcPublicKeyHex, 'hex')).digest('hex');
+    return `BITWISH_UPGRADE_PQC:${walletAddress.trim().toUpperCase()}:${timestamp}:${pubKeyHash}`;
+}
+
+function verifyMlDsa65SignatureHex(payload: string, sigHex: string, pubKeyHex: string): boolean {
+    try {
+        if (!HEX_ONLY_REGEX.test(sigHex) || !HEX_ONLY_REGEX.test(pubKeyHex)) return false;
+        if (pubKeyHex.length !== ML_DSA65_PUBLIC_KEY_BYTES * 2) return false;
+        if (sigHex.length !== ML_DSA65_SIGNATURE_BYTES * 2) return false;
+        const msgHash = crypto.createHash('sha256').update(payload, 'utf8').digest();
+        return Boolean(
+            ml_dsa65.verify(
+                new Uint8Array(Buffer.from(sigHex, 'hex')),
+                new Uint8Array(msgHash),
+                new Uint8Array(Buffer.from(pubKeyHex, 'hex'))
+            )
+        );
+    } catch {
+        return false;
+    }
+}
 
 Decimal.set({ precision: 50 });
 
@@ -60,7 +96,7 @@ router.post('/auth/challenge', async (req, res) => {
  */
 router.post('/auth/verify', async (req, res) => {
     try {
-        const { walletAddress, signature } = req.body;
+        const { walletAddress, signature, pqcSignature, sigScheme } = req.body;
         if (!walletAddress || typeof walletAddress !== 'string') {
             return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
         }
@@ -86,15 +122,56 @@ router.post('/auth/verify', async (req, res) => {
         if (!user.signingPublicKey) {
             return res.status(403).json({ success: false, errorCode: 'SIGNING_KEY_REQUIRED', message: '서명 공개키가 등록되지 않은 지갑입니다.' });
         }
+
+        // [공정 B-4] HYBRID/PQC 전환 지갑의 ECDSA_ONLY 다운그레이드 영구 차단
+        const accountScheme: SignatureScheme = (user.sigScheme || 'ECDSA_SECP256K1_V1') as SignatureScheme;
+        const hasPqcSig = typeof pqcSignature === 'string' && pqcSignature.trim().length > 0;
+        const requestedScheme: SignatureScheme = (
+            sigScheme === 'HYBRID_ECDSA_MLDSA65_V1' || sigScheme === 'MLDSA65_V1' || sigScheme === 'ECDSA_SECP256K1_V1'
+                ? sigScheme
+                : (hasPqcSig ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1')
+        ) as SignatureScheme;
+
+        try {
+            assertNoDowngrade(accountScheme, requestedScheme);
+        } catch (err) {
+            if (err instanceof SignatureDowngradeError) {
+                return res.status(403).json({
+                    success: false,
+                    errorCode: 'SIG_SCHEME_DOWNGRADE_FORBIDDEN',
+                    message: err.message
+                });
+            }
+            throw err;
+        }
+
         const isValid = verifyPayloadSignature(entry.challenge, signature.trim(), user.signingPublicKey);
         if (!isValid) {
             return res.status(401).json({ success: false, errorCode: 'INVALID_SIGNATURE', message: '지갑 서명 검증에 실패했습니다.' });
         }
+
+        if (accountScheme === 'HYBRID_ECDSA_MLDSA65_V1') {
+            if (!hasPqcSig) {
+                return res.status(403).json({
+                    success: false,
+                    errorCode: 'SIG_SCHEME_DOWNGRADE_FORBIDDEN',
+                    message: 'HYBRID 지갑은 ECDSA와 ML-DSA-65 이중 서명이 모두 필요합니다.'
+                });
+            }
+            if (!user.pqcPublicKey || !verifyMlDsa65SignatureHex(entry.challenge, pqcSignature.trim(), user.pqcPublicKey)) {
+                return res.status(403).json({
+                    success: false,
+                    errorCode: 'INVALID_PQC_SIGNATURE',
+                    message: 'ML-DSA-65 양자내성 서명 검증에 실패했습니다.'
+                });
+            }
+        }
+
         authChallengeStore.delete(cleanAddress.toLowerCase());
         user.lastLoginAt = new Date();
         await user.save();
         const token = signWalletJwt(user.walletAddress, 'USER');
-        return res.status(200).json({ success: true, token, walletAddress: user.walletAddress });
+        return res.status(200).json({ success: true, token, walletAddress: user.walletAddress, sigScheme: accountScheme });
     } catch (error) {
         console.error('[Auth Verify Error]:', error);
         return res.status(500).json({ success: false, message: '인증 검증 중 오류가 발생했습니다.' });
@@ -336,6 +413,101 @@ router.post('/signing-key', requireWalletAuth, async (req, res) => {
     } catch (error: any) {
         console.error('[Signing Key Bind Error]:', error);
         return res.status(500).json({ success: false, message: '서명 공개키 바인딩 중 오류가 발생했습니다.' });
+    }
+});
+
+/**
+ * [공정 B-4] POST /api/user/upgrade-pqc-key
+ * 기존 ECDSA_ONLY 지갑의 무중단 HYBRID(ECDSA + ML-DSA-65) 1회성 업그레이드 API (테스트넷 PoC)
+ * - 기존 ECDSA 서명 AND 신규 ML-DSA-65 소유권 서명 동시 검증 통과 시에만 영구 바인딩
+ * - 이미 pqcPublicKey가 등록된 지갑은 덮어쓰기 403 PQC_KEY_IMMUTABLE 차단
+ */
+router.post('/upgrade-pqc-key', requireWalletAuth, async (req, res) => {
+    try {
+        const { walletAddress, signature, pqcPublicKey, pqcProofSignature, timestamp } = req.body;
+        if (!walletAddress || typeof walletAddress !== 'string') {
+            return res.status(400).json({ success: false, message: '유효한 지갑 주소를 입력해 주십시오.' });
+        }
+        if (!signature || typeof signature !== 'string') {
+            return res.status(400).json({ success: false, errorCode: 'SIGNATURE_REQUIRED', message: '기존 ECDSA 서명(signature)이 필요합니다.' });
+        }
+        if (!pqcPublicKey || typeof pqcPublicKey !== 'string' || !HEX_ONLY_REGEX.test(pqcPublicKey.trim()) || pqcPublicKey.trim().length !== ML_DSA65_PUBLIC_KEY_BYTES * 2) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_PQC_PUBLIC_KEY', message: '유효한 ML-DSA-65 공개키(1952B Hex) 형식이 아닙니다.' });
+        }
+        if (!pqcProofSignature || typeof pqcProofSignature !== 'string' || !HEX_ONLY_REGEX.test(pqcProofSignature.trim()) || pqcProofSignature.trim().length !== ML_DSA65_SIGNATURE_BYTES * 2) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_PQC_SIGNATURE_FORMAT', message: '유효한 ML-DSA-65 소유권 서명(3309B Hex) 형식이 아닙니다.' });
+        }
+        const parsedTs = Number(timestamp);
+        if (!Number.isFinite(parsedTs) || Math.abs(Date.now() - parsedTs) > 5 * 60 * 1000) {
+            return res.status(400).json({ success: false, errorCode: 'SIGNATURE_EXPIRED', message: '업그레이드 서명 유효 시간(5분)이 만료되었습니다.' });
+        }
+
+        const cleanAddress = walletAddress.trim();
+        const cleanEcdsaSig = signature.trim();
+        const cleanPqcPubKey = pqcPublicKey.trim().toLowerCase();
+        const cleanPqcSig = pqcProofSignature.trim().toLowerCase();
+
+        const user = await User.findOne({ walletAddress: new RegExp('^' + cleanAddress + '$', 'i') });
+        if (!user) {
+            return res.status(404).json({ success: false, message: '등록된 지갑을 찾을 수 없습니다.' });
+        }
+        if (user.isSystemWallet) {
+            return res.status(403).json({ success: false, message: '시스템 금고 지갑은 PQC 업그레이드 대상이 아닙니다.' });
+        }
+        if (user.pqcPublicKey && user.pqcPublicKey.trim() !== '') {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'PQC_KEY_IMMUTABLE',
+                message: '이미 ML-DSA-65 공개키가 영구 바인딩되어 있어 덮어쓸 수 없습니다.'
+            });
+        }
+        if (!user.signingPublicKey || user.signingPublicKey.trim() === '') {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'SIGNING_KEY_REQUIRED',
+                message: '기존 ECDSA 서명 공개키가 등록되지 않은 지갑입니다.'
+            });
+        }
+
+        const upgradePayload = buildPqcUpgradePayload(cleanAddress, parsedTs, cleanPqcPubKey);
+
+        // 1) 기존 ECDSA(secp256k1) 서명 검증
+        const isEcdsaValid = verifyPayloadSignature(upgradePayload, cleanEcdsaSig, user.signingPublicKey);
+        if (!isEcdsaValid) {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'INVALID_SIGNATURE',
+                message: '기존 ECDSA 서명 검증에 실패했습니다.'
+            });
+        }
+
+        // 2) 신규 ML-DSA-65 소유권 서명 검증
+        const isPqcValid = verifyMlDsa65SignatureHex(upgradePayload, cleanPqcSig, cleanPqcPubKey);
+        if (!isPqcValid) {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'INVALID_PQC_SIGNATURE',
+                message: 'ML-DSA-65 소유권 서명 검증에 실패했습니다.'
+            });
+        }
+
+        user.pqcPublicKey = cleanPqcPubKey;
+        user.sigScheme = 'HYBRID_ECDSA_MLDSA65_V1';
+        user.pqcKeyBoundAt = new Date();
+        await user.save();
+
+        console.log(`[PQC Upgrade] 🛡️ ${cleanAddress} → HYBRID_ECDSA_MLDSA65_V1 영구 전환 완료`);
+        return res.status(200).json({
+            success: true,
+            walletAddress: user.walletAddress,
+            sigScheme: user.sigScheme,
+            pqcPublicKey: user.pqcPublicKey,
+            pqcKeyBoundAt: user.pqcKeyBoundAt,
+            message: '지갑이 HYBRID(ECDSA + ML-DSA-65) 양자내성 서명 체계로 안전하게 전환되었습니다.'
+        });
+    } catch (error) {
+        console.error('[PQC Upgrade Error]:', error);
+        return res.status(500).json({ success: false, message: 'PQC 키 업그레이드 중 오류가 발생했습니다.' });
     }
 });
 

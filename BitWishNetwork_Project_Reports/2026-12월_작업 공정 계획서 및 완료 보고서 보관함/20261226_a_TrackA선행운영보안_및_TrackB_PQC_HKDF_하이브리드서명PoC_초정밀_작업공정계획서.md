@@ -217,7 +217,47 @@
 ==========
 
 
-- 모든 작업 끝나면 체크리스트 테스트 진행.
+### 1. 항목별 실측 점검 결과 (현재 로컬 기준)
+
+| # | A-3 필수 체크리스트 항목 | 로컬 실측 결과 | 상태 | 실서버 배포 시 필수 조치 |
+| :-: | :--- | :--- | :-: | :--- |
+| **1** | `NODE_ENV=production`, 64자 이상 `JWT_SECRET`, `VALIDATOR_ENDPOINTS` + `VALIDATOR_HMAC_SECRET` | • `JWT_SECRET`: **설정됨 (64자)**<br>• `PORT`: 설정됨 (`5001`)<br>• `NODE_ENV`: 미설정 *(로컬 개발용)*<br>• `MONGO_URI`만 설정 (표준 키 `MONGODB_URI` 미설정)<br>• `VALIDATOR_ENDPOINTS` / `VALIDATOR_HMAC_SECRET`: 미설정<br>• `.env` Git 미추적: **확인됨** | **부분 준비**<br>*(배포 시 필수 설정)* | • 실서버 `.env`에 `NODE_ENV=production` 및 표준 키 `MONGODB_URI` 명시<br>• 5대 검증 노드용 `VALIDATOR_ENDPOINTS`·`VALIDATOR_HMAC_SECRET` 주입<br>• 기준 양식: [.env.example](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/.env.example) |
+| **2** | **MongoDB 3노드 Replica Set** 전환 + 일일 자동 `npm run db:backup` 크론 등록 | • 현재 토폴로지: **`STANDALONE`** (`maxWireVersion=27`, `isWritablePrimary=true`)<br>• [backup-mongodb.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/backup-mongodb.ts): **존재 확인 (`npm run db:backup`)**<br>• [restore-mongodb-rehearsal.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/restore-mongodb-rehearsal.ts): **존재 확인** | **스크립트 준비 완료**<br>*(클러스터 미구축)* | • MongoDB Atlas 또는 자체 3노드 Replica Set으로 전환해 `session.withTransaction()` 실제 활성화<br>• Linux `crontab` / 클라우드 스케줄러에 일일 자동 `npm run db:backup` 등록 |
+| **3** | **HTTPS (TLS 1.3)** 종단 인증서 적용 & 리버스 프록시 PQC TLS(`X25519MLKEM768`) 지원 확인 | • 현재 로컬 서버는 HTTP(`localhost:5001`) 구동 중<br>• [index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts)에 `trust proxy: 1` 및 Helmet CSP `reportOnly: true`는 `[공정 A-1]`에서 반영 완료 | **코드 준비 완료**<br>*(실서버 미적용)* | • 실서버 Nginx / Cloudflare 앞단에 TLS 1.3 인증서 적용<br>• `X25519MLKEM768` 하이브리드 PQC 키 교환 지원 여부 점검<br>• CSP 위반 0건 확인 후 `reportOnly: false` 전환 |
+| **4** | 멀티 인스턴스 확장 시 `authChallengeStore` 및 `express-rate-limit` 저장소를 **Redis**로 이전 | • `REDIS_URL`: 미설정<br>• `authChallengeStore` ([user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts)): 인메모리 `Map` 사용 중<br>• `express-rate-limit` ([index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts)): 기본 메모리 스토어 사용 중 | **미적용**<br>*(확장 시 필수)* | • 단일 인스턴스에서는 현 상태 정상 동작<br>• 2대 이상 수평 확장(스케일 아웃) 전에 Redis 도입 및 `rate-limit-redis` / 챌린지 저장소 이전 |
+
+---
+
+### 2. 점검으로 확인된 핵심 보완 포인트 (정직한 사실)
+
+1. **로컬 `.env`의 DB 키 혼선 잔존**:
+   * 현재 코드는 `MONGODB_URI || MONGO_URI` 둘 다 지원해 동작에 문제는 없지만, `.env` 자체에는 구형 키인 `MONGO_URI`만 들어가 있습니다. 실서버 `.env` 작성 시에는 표준 키 **`MONGODB_URI`**로 통일하는 것이 안전합니다.
+2. **백업/복구 리허설 스크립트는 이미 준비됨**:
+   * [package.json](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/package.json)에 `db:backup`, `db:restore-rehearsal`, `db:restore` 스크립트가 모두 등록되어 있고 실제 파일도 존재함을 확인했습니다. 실서버에서는 스케줄러(크론)에 등록하기만 하면 됩니다.
+3. **다중 서버 확장 전까지는 Redis 불필요**:
+   * 현재는 단일 백엔드 프로세스이므로 인메모리 `authChallengeStore`와 `express-rate-limit`이 정상 작동합니다. 단, 서버를 2대 이상 띄우는 순간부터는 인증 챌린지 불일치 및 Rate-Limit 우회가 발생하므로 반드시 Redis로 이전해야 합니다.
+
+---
+
+### 3. 이 작업(실서버 이행 완료 시)의 가시성 · 효율 · 효과 · 구현 환경
+
+* **가시성 (Visibility)**
+  * 기동 시 `[JWT Security]`·`[DB Topology] Standalone` 경고 대신 **프로덕션 정상 모드**로 기동되어 운영 상태를 로그만으로 즉시 구분할 수 있습니다.
+  * 리버스 프록시 `trust proxy` + 실제 클라이언트 IP 로깅으로 어뷰징/Rate-Limit 대상 추적이 정확해집니다.
+  * 일일 백업 실행 로그 및 복구 리허설 결과로 데이터 보존 상태를 상시 확인할 수 있습니다.
+
+* **효율 (Efficiency)**
+  * 기존 백업/복구 스크립트와 `.env.example` 표준 양식이 이미 갖춰져 있어 실서버 세팅 시 시행착오가 크게 줄어듭니다.
+  * 멀티 인스턴스 단계에서 Redis로 중앙화하면 서버를 증설해도 별도 세션 동기화 없이 수평 확장이 가능합니다.
+
+* **효과 (Effect / Security)**
+  * **원자적 회계 보장**: 3노드 Replica Set 전환 시 송금·6:4 수수료 분배가 DB 수준에서 완전한 트랜잭션(`ACID`)으로 보호됩니다.
+  * **전송 구간 양자내성 방어**: TLS 1.3 + `X25519MLKEM768` 적용 시 "지금 수집 후 나중에 해독(HNDL)" 공격으로부터 네트워크 패킷을 선제 방어할 수 있습니다.
+  * **시크릿·합의 보안 강화**: 64자 `JWT_SECRET` 고정 및 `VALIDATOR_HMAC_SECRET` 적용으로 서버 재기동 세션 유지와 검증 노드 위변조 차단이 완성됩니다.
+
+* **현재 구현된 시스템 환경 vs 실서버 이행 후 환경**
+  * **현재 (로컬 개발 PC)**: `Standalone MongoDB` / `HTTP localhost:5001` / 인메모리 챌린지·Rate-Limit / `Track A-1·A-2` 및 `Track B-1~B-4` 코드·PoC 구현 완료 / **A-3는 실서버 배포 대기(체크리스트 검증 완료)**.
+  * **실서버 이행 후 (폐쇄형 메인넷/운영)**: `3노드 Replica Set` + 자동 일일 백업 + `HTTPS TLS 1.3 (PQC 키 교환)` + `5대 검증 노드 HMAC(선택 PQC)` + *(수평 확장 시)* `Redis` 중앙 저장소.
 
 
 =================================================================================================
@@ -505,7 +545,68 @@
 ==========
 
 
+**[공정 B-4] 사용자 지갑 `HYBRID` 전환(`/upgrade-pqc-key`) 및 다운그레이드 차단 PoC (테스트넷 전용)** 작업과 통합 검증을 완료했습니다.
 
+---
+
+### 1. 수정 · 신설 파일
+
+| 구분 | 파일 | 핵심 변경 내용 |
+| :--- | :--- | :--- |
+| 수정 | [user.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/user.ts) | `POST /api/user/upgrade-pqc-key` 신설 (`requireWalletAuth` 필수, `ECDSA` + `ML-DSA-65` 이중 소유권 검증 통과 시 1회성 영구 바인딩, 재호출 `403 PQC_KEY_IMMUTABLE` 차단). `POST /api/user/auth/verify`에 `assertNoDowngrade()` 및 `ML-DSA-65` 검증 연동 |
+| 수정 | [index.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/index.ts) | `app.use('/api/user/upgrade-pqc-key', authRateLimiter);` 1줄 추가 (분당 30회 제한) |
+| 수정 | [transaction.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/transaction.ts) | 요청 본문의 선택 파라미터 `pqcSignature`, `sigScheme`을 `feeDistributionEngine.executeP2PTransfer()`로 전달 |
+| 수정 | [FeeDistributionEngine.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/services/FeeDistributionEngine.ts) | `TESTNET` 송금 분기에 `HYBRID` 지갑 다운그레이드 차단(`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`), `ML-DSA-65` 위조 차단(`403 INVALID_PQC_SIGNATURE`), `sigScheme` 및 `witnessDigest` 저장 추가 *(기존 `ECDSA_ONLY` 지갑 및 `MAINNET` 분기 동작 무변경)* |
+| 신설 | [test-pqc-upgrade-downgrade.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/scripts/test-pqc-upgrade-downgrade.ts) | 11개 시나리오 자동 검증 스크립트 (`finally` 블록에서 테스트 지갑·트랜잭션 자동 정리) |
+
+---
+
+### 2. 검증 결과
+
+1. **백엔드 타입체크** (`npx tsc --project server/tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+2. **통합 PoC 검증** (`npx ts-node --project server/tsconfig.json server/scripts/test-pqc-upgrade-downgrade.ts`): **11/11 PASS (`exit 0`)**
+
+| # | 검증 시나리오 | 기대 결과 | 실측 결과 |
+| :-: | :--- | :--- | :--- |
+| 1 | `upgrade-pqc-key`: 유효 `ECDSA` + 위조 `ML-DSA-65` | `403 INVALID_PQC_SIGNATURE` | **PASS** (`403 INVALID_PQC_SIGNATURE`) |
+| 2 | `upgrade-pqc-key`: 위조 `ECDSA` + 유효 `ML-DSA-65` | `403 INVALID_SIGNATURE` | **PASS** (`403 INVALID_SIGNATURE`) |
+| 3 | `upgrade-pqc-key`: 유효 `ECDSA` + 유효 `ML-DSA-65` | `200` / `HYBRID_ECDSA_MLDSA65_V1` | **PASS** (`200`, `sigScheme=HYBRID_ECDSA_MLDSA65_V1`) |
+| 4 | `upgrade-pqc-key`: 이미 바인딩된 지갑 덮어쓰기 재호출 | `403 PQC_KEY_IMMUTABLE` | **PASS** (`403 PQC_KEY_IMMUTABLE`) |
+| 5 | `/api/user/auth/verify`: `HYBRID` 지갑 `ECDSA_ONLY` 로그인 | `403 SIG_SCHEME_DOWNGRADE_FORBIDDEN` | **PASS** (`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`) |
+| 6 | `/api/user/auth/verify`: `HYBRID` 지갑 + 위조 `ML-DSA-65` | `403 INVALID_PQC_SIGNATURE` | **PASS** (`403 INVALID_PQC_SIGNATURE`) |
+| 7 | `/api/user/auth/verify`: `HYBRID` 지갑 + 유효 이중 서명 | `200` (JWT 발급) | **PASS** (`200`, `sigScheme=HYBRID_ECDSA_MLDSA65_V1`) |
+| 8 | `TESTNET` 송금: `HYBRID` 지갑 `ECDSA_ONLY` 시도 | `403 SIG_SCHEME_DOWNGRADE_FORBIDDEN` | **PASS** (`403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`) |
+| 9 | `TESTNET` 송금: `HYBRID` 지갑 + 위조 `ML-DSA-65` | `403 INVALID_PQC_SIGNATURE` | **PASS** (`403 INVALID_PQC_SIGNATURE`) |
+| 10 | `TESTNET` 송금: `HYBRID` 지갑 + 유효 이중 서명 | `200` | **PASS** (`200`, `txHash=0x3f5729e6...`) |
+| 11 | `Transaction` 문서 `sigScheme` 및 `witnessDigest` 저장 | `HYBRID` + 32B 해시 일치 | **PASS** (`digest=5f948e94e2c38079...`) |
+
+> ※ 참고: 로컬 MongoDB 접속이 필요한 검증 스크립트는 표준 샌드박스에서 차단되어 승인 실행(`BypassSandbox`)으로 수행했습니다.
+
+---
+
+### 3. 작업 결과 분석 (가시성 · 효율 · 효과 · 시스템 환경)
+
+* **가시성 (Visibility)**
+  * 업그레이드 시 `[PQC Upgrade]` 서버 로그와 DB `users.sigScheme`, `users.pqcPublicKey`, `users.pqcKeyBoundAt` 필드로 전환 여부를 즉시 확인할 수 있습니다.
+  * `TESTNET` 트랜잭션에는 `sigScheme`과 `witnessDigest`(`SHA-256(ecdsaSig || mlDsa65Sig)`)가 기록되어, 어떤 서명 체계로 처리된 거래인지 원장에서 명확히 구분됩니다.
+  * 거부 사유가 `INVALID_SIGNATURE`, `INVALID_PQC_SIGNATURE`, `PQC_KEY_IMMUTABLE`, `SIG_SCHEME_DOWNGRADE_FORBIDDEN` 4종 오류 코드로 분리되어 원인 추적이 단순합니다.
+
+* **효율 (Efficiency)**
+  * 기존 `ECDSA_SECP256K1_V1` 지갑은 `ML-DSA-65` 검증 분기를 전혀 타지 않으므로 연산 오버헤드 증가가 없습니다.
+  * `ML-DSA-65` 공개키(`1952B` = `3904` hex)와 서명(`3309B` = `6618` hex)의 형식·길이 검증을 암호 검증 이전에 먼저 수행해 잘못된 요청을 빠르게 차단합니다.
+  * 대용량 서명 원문을 머클 루트/인덱스 키에 넣지 않고 `witnessDigest`(32바이트)로 분리 저장해 기존 해시 구조를 유지했습니다.
+
+* **효과 (Effect / Security)**
+  * **1회성 불변 전환**: 기존 `ECDSA` 개인키와 신규 `ML-DSA-65` 개인키를 **동시에** 증명해야만 전환되며, 등록 후에는 덮어쓰기가 `403 PQC_KEY_IMMUTABLE`로 영구 차단됩니다.
+  * **다운그레이드 원천 차단**: 한 번 `HYBRID`로 전환된 지갑은 구형 `ECDSA_ONLY` 서명만으로 로그인하거나 `TESTNET` 송금을 시도해도 `403 SIG_SCHEME_DOWNGRADE_FORBIDDEN`으로 즉시 거부됩니다.
+  * **이중 서명 무결성**: `ECDSA`와 `ML-DSA-65` 중 어느 하나만 위조되어도 전환·로그인·`TESTNET` 송금이 모두 거부됩니다.
+
+* **현재 구현된 시스템 환경 (정직한 범위 명시)**
+  * Track A(`A-1`, `A-2`, `A-2 보완`)와 Track B(`B-1`~`B-4`) 백엔드·검증 노드·테스트넷 PoC 기반이 모두 갖춰졌습니다.
+  * **아직 미적용인 범위**:
+    * 사용자 화면(프론트엔드 지갑 UI)에서 `ML-DSA-65` 키 파생·업그레이드·이중 서명 전송을 수행하는 연동은 다음 단계(Stage 2) 범위입니다.
+    * `MAINNET` 송금 분기는 이번 B-4(테스트넷 전용 PoC) 범위에서 제외되어 기존 `ECDSA` 동작을 그대로 유지하고 있습니다.
+    * `A-3`(실서버 TLS/Nginx/Replica Set/운영 `.env`)는 배포 시점 체크리스트 항목으로 대기 중입니다.
 
 
 =================================================================================================

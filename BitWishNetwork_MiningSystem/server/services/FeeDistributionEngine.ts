@@ -12,8 +12,17 @@ import { SYSTEM_TREASURY_WALLETS, isSystemWalletAddress } from '../constants/Sys
 import { userController } from '../controllers/UserController';
 import User from '../models/User';
 import { DEFAULT_TREASURY_POLICY, getTreasuryPolicy, getNetworkPhasePolicy } from '../models/SystemConfig';
-import { buildCanonicalTransferPayload, verifyPayloadSignature } from '../utils/signingVerifier';
+import {
+    SignatureScheme,
+    SignatureDowngradeError,
+    assertNoDowngrade,
+    buildCanonicalTransferPayload,
+    computeWitnessDigest,
+    verifyPayloadSignature
+} from '../utils/signingVerifier';
 import { runWithAcidSession } from '../utils/dbHealthCheck';
+// @ts-ignore - @noble/post-quantum ESM 서브경로 타입 호환
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 
 // 50자리 초정밀 연산 강제
 Decimal.set({ precision: 50 });
@@ -52,6 +61,8 @@ export interface ITransferExecutionParams {
     signature?: string;         // [공정 2] ECDSA(secp256k1) 전자서명 (DER Hex)
     nonce?: number;             // [공정 2] 리플레이 방어용 송신자 트랜잭션 순번
     timestamp?: number;         // [공정 2] 서명 생성 시각 (ms, ±5분 유효성 검증)
+    pqcSignature?: string;      // [공정 B-4] ML-DSA-65 양자내성 서명 (Hex, 테스트넷 PoC)
+    sigScheme?: SignatureScheme; // [공정 B-4] 요청 서명 알고리즘 버전
 }
 
 export interface ITransferExecutionResult {
@@ -324,6 +335,22 @@ export class FeeDistributionEngine {
                 timestamp: parsedTestTimestamp
             });
 
+            // [공정 B-4] HYBRID 지갑 다운그레이드 차단 및 ML-DSA-65 이중 서명 검증
+            const senderScheme: SignatureScheme = (senderUser.sigScheme || 'ECDSA_SECP256K1_V1') as SignatureScheme;
+            const cleanTestPqcSig = String(params.pqcSignature || '').trim().toLowerCase();
+            const requestedTestScheme: SignatureScheme = (
+                params.sigScheme || (cleanTestPqcSig ? 'HYBRID_ECDSA_MLDSA65_V1' : 'ECDSA_SECP256K1_V1')
+            ) as SignatureScheme;
+
+            try {
+                assertNoDowngrade(senderScheme, requestedTestScheme);
+            } catch (err) {
+                if (err instanceof SignatureDowngradeError) {
+                    throw new TransferSecurityError('SIG_SCHEME_DOWNGRADE_FORBIDDEN', 403, err.message);
+                }
+                throw err;
+            }
+
             const isTestSigValid = verifyPayloadSignature(
                 testCanonicalPayload,
                 cleanTestSignature,
@@ -336,6 +363,41 @@ export class FeeDistributionEngine {
                     '지갑 전자서명 검증에 실패했습니다. 위변조되었거나 본인 지갑의 서명이 아닙니다.'
                 );
             }
+
+            if (senderScheme === 'HYBRID_ECDSA_MLDSA65_V1') {
+                if (!cleanTestPqcSig) {
+                    throw new TransferSecurityError(
+                        'SIG_SCHEME_DOWNGRADE_FORBIDDEN',
+                        403,
+                        'HYBRID 지갑 송금은 ECDSA와 ML-DSA-65 이중 서명이 모두 필요합니다.'
+                    );
+                }
+                let isPqcTxValid = false;
+                try {
+                    const pqcPubHex = String(senderUser.pqcPublicKey || '').trim().toLowerCase();
+                    if (/^[0-9a-f]+$/.test(cleanTestPqcSig) && /^[0-9a-f]+$/.test(pqcPubHex) && cleanTestPqcSig.length === 3309 * 2 && pqcPubHex.length === 1952 * 2) {
+                        const msgHash = crypto.createHash('sha256').update(testCanonicalPayload, 'utf8').digest();
+                        isPqcTxValid = Boolean(
+                            ml_dsa65.verify(
+                                new Uint8Array(Buffer.from(cleanTestPqcSig, 'hex')),
+                                new Uint8Array(msgHash),
+                                new Uint8Array(Buffer.from(pqcPubHex, 'hex'))
+                            )
+                        );
+                    }
+                } catch {
+                    isPqcTxValid = false;
+                }
+                if (!isPqcTxValid) {
+                    throw new TransferSecurityError(
+                        'INVALID_PQC_SIGNATURE',
+                        403,
+                        'ML-DSA-65 양자내성 서명 검증에 실패했습니다.'
+                    );
+                }
+            }
+
+            const testWitnessDigest = computeWitnessDigest(cleanTestSignature, cleanTestPqcSig || null);
 
             const DEFAULT_TESTNET_BALANCE = '100.00000000000000000000000000000000000000000000000000';
             const prevSenderStr = senderUser.testnetAvailableBalance || DEFAULT_TESTNET_BALANCE;
@@ -371,6 +433,8 @@ export class FeeDistributionEngine {
                 nonce: parsedTestNonce,
                 signature: cleanTestSignature,
                 signingPublicKey: senderUser.signingPublicKey,
+                sigScheme: senderScheme,
+                witnessDigest: testWitnessDigest,
                 network: 'TESTNET',
                 isFeeSplit: false,
                 timestamp: now

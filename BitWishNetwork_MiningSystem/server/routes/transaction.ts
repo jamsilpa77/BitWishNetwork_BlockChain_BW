@@ -40,7 +40,7 @@ router.post('/calculate-fee', (req, res) => {
 router.post('/transfer', requireWalletAuth, async (req, res) => {
     const requestStartTime = Date.now();
     try {
-        const { senderAddress, recipientAddress, amount, otpCode, network, signature, nonce, timestamp } = req.body;
+        const { senderAddress, recipientAddress, amount, otpCode, network, signature, nonce, timestamp, pqcSignature, sigScheme } = req.body;
         const targetNetwork = network === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 
         if (!senderAddress || !recipientAddress || amount === undefined) {
@@ -60,6 +60,8 @@ router.post('/transfer', requireWalletAuth, async (req, res) => {
             signature,
             nonce,
             timestamp,
+            pqcSignature,
+            sigScheme,
             executionTimeMs: Date.now() - requestStartTime
         });
 
