@@ -992,7 +992,58 @@ flowchart LR
 ==========
 
 
+**[공정 C-5] `MyWalletModal` 양자내성(`HYBRID`) 업그레이드 UX 안내 문구 개선 (4개국어) 및 관리자 전환율 모수 정합화(시스템 금고 제외)** 작업과 검증을 완료했습니다.
 
+---
+
+### 1. 수정 파일 및 핵심 변경 내용
+
+| 구분 | 파일 | 핵심 변경 내용 |
+| :--- | :--- | :--- |
+| 수정 | [MyWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/MyWalletModal.tsx) | 설정 탭 `양자내성(HYBRID) 보안 업그레이드` 섹션의 **업그레이드 전 안내문**과 **완료 배지(3줄 요약)**를 한·영·일·중 **4개국어**로 개편 *(2차 비밀번호·24단어 니모닉·`BW...` 주소 유지 및 이중 서명 작동 사실 명확 표출, 로직·API·암호·DB 변경 `0줄`)* |
+| 수정 | [admin.ts](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/server/routes/admin.ts) | `GET /api/admin/dashboard/stats` 및 `GET /api/admin/security/sig-policy`에 `eligibleUserFilter = { isSystemWallet: { $ne: true } }` 적용 → 시스템 금고 지갑(5개)을 분모에서 제외하고 `eligibleUsers`, `legacyWallets`, `hybridAdoptionRate` 정합 반환 *(기존 `totalUsers` 필드는 그대로 유지)* |
+| 수정 | [AdminPage.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/AdminPage/AdminPage.tsx) | 대시보드 `HYBRID 양자보안 전환율` 카드 분모를 `eligibleUsers`로 변경 + 보라색 배경 위 가독성을 높이도록 숫자(`#A7F3D0` + 그림자)·라벨(`#F8FAFC`) 대비 정리 |
+
+---
+
+### 2. 검증 결과
+
+1. **백엔드 타입체크** (`npx tsc --project server/tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+2. **프론트엔드 타입체크** (`npx tsc --project tsconfig.json --noEmit`): **오류 0건 (`exit 0`)**
+3. **웹팩 프로덕션 빌드** (`npm run build`): **컴파일 성공 (`exit 0`)** *(기존 이미지/번들 크기 경고 3건 외 신규 오류 0건)*
+4. **MongoDB 실측 집계 검증** (`isSystemWallet: { $ne: true }`): **`exit 0`**
+   ```json
+   {
+     "totalUsers": 8,
+     "eligibleUsers": 3,
+     "hybridWallets": 1,
+     "legacyWallets": 2,
+     "hybridAdoptionRate": 33.33
+   }
+   ```
+   → 관리자 대시보드에 기존 `12.50% (1 / 8)` 대신 **`33.33% (1 / 3)`**으로 정확히 표시됩니다.
+
+---
+
+### 3. 작업 결과 분석 (가시성 · 효율 · 효과 · 구현된 시스템 환경)
+
+* **가시성 (Visibility)**
+  * **사용자**: 전문 용어(`HYBRID_ECDSA_MLDSA65_V1`) 대신 *"기존 2차 비밀번호 · 24단어 니모닉 · BW 주소 유지"*, *"자동 2중 서명 작동"*, *"24단어가 여전히 원본 마스터 키"* 3줄이 **한·영·일·중 4개국어**로 한눈에 들어옵니다.
+  * **관리자**: 전환 대상이 아닌 시스템 금고 5개가 빠져 **실제 일반 사용자 전환율(`33.33%, 1 / 3`)**이 왜곡 없이 보이며, 카드 숫자 대비도 또렷해졌습니다.
+
+* **효율 (Efficiency)**
+  * 로직·암호·API·DB 스키마를 **전혀 건드리지 않고** 안내 문구와 집계 쿼리·카드 표기만 정밀 교정해 회귀 위험이 사실상 없습니다.
+  * 사용자가 *"2차 비밀번호가 사라졌나?"*, *"다시 설정해야 하나?"*라고 문의하는 운영 혼선을 원천 제거했습니다.
+
+* **효과 (Effect / UX · 운영 신뢰)**
+  * 비개발자·일반 사용자가 안심하고 `HYBRID` 보안 업그레이드를 이해·사용할 수 있는 안내 체계를 갖췄습니다.
+  * 향후 `Stage 3` 발동 기준 등을 판단할 때도 시스템 지갑이 섞이지 않은 정확한 일반 사용자 전환율을 근거로 삼을 수 있습니다.
+
+* **현재 구현된 시스템 환경**
+  * `Track A` (`A-1`, `A-2`, `A-2 보완`, `A-3 점검표/지침서 Rev 1.1`)
+  * `Track B` (`B-1` ~ `B-4`)
+  * **`Stage 2` (`C-1` ~ `C-5`) 전체 완료**
+  * *(브라우저에서 새로고침 후 ① `나의 지갑 → 설정` 탭 안내 문구, ② `관리자 대시보드` `33.33% (1 / 3)` 표기를 눈으로 확인하시면 됩니다.)*
 
 
 =================================================================================================

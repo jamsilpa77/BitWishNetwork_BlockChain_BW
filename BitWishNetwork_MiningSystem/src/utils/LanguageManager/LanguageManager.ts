@@ -454,7 +454,7 @@ export class LanguageManager {
         title: '마이닝 페이지 & 보너스 설정',
         attendance: '출석 보너스',
         referral: '추천 보너스',
-        partner: '가맹점 등록 보너스',
+        partner: '가맹점 등록 신청',
         profile: '프로필 설정',
         baseRate: '시간당 기본 보상률',
         dailyMaxRate: '일일 기본 최대 보상률',
@@ -474,7 +474,7 @@ export class LanguageManager {
         miningStatusCheck: '마이닝 상태 확인',
         myWallet: '나의 지갑',
         close: '닫기',
-        description: '출석 보너스, 추천 보너스, 가맹점 등록 보너스등을 설정 추가 하시면 더 많은 보상을 받을 수 있습니다.',
+        description: '출석 보너스, 추천 보너스, 가맹점 등록 신청 등을 설정 추가 하시면 더 많은 보상을 받을 수 있습니다.',
         miningWaiting: '현재 마이닝 대기중'
       },
       // 실시간 마이닝
@@ -858,7 +858,7 @@ export class LanguageManager {
         title: 'Mining Page & Bonus Settings',
         attendance: 'Attendance Bonus',
         referral: 'Referral Bonus',
-        partner: 'Partner Registration Bonus',
+        partner: 'Partner Store Application',
         profile: 'Profile Settings',
         baseRate: 'Hourly Base Reward Rate',
         dailyMaxRate: 'Daily Max Reward Rate',
@@ -878,7 +878,7 @@ export class LanguageManager {
         miningStatusCheck: 'Mining Status Check',
         myWallet: 'My Wallet',
         close: 'Close',
-        description: 'You can receive more rewards by setting up attendance bonus, referral bonus, partner registration bonus, etc.',
+        description: 'You can receive more rewards by setting up attendance bonus, referral bonus, partner store application, etc.',
         miningWaiting: 'Currently Mining Waiting'
       },
       realTimeMining: {
@@ -1447,7 +1447,7 @@ export class LanguageManager {
         title: 'マイニングページ＆ボーナス設定',
         attendance: '出席ボーナス',
         referral: '紹介ボーナス',
-        partner: 'パートナー登録ボーナス',
+        partner: '加盟店登録申請',
         profile: 'プロフィール設定',
         baseRate: '時間当たり基本報酬率',
         dailyMaxRate: '日次最大報酬率',
@@ -1467,7 +1467,7 @@ export class LanguageManager {
         miningStatusCheck: 'マイニング状況確認',
         myWallet: 'マイウォレット',
         close: '閉じる',
-        description: '出席ボーナス、紹介ボーナス、パートナー登録ボーナスなどを設定すると、より多くの報酬を受け取ることができます。',
+        description: '出席ボーナス、紹介ボーナス、加盟店登録申請などを設定すると、より多くの報酬を受け取ることができます。',
         miningWaiting: '現在マイニング待機中'
       },
       realTimeMining: {
@@ -2051,7 +2051,7 @@ export class LanguageManager {
         title: '挖矿页面和奖励设置',
         attendance: '出勤奖励',
         referral: '推荐奖励',
-        partner: '合作伙伴注册奖励',
+        partner: '合作商户注册申请',
         profile: '个人资料设置',
         baseRate: '每小时基础奖励率',
         dailyMaxRate: '每日最大奖励率',
@@ -2071,7 +2071,7 @@ export class LanguageManager {
         miningStatusCheck: '挖矿状态检查',
         myWallet: '我的钱包',
         close: '关闭',
-        description: '设置出勤奖励、推荐奖励、合作伙伴注册奖励等可以获得更多奖励。',
+        description: '设置出勤奖励、推荐奖励、合作商户注册申请等可以获得更多奖励。',
         miningWaiting: '当前挖矿等待中'
       },
       realTimeMining: {
