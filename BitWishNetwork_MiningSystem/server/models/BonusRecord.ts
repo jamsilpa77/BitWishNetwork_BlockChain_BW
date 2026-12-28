@@ -43,6 +43,9 @@ export interface IBonusRecord extends Document {
 
     // 7. [공정 5] 가맹점 보너스 전용 보관함 (15% 파트너 풀 31.5억 BW 독립 집계용 — 65% 마이너 풀 이중 차감 방지)
     partnerBonusStorage?: string;
+
+    // 8. [공정 P-2] 당월 실시간 채굴 +30% 가맹점 보너스 전용 보관함 (월말 정산 시 MonthlySettlement.partnerAmount로 이관 후 0 리셋)
+    partnerMiningBonusStorage?: string;
 }
 
 const BonusRecordSchema: Schema = new Schema({
@@ -81,8 +84,11 @@ const BonusRecordSchema: Schema = new Schema({
     // [공정 2-20261217] referralRewardStorage 1 BW 단위 블록 생성 기준점 (기존 가입자 소급 복구 위해 기본값 '0')
     lastRewardBlockThreshold: { type: String, default: '0' },
 
-    // [공정 5] 가맹점 15% 파트너 풀 전용 보너스 보관함 (신청 1 BW + 승인 3 BW)
-    partnerBonusStorage: { type: String, default: '0.00000000000000000000000000000000000000000000000000' }
+    // [공정 5] 가맹점 15% 파트너 풀 전용 보너스 보관함 (일회성 승인 2 BW 영구 보존)
+    partnerBonusStorage: { type: String, default: '0.00000000000000000000000000000000000000000000000000' },
+
+    // [공정 P-2] 당월 실시간 채굴 +30% 가맹점 보너스 누적분 (월말 정산 시 이관 후 0 리셋)
+    partnerMiningBonusStorage: { type: String, default: '0.00000000000000000000000000000000000000000000000000' }
 }, {
     timestamps: true
 });

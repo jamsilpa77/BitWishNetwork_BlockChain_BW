@@ -240,13 +240,19 @@ router.post('/apply', requireWalletAuth, async (req: any, res: any) => {
             });
         }
 
-        // 이전 이력에서 이미 신청 1 BW를 지급받았는지 확인 (재신청 시 중복 지급 원천 차단)
+        // 이전 이력에서 이미 신청 보너스를 지급받았는지 확인 (재신청 시 중복 지급 원천 차단)
         const priorPaidReg = await PartnerApplication.exists({
             walletAddress: walletRegex,
             registrationBonusPaid: true
         });
         const policy = await getPartnerPolicy();
-        const regBonusAmt = policy.registrationBonus || '1';
+        const regBonusAmt = policy.registrationBonus !== undefined && policy.registrationBonus !== null
+            ? String(policy.registrationBonus)
+            : '0';
+        const approvalBonusNotice = policy.approvalBonus !== undefined && policy.approvalBonus !== null
+            ? String(policy.approvalBonus)
+            : '2';
+        const shouldPayRegBonus = !priorPaidReg && new Decimal(regBonusAmt || '0').gt(0);
 
         // ─── PartnerApplication 신규 생성 ──────────────────
         const newApplication = new PartnerApplication({
@@ -272,9 +278,9 @@ router.post('/apply', requireWalletAuth, async (req: any, res: any) => {
         miningState.partnerStatus = 'PENDING';
         await miningState.save();
 
-        // ─── 신청 즉시 1BW 보너스 지급 (1회만, 15% 파트너 풀 독립 원장) ─────────────
+        // ─── [공정 P-2] 신청 보너스: 정책 금액이 0보다 클 때만 지급 (기본 0 BW → 어뷰징 차단, 승인 시 2 BW) ───
         let paidRegBonus = '0';
-        if (!priorPaidReg) {
+        if (shouldPayRegBonus) {
             await creditPartnerPoolBonus(walletAddress, regBonusAmt);
             newApplication.registrationBonusPaid = true;
             await newApplication.save();
@@ -284,9 +290,9 @@ router.post('/apply', requireWalletAuth, async (req: any, res: any) => {
 
         return res.json({
             success: true,
-            message: priorPaidReg
-                ? '보완 재신청이 완료되었습니다. (기존 신청 보너스 1BW 지급 이력 유지)'
-                : `가맹점 등록 신청이 완료되었습니다. 15% 파트너 풀에서 ${regBonusAmt}BW가 적립되었습니다.`,
+            message: shouldPayRegBonus
+                ? `가맹점 등록 신청이 완료되었습니다. 15% 파트너 풀에서 ${regBonusAmt}BW가 적립되었습니다.`
+                : `가맹점 등록 신청이 접수되었습니다. 관리자 승인 시 ${approvalBonusNotice}BW가 1회 지급되고 +30% 부스트가 적용됩니다.`,
             applicationId: newApplication._id,
             registrationBonus: paidRegBonus,
             status: 'PENDING'
@@ -468,7 +474,9 @@ router.post('/admin/approve/:applicationId', requireAdminAuth, async (req: any, 
 
         const policy = await getPartnerPolicy();
         const targetBonusRate = new Decimal(policy.bonusRate || 0.30);
-        const approvalBonusAmt = policy.approvalBonus || '3';
+        const approvalBonusAmt = policy.approvalBonus !== undefined && policy.approvalBonus !== null
+            ? String(policy.approvalBonus)
+            : '2';
 
         // ─── 1. PartnerApplication 상태 → APPROVED ──────────
         application.status = 'APPROVED';

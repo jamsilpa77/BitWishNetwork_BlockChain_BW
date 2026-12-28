@@ -368,7 +368,7 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
       const data = await response.json();
 
       if (data.success) {
-        alert(`🎉 가맹점 등록 신청이 성공적으로 완료되었습니다!\n\n💰 신청 보상 1 BW가 즉시 지급되었습니다.`);
+        alert(`🎉 가맹점 등록 신청이 접수되었습니다.\n\n관리자 승인 시 2 BW가 지급되고 +30% 부스트가 적용됩니다.`);
         if (onSuccess) onSuccess();
         onClose();
       } else {
@@ -492,15 +492,15 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
                     <div className="benefit-item">
                       <span className="benefit-icon">💰</span>
                       <div>
-                        <strong>신청 즉시 1 BW</strong>
-                        <p>서류 접수 시 즉시 일시 지급</p>
+                        <strong>신청 비용 0원 · 심사 접수</strong>
+                        <p>허위 신청 방지를 위해 신청 시 보상은 미지급</p>
                       </div>
                     </div>
                     <div className="benefit-item">
                       <span className="benefit-icon">🎁</span>
                       <div>
-                        <strong>승인 완료 시 3 BW</strong>
-                        <p>최종 승인 시 추가 3 BW 적립</p>
+                        <strong>승인 완료 시 2 BW (평생 1회)</strong>
+                        <p>최종 승인 시 15% 파트너 풀에서 2 BW 적립</p>
                       </div>
                     </div>
                   </div>
@@ -855,8 +855,8 @@ export const PartnerRegisterModal: React.FC<PartnerRegisterModalProps> = ({
                   <div className="instant-reward-card">
                     <span className="gift-icon">🎁</span>
                     <div>
-                      <strong>신청 즉시 지급 혜택</strong>
-                      <p>→ <strong>1 BW 가상코인</strong>이 지갑에 즉시 적립됩니다.</p>
+                      <strong>관리자 승인 시 지급 혜택</strong>
+                      <p>→ 승인 완료 시 <strong>2 BW(1회)</strong> 지급 및 폐점 전까지 <strong>+30% 부스트</strong> 적용</p>
                     </div>
                   </div>
 

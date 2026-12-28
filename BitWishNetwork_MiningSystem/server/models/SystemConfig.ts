@@ -361,8 +361,8 @@ export const PARTNER_POLICY_KEY = 'partner_policy';
 
 export interface IPartnerPolicyConfig {
     bonusRate: number;               // 기본 0.30 (+30%)
-    registrationBonus: string;       // 신청 즉시 1 BW
-    approvalBonus: string;           // 승인 완료 3 BW
+    registrationBonus: string;       // [공정 P-2] 신청 시 0 BW (허위 신청 어뷰징 원천 차단)
+    approvalBonus: string;           // [공정 P-2] 승인 완료 시 1회 2 BW
     partnerPoolAllocation: string;   // 15% 파트너 풀 총 배정액 (3,150,000,000 BW)
     updatedAt?: Date;
     updatedBy?: string;
@@ -370,8 +370,8 @@ export interface IPartnerPolicyConfig {
 
 export const DEFAULT_PARTNER_POLICY: IPartnerPolicyConfig = {
     bonusRate: 0.30,
-    registrationBonus: '1',
-    approvalBonus: '3',
+    registrationBonus: '0',
+    approvalBonus: '2',
     partnerPoolAllocation: '3150000000'
 };
 

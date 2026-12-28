@@ -26,6 +26,9 @@ export interface IMonthlySettlement extends Document {
     migrationStatus: 'LOCKED' | 'UNLOCKED' | 'MIGRATED' | 'WAITING_KYC'; // 마이그레이션 상태
     migrationDate: Date | null;   // 마이그레이션(전환) 완료일
     migrationTxHash?: string;     // [공정 4-1] 65% 커뮤니티 풀 1:1 에어드롭 트랜잭션 해시
+    communityAmount?: string;     // [공정 P-2] 65% 커뮤니티 풀 귀속 정산 수량 (기본+출석+추천+확장)
+    partnerAmount?: string;       // [공정 P-2] 15% 파트너 풀 귀속 정산 수량 (가맹점 +30% 채굴분)
+    partnerMigrationTxHash?: string; // [공정 P-2] 15% 파트너 풀 1:1 에어드롭 트랜잭션 해시
     createdAt?: Date;             // 생성 일시
     updatedAt?: Date;             // 수정 일시
 }
@@ -52,7 +55,10 @@ const MonthlySettlementSchema: Schema = new Schema({
         default: 'WAITING_KYC'
     },
     migrationDate: { type: Date, default: null },
-    migrationTxHash: { type: String, default: '' }
+    migrationTxHash: { type: String, default: '' },
+    communityAmount: { type: String },
+    partnerAmount: { type: String },
+    partnerMigrationTxHash: { type: String, default: '' }
 }, {
     timestamps: true
 });
