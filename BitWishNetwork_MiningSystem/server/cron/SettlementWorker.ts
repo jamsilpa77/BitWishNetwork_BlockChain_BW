@@ -318,28 +318,56 @@ export class SettlementWorker {
                 const miningState = await MiningState.findOne({
                     walletAddress: new RegExp('^' + normalizedAddress + '$', 'i')
                 });
-                const bonusRecord = await BonusRecord.findOne({
+                let bonusRecord = await BonusRecord.findOne({
                     walletAddress: new RegExp('^' + normalizedAddress + '$', 'i')
                 });
 
                 if (!miningState) continue;
 
-                // [공정 2 수복] 스냅샷 직전 미동기화 실시간 채굴량(Pending LiveBoost) 50자리 전수 소급 결산
+                // [공정 2 수복 & 공정 P-3] 스냅샷 직전 미동기화 실시간 채굴량 65% 커뮤니티 / 15% 파트너(+30%) 50자리 분리 소급 결산
                 if (miningState.isMining) {
                     const lastSync = miningState.lastSyncTime || (miningState as any).updatedAt || now;
                     const diffSeconds = Math.max(0, (now.getTime() - new Date(lastSync).getTime()) / 1000);
                     if (diffSeconds > 0) {
-                        // 1. 메인 채굴 보상 실시간 증분 소급 합산 (50자리 초정밀 연산)
-                        const currentReward = new Decimal(miningState.accumulatedReward || '0');
-                        const ratePerHour = new Decimal(miningState.currentTotalRate || '0.25');
-                        const ratePerSecond = ratePerHour.div(3600);
-                        const livePendingMined = ratePerSecond.mul(diffSeconds);
-                        miningState.accumulatedReward = currentReward.plus(livePendingMined).toFixed(50);
+                        const baseRate = new Decimal(miningState.currentBaseRate || '0.25');
+                        const attendanceRate = miningState.isAttendanceActive ? new Decimal('0.05') : new Decimal('0');
+                        const referralRate = new Decimal(miningState.referralBonusRate || '0');
+                        const extensionRate = new Decimal(miningState.extensionBonusRate || '0');
+                        const isPartnerActive = miningState.partnerStatus === 'REGISTERED' || miningState.partnerStatus === 'APPROVED';
+                        const partnerRate = isPartnerActive ? new Decimal(miningState.partnerBonusRate || '0.3') : new Decimal('0');
 
-                        // 2. 추천 보너스 보관함 실시간 증분 소급 합산 (50자리 초정밀 연산)
-                        if (bonusRecord && new Decimal(miningState.referralBonusRate || '0').gt(0)) {
-                            const baseRate = new Decimal(miningState.currentBaseRate || '0.25');
-                            const referralRate = new Decimal(miningState.referralBonusRate || '0');
+                        const communityRate = baseRate
+                            .mul(new Decimal(1).plus(attendanceRate))
+                            .mul(new Decimal(1).plus(referralRate))
+                            .mul(new Decimal(1).plus(extensionRate));
+                        const totalRate = communityRate.mul(new Decimal(1).plus(partnerRate));
+                        const partnerDeltaRate = totalRate.minus(communityRate);
+
+                        // 1. 커뮤니티 몫 (65% 풀) 실시간 증분 소급 합산
+                        const currentReward = new Decimal(miningState.accumulatedReward || '0');
+                        const livePendingCommunity = communityRate.div(3600).mul(diffSeconds);
+                        miningState.accumulatedReward = currentReward.plus(livePendingCommunity).toFixed(50);
+
+                        // 2. 가맹점 +30% 채굴분 (15% 파트너 풀) 실시간 증분 소급 합산
+                        if (partnerDeltaRate.gt(0)) {
+                            if (!bonusRecord) {
+                                bonusRecord = new BonusRecord({
+                                    walletAddress: normalizedAddress,
+                                    referralBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+                                    referralRewardStorage: '0.00000000000000000000000000000000000000000000000000',
+                                    partnerBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+                                    partnerMiningBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+                                    referralList: [],
+                                    attendanceHistory: []
+                                });
+                            }
+                            const livePendingPartner = partnerDeltaRate.div(3600).mul(diffSeconds);
+                            const currentPartnerMining = new Decimal(bonusRecord.partnerMiningBonusStorage || '0');
+                            bonusRecord.partnerMiningBonusStorage = currentPartnerMining.plus(livePendingPartner).toFixed(50);
+                        }
+
+                        // 3. 추천 보너스 보관함 실시간 증분 소급 합산 (50자리 초정밀 연산)
+                        if (bonusRecord && referralRate.gt(0)) {
                             const referralRatePerSecond = baseRate.mul(referralRate).div(3600);
                             const livePendingBonus = referralRatePerSecond.mul(diffSeconds);
                             const currentBonusStorage = new Decimal(bonusRecord.referralBonusStorage || '0');
@@ -350,8 +378,11 @@ export class SettlementWorker {
                 }
 
                 const currentMined = new Decimal(miningState.accumulatedReward || '0');
-                const currentBonus = new Decimal(bonusRecord?.referralBonusStorage || '0');
-                const totalSettled = currentMined.plus(currentBonus);
+                const currentRefBonus = new Decimal(bonusRecord?.referralBonusStorage || '0');
+                const currentPartnerMiningBonus = new Decimal(bonusRecord?.partnerMiningBonusStorage || '0');
+                const communityAmountDec = currentMined.plus(currentRefBonus);
+                const partnerAmountDec = currentPartnerMiningBonus;
+                const totalSettled = communityAmountDec.plus(partnerAmountDec);
 
                 // [공정 3] 월말 스냅샷 정산 직전 미기록 1 BW 돌파분 개인 채굴 증명 기록 소급 저장
                 await BlockMiningService.recordPersonalBlockProofs(normalizedAddress, miningState, bonusRecord);
@@ -359,10 +390,12 @@ export class SettlementWorker {
                 if (totalSettled.isZero()) continue;
 
                 const minedAmountStr = currentMined.toFixed(50);
-                const bonusAmountStr = currentBonus.toFixed(50);
+                const bonusAmountStr = currentRefBonus.plus(currentPartnerMiningBonus).toFixed(50);
+                const communityAmountStr = communityAmountDec.toFixed(50);
+                const partnerAmountStr = partnerAmountDec.toFixed(50);
                 const totalAmountStr = totalSettled.toFixed(50);
 
-                // [공정 4-1 수복] MonthlySettlement 영구 장부에 정산 레코드 생성/업데이트 (정규식 제거 및 $setOnInsert 완전 방어)
+                // [공정 4-1 수복 & 공정 P-3] MonthlySettlement 영구 장부에 65% 커뮤니티 / 15% 파트너 분리 기록
                 await MonthlySettlement.findOneAndUpdate(
                     { 
                         walletAddress: normalizedAddress, 
@@ -373,6 +406,8 @@ export class SettlementWorker {
                         $set: {
                             minedAmount: minedAmountStr,
                             bonusAmount: bonusAmountStr,
+                            communityAmount: communityAmountStr,
+                            partnerAmount: partnerAmountStr,
                             totalAmount: totalAmountStr,
                             settledAt: now,
                             migrationStatus: migrationStatus
@@ -391,16 +426,23 @@ export class SettlementWorker {
                 miningState.accumulatedReward = '0.00000000000000000000000000000000000000000000000000';
                 miningState.lastSyncTime = now;
                 // [4공정 수복] 채굴량 기준점도 0으로 리셋 — 다음 달부터 0→1 BW 도달 시 블록 생성 재개
-                // (기준점을 리셋하지 않으면 다음 달에 1 BW씩 쌓여도 블록 생성 고리가 끊김)
                 miningState.lastBlockRewardThreshold = '0';
                 await miningState.save();
 
-                // 3. 추천 보너스 보관함 초기화 (있는 경우)
-                if (bonusRecord && !new Decimal(bonusRecord.referralBonusStorage || '0').isZero()) {
-                    bonusRecord.referralBonusStorage = '0.00000000000000000000000000000000000000000000000000';
-                    // [4공정 수복] 보너스 기준점도 0으로 리셋 — 다음 달부터 0→1 BW 도달 시 블록 생성 재개
-                    (bonusRecord as any).lastBonusBlockThreshold = '0';
-                    await bonusRecord.save();
+                // 3. 추천 보너스 보관함 + 당월 가맹점 채굴분 초기화 (일회성 승인 2 BW partnerBonusStorage는 영구 보존)
+                if (bonusRecord) {
+                    const hasRefBonus = !new Decimal(bonusRecord.referralBonusStorage || '0').isZero();
+                    const hasPartnerMiningBonus = !new Decimal(bonusRecord.partnerMiningBonusStorage || '0').isZero();
+                    if (hasRefBonus || hasPartnerMiningBonus) {
+                        if (hasRefBonus) {
+                            bonusRecord.referralBonusStorage = '0.00000000000000000000000000000000000000000000000000';
+                            (bonusRecord as any).lastBonusBlockThreshold = '0';
+                        }
+                        if (hasPartnerMiningBonus) {
+                            bonusRecord.partnerMiningBonusStorage = '0.00000000000000000000000000000000000000000000000000';
+                        }
+                        await bonusRecord.save();
+                    }
                 }
 
                 settledCount++;

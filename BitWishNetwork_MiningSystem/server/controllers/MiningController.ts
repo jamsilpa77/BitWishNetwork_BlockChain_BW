@@ -245,52 +245,86 @@ export class MiningController {
                 const diffSeconds = (now.getTime() - lastSync.getTime()) / 1000;
 
                 if (diffSeconds > 0) {
-                    // 1. 전체 보상 계산 (기본 + 출석 + 추천 + 가맹점)
-                    const currentReward = new Decimal(state.accumulatedReward);
-                    const ratePerSecond = new Decimal(state.currentTotalRate).div(3600);
-                    const totalAdditionalReward = ratePerSecond.mul(diffSeconds);
+                    // [공정 P-3] 65% 커뮤니티 풀 / 15% 파트너 풀(+30%) 실시간 분리 연산 (Decimal 50자리 정밀도)
+                    const currentReward = new Decimal(state.accumulatedReward || '0');
+                    const baseRate = new Decimal(state.currentBaseRate || '0.25');
+                    const attendanceRate = state.isAttendanceActive ? new Decimal('0.05') : new Decimal('0');
+                    const referralRate = new Decimal(state.referralBonusRate || '0');
+                    const extensionRate = new Decimal(state.extensionBonusRate || '0');
+                    const isPartnerActive = state.partnerStatus === 'REGISTERED' || state.partnerStatus === 'APPROVED';
+                    const partnerRate = isPartnerActive ? new Decimal(state.partnerBonusRate || '0.3') : new Decimal('0');
 
-                    // 2. 추천 보너스가 있는 경우 2% 분리 계산 (대소문자 무시 검색 적용)
-                    if (new Decimal(state.referralBonusRate).gt(0)) {
-                        const bonusRecord = await BonusRecord.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') });
+                    const communityRate = baseRate
+                        .mul(new Decimal(1).plus(attendanceRate))
+                        .mul(new Decimal(1).plus(referralRate))
+                        .mul(new Decimal(1).plus(extensionRate));
+                    const totalRate = communityRate.mul(new Decimal(1).plus(partnerRate));
+                    const partnerDeltaRate = totalRate.minus(communityRate);
 
-                        if (bonusRecord) {
-                            // 2-1. 추천 보너스 2% 계산
-                            const baseRate = new Decimal(state.currentBaseRate);
-                            const referralRate = new Decimal(state.referralBonusRate); // 예: 0.02, 0.04, 0.06...
+                    const communityAdditionalReward = communityRate.div(3600).mul(diffSeconds);
+                    const partnerAdditionalReward = partnerDeltaRate.gt(0)
+                        ? partnerDeltaRate.div(3600).mul(diffSeconds)
+                        : new Decimal('0');
+
+                    // 2. 추천 보너스(2%) 및 가맹점 채굴 보너스(+30%) 분리 누적 (대소문자 무시 검색 적용)
+                    const needBonusRecord = referralRate.gt(0) || partnerAdditionalReward.gt(0);
+                    let bonusRecordForSync = needBonusRecord
+                        ? await BonusRecord.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') })
+                        : null;
+
+                    if (partnerAdditionalReward.gt(0) && !bonusRecordForSync) {
+                        bonusRecordForSync = new BonusRecord({
+                            walletAddress: state.walletAddress || walletAddress,
+                            referralBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+                            referralRewardStorage: '0.00000000000000000000000000000000000000000000000000',
+                            partnerBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+                            partnerMiningBonusStorage: '0.00000000000000000000000000000000000000000000000000',
+                            referralList: [],
+                            attendanceHistory: []
+                        });
+                    }
+
+                    if (bonusRecordForSync) {
+                        let bonusModified = false;
+
+                        // 2-1. 추천 보너스 2% 계산
+                        if (referralRate.gt(0)) {
                             const referralRatePerSecond = baseRate.mul(referralRate).div(3600);
                             const referralBonus = referralRatePerSecond.mul(diffSeconds);
 
-                            // 2-2. referralBonusStorage 업데이트 (전체 추천 보너스 누적)
-                            const currentStorage = new Decimal(bonusRecord.referralBonusStorage || '0');
-                            const newBonusStorage = currentStorage.plus(referralBonus);
-                            bonusRecord.referralBonusStorage = newBonusStorage.toString();
+                            const currentStorage = new Decimal(bonusRecordForSync.referralBonusStorage || '0');
+                            bonusRecordForSync.referralBonusStorage = currentStorage.plus(referralBonus).toString();
 
-                            // 2-3. 각 가입자별 accumulatedBonus 업데이트
-                            if (bonusRecord.referralList.length > 0) {
-                                // 가입자 수로 나눠서 각각 저장
-                                const bonusPerReferral = referralBonus.div(bonusRecord.referralList.length);
-
-                                for (let i = 0; i < bonusRecord.referralList.length; i++) {
-                                    const currentAccumulated = new Decimal(bonusRecord.referralList[i].accumulatedBonus || '0');
-                                    bonusRecord.referralList[i].accumulatedBonus = currentAccumulated.plus(bonusPerReferral).toString();
+                            if (bonusRecordForSync.referralList.length > 0) {
+                                const bonusPerReferral = referralBonus.div(bonusRecordForSync.referralList.length);
+                                for (let i = 0; i < bonusRecordForSync.referralList.length; i++) {
+                                    const currentAccumulated = new Decimal(bonusRecordForSync.referralList[i].accumulatedBonus || '0');
+                                    bonusRecordForSync.referralList[i].accumulatedBonus = currentAccumulated.plus(bonusPerReferral).toString();
                                 }
                             }
+                            bonusModified = true;
+                        }
 
-                            // [1공정 수복] 추천 보너스 수량 경계 돌파 시 개별 지갑 단위 블록 헛생성 루프 파편 100% 제거
+                        // 2-2. [공정 P-3] 가맹점 +30% 채굴분 순수 증분 → partnerMiningBonusStorage (일회성 partnerBonusStorage 보존)
+                        if (partnerAdditionalReward.gt(0)) {
+                            const currentPartnerMining = new Decimal(bonusRecordForSync.partnerMiningBonusStorage || '0');
+                            bonusRecordForSync.partnerMiningBonusStorage = currentPartnerMining.plus(partnerAdditionalReward).toFixed(50);
+                            bonusModified = true;
+                        }
 
-                            await bonusRecord.save();
+                        if (bonusModified) {
+                            await bonusRecordForSync.save();
                         }
                     }
 
-                    // 3. 전체 누적 보상 업데이트 (추천 보너스 포함)
-                    const newAccumulatedReward = currentReward.plus(totalAdditionalReward);
-                    state.accumulatedReward = newAccumulatedReward.toString();
+                    // 3. 커뮤니티 몫 누적 보상 업데이트 (65% 커뮤니티 풀 전용)
+                    const newAccumulatedReward = currentReward.plus(communityAdditionalReward);
+                    state.accumulatedReward = newAccumulatedReward.toFixed(50);
                     state.lastSyncTime = now;
 
                     // [공정 3] 개인 1 BW 돌파 시 blocktransactions 개인 채굴 증명 기록 복원
-                    const latestBonus = new Decimal(state.referralBonusRate || '0').gt(0)
-                        ? await BonusRecord.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') })
+                    const latestBonus = referralRate.gt(0)
+                        ? (bonusRecordForSync || await BonusRecord.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') }))
                         : null;
                     await BlockMiningService.recordPersonalBlockProofs(walletAddress, state, latestBonus);
                     if (latestBonus && latestBonus.isModified('lastBonusBlockThreshold')) {
@@ -298,7 +332,6 @@ export class MiningController {
                     }
 
                     // [2공정 수복] 30초 마이닝 동기화 시 글로벌 단일 정문 엔진 비동기 호출
-                    // 개별 지갑 기준 생성을 거치지 않고, 전체 실시간 발행량이 1 BW 경계를 돌파했을 때만 딱 1개 블록 생성
                     BlockMiningService.syncGlobalBlocks().catch(err => {
                         console.error('❌ [2공정] 글로벌 블록 동기화 에러:', err);
                     });
@@ -307,7 +340,7 @@ export class MiningController {
                 }
             }
 
-            // [Step 4 Fix] 최신 보너스 잔액도 함께 반환하여 프론트엔드 동기화 보장 (대소문자 무시 검색 적용)
+            // [Step 4 Fix & 공정 P-3] 최신 보너스 잔액(일회성 + 당월 가맹점 채굴분 포함) 반환
             const bonusRecord = await BonusRecord.findOne({ walletAddress: new RegExp('^' + walletAddress + '$', 'i') });
 
             res.status(200).json({
@@ -315,7 +348,9 @@ export class MiningController {
                 data: {
                     ...state.toObject(),
                     referralBonusStorage: bonusRecord?.referralBonusStorage || '0.00000000',
-                    referralRewardStorage: bonusRecord?.referralRewardStorage || '0.00000000'
+                    referralRewardStorage: bonusRecord?.referralRewardStorage || '0.00000000',
+                    partnerBonusStorage: bonusRecord?.partnerBonusStorage || '0.00000000',
+                    partnerMiningBonusStorage: bonusRecord?.partnerMiningBonusStorage || '0.00000000'
                 }
             });
         } catch (error) {
