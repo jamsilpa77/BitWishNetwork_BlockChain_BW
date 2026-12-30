@@ -258,6 +258,8 @@ export class UserController {
                     totalReceived: accounting.totalReceived,
                     referralBonusStorage: bonusRecord?.referralBonusStorage || '0',
                     referralRewardStorage: bonusRecord?.referralRewardStorage || '0',
+                    partnerBonusStorage: bonusRecord?.partnerBonusStorage || '0',
+                    partnerMiningBonusStorage: bonusRecord?.partnerMiningBonusStorage || '0',
                     referralList: bonusRecord?.referralList || []
                 }
             });

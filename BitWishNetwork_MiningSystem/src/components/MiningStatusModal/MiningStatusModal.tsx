@@ -38,6 +38,8 @@ interface UserMiningStats {
     partnerStatus: string;
     partnerAppStatus: string;
     referralRewardStorage: Decimal;
+    partnerBonusStorage: Decimal;
+    partnerMiningBonusStorage: Decimal;
 }
 
 const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
@@ -81,7 +83,9 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
         referralBonusStorage: new Decimal(0),
         partnerStatus: 'NOT_REGISTERED',
         partnerAppStatus: 'NONE',
-        referralRewardStorage: new Decimal(0)
+        referralRewardStorage: new Decimal(0),
+        partnerBonusStorage: new Decimal(0),
+        partnerMiningBonusStorage: new Decimal(0)
     });
 
     // [Step 1-2] 드래그 및 위치 상태 관리 로직 이식
@@ -211,6 +215,8 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                         referralBonusStorage: new Decimal(userProfile.referralBonusStorage || 0),
                         // [Phase 1 Fixed] 로컬 스토리지 데이터 파기, 나의 지갑 탭과 100% 동일하게 서버 최신 API 데이터 직결
                         referralRewardStorage: new Decimal(userProfile.referralRewardStorage || 0),
+                        partnerBonusStorage: new Decimal(userProfile.partnerBonusStorage || 0),
+                        partnerMiningBonusStorage: new Decimal(userProfile.partnerMiningBonusStorage || 0),
                         partnerStatus: userData.miningState?.partnerStatus || 'NOT_REGISTERED',
                         partnerAppStatus
                     });
@@ -259,7 +265,9 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                     setUserStats(prev => ({
                         ...prev,
                         referralBonusStorage: new Decimal(0),
-                        referralRewardStorage: new Decimal(0)
+                        referralRewardStorage: new Decimal(0),
+                        partnerBonusStorage: new Decimal(0),
+                        partnerMiningBonusStorage: new Decimal(0)
                     }));
                     // 데이터 재동기화 (DB 최신값 반영)
                     setTimeout(() => initializeData(), 500);
@@ -655,6 +663,18 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                                     {currentLanguage === 'en' ? 'Extension Boost' : currentLanguage === 'ja' ? '拡張機能ブースト' : currentLanguage === 'zh' ? '扩展程序加成' : '확장프로그램 부스트'}
                                 </div>
                             </div>
+                            <div className="status-item">
+                                <div className="status-value-medium purple">{formatNumber(userStats.partnerMiningBonusStorage)}BW</div>
+                                <div className="status-label">
+                                    {currentLanguage === 'en'
+                                        ? 'Partner Mining Storage (+30%)'
+                                        : currentLanguage === 'ja'
+                                            ? '加盟店採掘保管庫 (+30%)'
+                                            : currentLanguage === 'zh'
+                                                ? '商户挖矿存储 (+30%)'
+                                                : '가맹점 채굴 보관함 (+30%)'}
+                                </div>
+                            </div>
                         </div>
 
                         {/* 오른쪽 컬럼 */}
@@ -681,6 +701,18 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                                 </div>
                                 <div className="status-label">
                                     {currentLanguage === 'en' ? 'Partner Boost' : currentLanguage === 'ja' ? '加盟店ブースト' : currentLanguage === 'zh' ? '商户加成' : '가맹점 부스트'}
+                                </div>
+                            </div>
+                            <div className="status-item">
+                                <div className="status-value-medium purple">{formatNumber(userStats.partnerBonusStorage)}BW</div>
+                                <div className="status-label">
+                                    {currentLanguage === 'en'
+                                        ? 'Partner Approval Bonus (One-time)'
+                                        : currentLanguage === 'ja'
+                                            ? '加盟店承認ボーナス (1回)'
+                                            : currentLanguage === 'zh'
+                                                ? '商户批准奖励 (一次性)'
+                                                : '가맹점 승인 보관함 (1회)'}
                                 </div>
                             </div>
                         </div>

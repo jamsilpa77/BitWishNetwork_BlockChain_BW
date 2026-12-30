@@ -1285,7 +1285,19 @@ const MyWalletModal: React.FC<MyWalletModalProps> = ({
                                                     </td>
                                                     <td style={{ padding: '12px 10px', textAlign: 'right', color: '#111827', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>{precisionCalculator.formatForUI(item.minedAmount)} BW</td>
                                                     <td style={{ padding: '12px 10px', textAlign: 'right', color: '#111827', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>{precisionCalculator.formatForUI(item.bonusAmount)} BW</td>
-                                                    <td style={{ padding: '12px 10px', textAlign: 'right', fontWeight: 'bold', color: '#059669', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>{precisionCalculator.formatForUI(item.totalAmount)} BW</td>
+                                                    <td style={{ padding: '12px 10px', textAlign: 'right', fontWeight: 'bold', color: '#059669', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
+                                                        <div>{precisionCalculator.formatForUI(item.totalAmount)} BW</div>
+                                                        {(item.communityAmount !== undefined || item.partnerAmount !== undefined) && (
+                                                            <div style={{ fontSize: '10px', fontWeight: 500, color: '#64748B', marginTop: '2px', lineHeight: 1.3 }}>
+                                                                <div>
+                                                                    {currentLanguage === 'en' ? '65% Pool' : currentLanguage === 'ja' ? '65% 枠' : currentLanguage === 'zh' ? '65% 池' : '65% 풀'}: {precisionCalculator.formatForUI(item.communityAmount || '0')} BW
+                                                                </div>
+                                                                <div>
+                                                                    {currentLanguage === 'en' ? '15% Partner' : currentLanguage === 'ja' ? '15% 加盟店' : currentLanguage === 'zh' ? '15% 商户' : '15% 가맹점'}: {precisionCalculator.formatForUI(item.partnerAmount || '0')} BW
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </td>
                                                     <td style={{ padding: '12px 10px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
                                                         {(() => {
                                                             const settledDate = new Date(item.settledAt);
