@@ -18,6 +18,7 @@ import fs from 'fs';
 import mongoose from 'mongoose';
 import MiningState from '../models/MiningState';
 import BonusRecord from '../models/BonusRecord';
+import MonthlySettlement from '../models/MonthlySettlement';
 import PartnerApplication from '../models/PartnerApplication';
 import { getPartnerPolicy } from '../models/SystemConfig';
 import { SYSTEM_TOKEN_POOLS } from '../constants/SystemWallets';
@@ -644,23 +645,38 @@ router.post('/admin/reject/:applicationId', requireAdminAuth, async (req: any, r
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// [공정 5] GET /api/partner/pool-stats — 15% (3,150,000,000 BW) 파트너 풀 집행 현황 조회
+// [공정 5 & 공정 P-4] GET /api/partner/pool-stats — 15% (3,150,000,000 BW) 파트너 풀 집행 현황 조회
+// - 일회성 승인 보너스(partnerBonusStorage) + 당월 실시간 채굴분(partnerMiningBonusStorage) + 월간 정산 누계(MonthlySettlement.partnerAmount) 분리·합산 공시
 // ─────────────────────────────────────────────────────────────────────────────
 router.get('/pool-stats', async (req: any, res: any) => {
     try {
         const policy = await getPartnerPolicy();
         const totalAllocation = new Decimal(policy.partnerPoolAllocation || '3150000000');
 
-        const agg = await BonusRecord.aggregate([
-            {
-                $group: {
-                    _id: null,
-                    totalPartnerBonus: { $sum: { $toDouble: { $ifNull: ['$partnerBonusStorage', '0'] } } }
+        const [bonusAgg, settlementAgg] = await Promise.all([
+            BonusRecord.aggregate([
+                {
+                    $group: {
+                        _id: null,
+                        totalOneTimeBonus: { $sum: { $toDouble: { $ifNull: ['$partnerBonusStorage', '0'] } } },
+                        totalMiningBonus: { $sum: { $toDouble: { $ifNull: ['$partnerMiningBonusStorage', '0'] } } }
+                    }
                 }
-            }
+            ]),
+            MonthlySettlement.aggregate([
+                {
+                    $group: {
+                        _id: null,
+                        totalSettledPartner: { $sum: { $toDouble: { $ifNull: ['$partnerAmount', '0'] } } }
+                    }
+                }
+            ])
         ]);
 
-        const distributedAmount = new Decimal(agg[0]?.totalPartnerBonus || 0);
+        const oneTimeDistributed = new Decimal(bonusAgg[0]?.totalOneTimeBonus || 0);
+        const currentMiningBonus = new Decimal(bonusAgg[0]?.totalMiningBonus || 0);
+        const settledPartnerAmount = new Decimal(settlementAgg[0]?.totalSettledPartner || 0);
+        const distributedAmount = oneTimeDistributed.plus(currentMiningBonus).plus(settledPartnerAmount);
         const remainingPool = Decimal.max(0, totalAllocation.minus(distributedAmount));
         const usedPercent = totalAllocation.gt(0)
             ? distributedAmount.div(totalAllocation).mul(100).toNumber()
@@ -671,6 +687,9 @@ router.get('/pool-stats', async (req: any, res: any) => {
             data: {
                 partnerPoolAddress: SYSTEM_TOKEN_POOLS.PARTNER_POOL.walletAddress,
                 totalAllocation: totalAllocation.toFixed(8),
+                oneTimeBonusDistributed: oneTimeDistributed.toFixed(8),
+                miningBonusAccumulated: currentMiningBonus.toFixed(8),
+                settledPartnerAmount: settledPartnerAmount.toFixed(8),
                 distributedAmount: distributedAmount.toFixed(8),
                 remainingPool: remainingPool.toFixed(8),
                 usedPercent: Number(usedPercent.toFixed(6)),
