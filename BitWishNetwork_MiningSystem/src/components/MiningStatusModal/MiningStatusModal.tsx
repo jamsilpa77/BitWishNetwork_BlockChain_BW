@@ -707,12 +707,12 @@ const MiningStatusModal: React.FC<MiningStatusModalProps> = ({
                                 <div className="status-value-medium purple">{formatNumber(userStats.partnerBonusStorage)}BW</div>
                                 <div className="status-label">
                                     {currentLanguage === 'en'
-                                        ? 'Partner Approval Bonus (One-time)'
+                                        ? 'Partner Bonus Storage (One-time)'
                                         : currentLanguage === 'ja'
-                                            ? '加盟店承認ボーナス (1回)'
+                                            ? '加盟店ボーナス保管庫 (1回)'
                                             : currentLanguage === 'zh'
-                                                ? '商户批准奖励 (一次性)'
-                                                : '가맹점 승인 보관함 (1회)'}
+                                                ? '商户奖励存储 (一次性)'
+                                                : '가맹점 보너스 보관함 (1회)'}
                                 </div>
                             </div>
                         </div>
