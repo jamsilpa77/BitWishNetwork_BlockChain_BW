@@ -179,6 +179,7 @@ const AdminPage: React.FC = () => {
     };
 
     const [roadmapForm, setRoadmapForm] = useState<any>(() => ({ ...ROADMAP_DEFAULTS }));
+    const [isRoadmapTranslating, setIsRoadmapTranslating] = useState<boolean>(false);
 
     // [공정 M-1] 서버 DB(SystemConfig)에서 최신 4개국어 로드맵 데이터 로드
     useEffect(() => {
@@ -238,6 +239,42 @@ const AdminPage: React.FC = () => {
         } catch (err) {
             console.error('[AdminPage] 로드맵 DB 저장 오류:', err);
             alert('❌ 서버 통신 오류로 로드맵 저장에 실패했습니다.');
+        }
+    };
+
+    // [공정 M-2] 한글 기준 4개국어 자동 번역 & 전체 저장
+    const handleAutoTranslateRoadmap = async () => {
+        if (isRoadmapTranslating) return;
+        setIsRoadmapTranslating(true);
+        try {
+            const token = localStorage.getItem('bw_community_access_token');
+            const res = await fetch('/api/admin/roadmap/auto-translate', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
+                body: JSON.stringify(roadmapForm)
+            });
+            const json = await res.json();
+            if (!res.ok || !json?.success) {
+                alert(`❌ 자동 번역 저장 실패: ${json?.message || '관리자 인증을 확인해 주십시오.'}`);
+                return;
+            }
+            if (json.data) {
+                setRoadmapForm({
+                    ko: json.data.ko || roadmapForm.ko || ROADMAP_DEFAULTS['ko'],
+                    en: json.data.en || roadmapForm.en || ROADMAP_DEFAULTS['en'],
+                    ja: json.data.ja || roadmapForm.ja || ROADMAP_DEFAULTS['ja'],
+                    zh: json.data.zh || roadmapForm.zh || ROADMAP_DEFAULTS['zh']
+                });
+            }
+            alert(json.message || '자동 번역 및 전체 저장이 완료되었습니다.');
+        } catch (err) {
+            console.error('[AdminPage] 로드맵 자동 번역 저장 오류:', err);
+            alert('❌ 서버 통신 오류로 자동 번역 저장에 실패했습니다.');
+        } finally {
+            setIsRoadmapTranslating(false);
         }
     };
     const [searchAddress, setSearchAddress] = useState<string>('');
@@ -1323,9 +1360,34 @@ const AdminPage: React.FC = () => {
                                 </div>
                             </div>
 
-                            <button className="admin-button primary" onClick={handleSaveRoadmap} style={{ padding: '15px', fontSize: '1.1rem', fontWeight: 'bold' }}>
-                                💾 작성 완료 및 전체 로드맵 실시간 저장 적용하기
-                            </button>
+                            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                                {roadmapEditorLang === 'ko' && (
+                                    <button
+                                        className="admin-button secondary"
+                                        onClick={handleAutoTranslateRoadmap}
+                                        disabled={isRoadmapTranslating}
+                                        style={{
+                                            flex: '1 1 260px',
+                                            padding: '15px',
+                                            fontSize: '1.05rem',
+                                            fontWeight: 'bold',
+                                            cursor: isRoadmapTranslating ? 'not-allowed' : 'pointer'
+                                        }}
+                                    >
+                                        {isRoadmapTranslating
+                                            ? '🌐 자동 번역 및 저장 중...'
+                                            : '🌐 한글 기준 자동 번역 & 전체 저장'}
+                                    </button>
+                                )}
+                                <button
+                                    className="admin-button primary"
+                                    onClick={handleSaveRoadmap}
+                                    disabled={isRoadmapTranslating}
+                                    style={{ flex: '1 1 260px', padding: '15px', fontSize: '1.05rem', fontWeight: 'bold' }}
+                                >
+                                    💾 작성 완료 및 전체 로드맵 실시간 저장 적용하기
+                                </button>
+                            </div>
                         </div>
                     </div>
                 )}

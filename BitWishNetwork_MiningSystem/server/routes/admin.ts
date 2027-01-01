@@ -21,8 +21,10 @@ import {
     getSigPolicy,
     saveSigPolicy,
     SigPolicyStage,
+    getRoadmapConfig,
     saveRoadmapConfig
 } from '../models/SystemConfig';
+import { translateRoadmapFromKorean } from '../services/RoadmapTranslateService';
 import { settlementWorker } from '../cron/SettlementWorker';
 import { systemWalletService } from '../services/SystemWalletService';
 import { normalizeBetaEndDateIso, syncExtensionPolicyToMiners } from '../services/ExtensionPolicyService';
@@ -245,6 +247,46 @@ router.post('/roadmap', async (req, res) => {
         return res.status(500).json({
             success: false,
             message: '로드맵 저장 중 오류가 발생했습니다.'
+        });
+    }
+});
+
+/**
+ * [공정 M-2] POST /api/admin/roadmap/auto-translate
+ * 한국어(ko) 로드맵을 기준으로 영/일/중(en/ja/zh) 일괄 자동 번역 후 DB 저장
+ * - 번역 API 키 미설정 시 오류 없이 한국어 원문 안전 폴백 처리
+ */
+router.post('/roadmap/auto-translate', async (req, res) => {
+    try {
+        const payload = req.body;
+        if (!payload || typeof payload !== 'object' || !payload.ko || typeof payload.ko !== 'object') {
+            return res.status(400).json({
+                success: false,
+                message: '자동 번역을 위해 한국어(ko) 로드맵 데이터가 필요합니다.'
+            });
+        }
+
+        const existing = await getRoadmapConfig();
+        const result = await translateRoadmapFromKorean(payload, existing);
+        const adminEmail = (req as any).adminUser?.email || 'salmani1@naver.com';
+        const saved = await saveRoadmapConfig(result.roadmap, adminEmail);
+
+        console.log(
+            `[Admin Roadmap Auto-Translate] provider=${result.provider}, fallback=${result.fallbackUsed}, by=${adminEmail}`
+        );
+
+        return res.status(200).json({
+            success: true,
+            data: saved,
+            provider: result.provider,
+            fallbackUsed: result.fallbackUsed,
+            message: result.message
+        });
+    } catch (error) {
+        console.error('[Admin Roadmap Auto-Translate Error]:', error);
+        return res.status(500).json({
+            success: false,
+            message: '로드맵 자동 번역 저장 중 오류가 발생했습니다.'
         });
     }
 });
