@@ -10,8 +10,98 @@ const router = express.Router();
 // 중앙 JWT 시크릿 관리 모듈 사용 (하드코딩 시크릿 제거)
 const JWT_SECRET = getJwtSecret();
 
+// [공정 K-1] 커뮤니티 관리자 이메일 환경변수화 (미설정 시 기존 2개 기본 폴백 유지)
+const DEFAULT_COMMUNITY_ADMIN_EMAILS = ['admin@bitwish.network', 'salmani1@naver.com'];
+const getCommunityAdminEmails = (): string[] => {
+    const raw = (process.env.COMMUNITY_ADMIN_EMAILS || '').trim();
+    if (!raw) return DEFAULT_COMMUNITY_ADMIN_EMAILS;
+    const parsed = raw
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean);
+    return parsed.length > 0 ? parsed : DEFAULT_COMMUNITY_ADMIN_EMAILS;
+};
+
+// [공정 K-1] 인증된 커뮤니티 사용자 정보 타입
+interface CommunityAuthUser {
+    id: string;
+    email?: string;
+    role: string;
+    nickname?: string;
+}
+
+interface CommunityAuthenticatedRequest extends express.Request {
+    communityUser?: CommunityAuthUser;
+}
+
+// [공정 K-1] 조회수 중복 증가 방지 인메모리 TTL 맵 (10분)
+const VIEW_COOLDOWN_MS = 10 * 60 * 1000;
+const postViewCooldownMap = new Map<string, number>();
+
+const shouldIncrementView = (postId: string, viewerKey: string): boolean => {
+    const now = Date.now();
+    // 메모리 보호: 엔트리가 10,000건 초과 시 만료 항목 정리
+    if (postViewCooldownMap.size > 10000) {
+        for (const [k, exp] of postViewCooldownMap.entries()) {
+            if (exp <= now) postViewCooldownMap.delete(k);
+        }
+    }
+    const cacheKey = `${postId}:${viewerKey}`;
+    const expiresAt = postViewCooldownMap.get(cacheKey);
+    if (expiresAt && expiresAt > now) {
+        return false;
+    }
+    postViewCooldownMap.set(cacheKey, now + VIEW_COOLDOWN_MS);
+    return true;
+};
+
+// 선택적 토큰 파싱 헬퍼 (공개 GET 조회에서 작성자 본인/관리자 판별용, 실패 시 null)
+const parseOptionalCommunityUser = (req: express.Request): CommunityAuthUser | null => {
+    try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+        const token = authHeader.split(' ')[1];
+        const decoded = jwt.verify(token, JWT_SECRET) as any;
+        if (!decoded?.id) return null;
+        return {
+            id: String(decoded.id),
+            email: decoded.email,
+            role: String(decoded.role || 'USER').toUpperCase(),
+            nickname: decoded.nickname
+        };
+    } catch {
+        return null;
+    }
+};
+
+// [공정 K-1] 커뮤니티 일반 사용자 JWT 인증 미들웨어
+const verifyCommunityAuth = (req: CommunityAuthenticatedRequest, res: express.Response, next: express.NextFunction) => {
+    try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+            return res.status(401).json({ success: false, errorCode: 'COMMUNITY_TOKEN_REQUIRED', error: '로그인이 필요합니다. (인증 토큰 누락)' });
+        }
+
+        const token = authHeader.split(' ')[1];
+        const decoded = jwt.verify(token, JWT_SECRET) as any;
+        if (!decoded?.id) {
+            return res.status(401).json({ success: false, errorCode: 'INVALID_COMMUNITY_TOKEN', error: '유효하지 않은 인증 토큰입니다.' });
+        }
+
+        req.communityUser = {
+            id: String(decoded.id),
+            email: decoded.email,
+            role: String(decoded.role || 'USER').toUpperCase(),
+            nickname: decoded.nickname
+        };
+        next();
+    } catch {
+        return res.status(401).json({ success: false, errorCode: 'INVALID_COMMUNITY_TOKEN', error: '유효하지 않거나 만료된 인증 토큰입니다.' });
+    }
+};
+
 // 관리자 권한 검증 미들웨어
-const verifyCommunityAdmin = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+const verifyCommunityAdmin = async (req: CommunityAuthenticatedRequest, res: express.Response, next: express.NextFunction) => {
     try {
         const authHeader = req.headers.authorization;
         if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized' });
@@ -20,10 +110,32 @@ const verifyCommunityAdmin = async (req: express.Request, res: express.Response,
         const decoded = jwt.verify(token, JWT_SECRET) as any;
 
         if (decoded.role !== 'ADMIN') return res.status(403).json({ error: 'Forbidden. Admin access required.' });
+        req.communityUser = {
+            id: String(decoded.id),
+            email: decoded.email,
+            role: String(decoded.role || 'ADMIN').toUpperCase(),
+            nickname: decoded.nickname
+        };
         next();
     } catch (err) {
         return res.status(401).json({ error: 'Invalid token' });
     }
+};
+
+// [공정 K-1] 익명 게시판(ANONYMOUS) 작성자 마스킹 헬퍼
+const formatPostAuthor = (post: any, viewer: CommunityAuthUser | null) => {
+    const rawAuthorId = post.authorId?._id ? String(post.authorId._id) : (post.authorId ? String(post.authorId) : null);
+    const isMine = Boolean(viewer && rawAuthorId && viewer.id === rawAuthorId);
+    if (String(post.category || '').toUpperCase() === 'ANONYMOUS') {
+        return {
+            id: null,
+            nickname: '익명',
+            ...(isMine ? { isMine: true } : {})
+        };
+    }
+    return post.authorId
+        ? { id: post.authorId._id, nickname: post.authorId.nickname, ...(isMine ? { isMine: true } : {}) }
+        : { id: null, nickname: 'Unknown' };
 };
 
 // ==============================================
@@ -40,8 +152,9 @@ router.post('/auth/register', async (req, res) => {
         if (existing) return res.status(400).json({ error: 'Email or Nickname already exists' });
 
         const hashedPassword = await bcrypt.hash(password, 10);
-        // 특정 관리자 이메일 하드코딩 식별 (운영 환경에서는 환경변수 처리 권장)
-        const role = (email === 'admin@bitwish.network' || email === 'salmani1@naver.com') ? 'ADMIN' : 'USER';
+        // [공정 K-1] 관리자 이메일 환경변수(COMMUNITY_ADMIN_EMAILS) 우선 참조 (미설정 시 기본 2개 폴백)
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const role = getCommunityAdminEmails().includes(normalizedEmail) ? 'ADMIN' : 'USER';
 
         const user = new BWCommunityUser({ email, password: hashedPassword, nickname, role });
         await user.save();
@@ -117,7 +230,9 @@ router.get('/posts', async (req, res) => {
             .limit(limit)
             .lean();
 
-        // 프론트엔드로 안전하게 매핑 전달
+        const viewer = parseOptionalCommunityUser(req);
+
+        // 프론트엔드로 안전하게 매핑 전달 (ANONYMOUS 게시판 닉네임·ID 완전 마스킹)
         const formatted = posts.map((post: any) => ({
             id: post._id,
             title: post.title,
@@ -132,7 +247,7 @@ router.get('/posts', async (req, res) => {
             isNotice: post.isNotice,
             images: post.images || [],
             createdAt: post.createdAt,
-            author: post.authorId ? { id: post.authorId._id, nickname: post.authorId.nickname } : { id: null, nickname: 'Unknown' }
+            author: formatPostAuthor(post, viewer)
         }));
 
         return res.json({ success: true, data: { posts: formatted, totalPages, currentPage: page } });
@@ -171,11 +286,17 @@ const checkBannedWords = async (req: express.Request, res: express.Response, nex
     }
 };
 
-// 신규 게시글 작성 (금칙어 필터링 미들웨어 적용)
-router.post('/posts', checkBannedWords, async (req, res) => {
+// 신규 게시글 작성 ([공정 K-1] JWT 인증 필수 + 타인 authorId 사칭 차단 + 금칙어 필터링)
+router.post('/posts', verifyCommunityAuth, checkBannedWords, async (req: CommunityAuthenticatedRequest, res) => {
     try {
+        const authUserId = req.communityUser!.id;
         const { title, content, category, images, authorId } = req.body;
-        if (!title || !content || !category || !authorId) return res.status(400).json({ error: 'Missing required fields' });
+        if (!title || !content || !category) return res.status(400).json({ error: 'Missing required fields' });
+
+        // 클라이언트가 타인 authorId를 실어 사칭 시도할 경우 즉시 403 차단
+        if (authorId && String(authorId) !== authUserId) {
+            return res.status(403).json({ success: false, errorCode: 'AUTHOR_SPOOFING_FORBIDDEN', error: '타인 명의로 게시글을 작성할 수 없습니다.' });
+        }
 
         // 이미지 유효성 및 안전 검사
         if (images && Array.isArray(images)) {
@@ -203,7 +324,7 @@ router.post('/posts', checkBannedWords, async (req, res) => {
             content,
             category: category.toUpperCase(),
             images: images || [],
-            authorId: new mongoose.Types.ObjectId(authorId)
+            authorId: new mongoose.Types.ObjectId(authUserId)
         });
         await post.save();
 
@@ -213,20 +334,23 @@ router.post('/posts', checkBannedWords, async (req, res) => {
     }
 });
 
-// 게시글 수정 (작성자 본인만 허용)
-router.put('/posts/:id', checkBannedWords, async (req, res) => {
+// 게시글 수정 ([공정 K-1] JWT 인증 필수 + 토큰 ID 기준 작성자 본인만 허용)
+router.put('/posts/:id', verifyCommunityAuth, checkBannedWords, async (req: CommunityAuthenticatedRequest, res) => {
     try {
+        const authUserId = req.communityUser!.id;
         const { id } = req.params;
         const { title, content, images, authorId } = req.body;
 
         if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 게시글 ID입니다.' });
-        if (!authorId) return res.status(400).json({ error: '작성자 정보가 필요합니다.' });
+        if (authorId && String(authorId) !== authUserId) {
+            return res.status(403).json({ success: false, errorCode: 'AUTHOR_SPOOFING_FORBIDDEN', error: '본인이 작성한 게시글만 수정할 수 있습니다.' });
+        }
 
         const post = await BWCommunityPost.findById(id);
         if (!post) return res.status(404).json({ error: '게시글을 찾을 수 없습니다.' });
 
-        // 작성자 본인 확인
-        if (post.authorId.toString() !== authorId) {
+        // 토큰의 실제 사용자 ID 기준 작성자 본인 확인
+        if (post.authorId.toString() !== authUserId) {
             return res.status(403).json({ error: '본인이 작성한 게시글만 수정할 수 있습니다.' });
         }
 
@@ -262,20 +386,24 @@ router.put('/posts/:id', checkBannedWords, async (req, res) => {
     }
 });
 
-// 게시글 삭제 (작성자 본인만 허용)
-router.delete('/posts/:id', async (req, res) => {
+// 게시글 삭제 ([공정 K-1] JWT 인증 필수 + 토큰 ID 기준 작성자 본인 또는 관리자만 허용)
+router.delete('/posts/:id', verifyCommunityAuth, async (req: CommunityAuthenticatedRequest, res) => {
     try {
+        const authUserId = req.communityUser!.id;
+        const isAdmin = req.communityUser!.role === 'ADMIN';
         const { id } = req.params;
-        const { authorId } = req.body;
+        const { authorId } = req.body || {};
 
         if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 게시글 ID입니다.' });
-        if (!authorId) return res.status(400).json({ error: '작성자 정보가 필요합니다.' });
+        if (authorId && String(authorId) !== authUserId && !isAdmin) {
+            return res.status(403).json({ success: false, errorCode: 'AUTHOR_SPOOFING_FORBIDDEN', error: '본인이 작성한 게시글만 삭제할 수 있습니다.' });
+        }
 
         const post = await BWCommunityPost.findById(id);
         if (!post) return res.status(404).json({ error: '게시글을 찾을 수 없습니다.' });
 
-        // 작성자 본인 확인
-        if (post.authorId.toString() !== authorId) {
+        // 토큰의 실제 사용자 ID 기준 작성자 본인 확인 (관리자는 예외 허용)
+        if (post.authorId.toString() !== authUserId && !isAdmin) {
             return res.status(403).json({ error: '본인이 작성한 게시글만 삭제할 수 있습니다.' });
         }
 
@@ -290,31 +418,47 @@ router.delete('/posts/:id', async (req, res) => {
     }
 });
 
-// 게시글 상세 보기 (조회수 증가 및 댓글 포함)
+// 게시글 상세 보기 ([공정 K-1] 10분 중복 조회수 방지 + ANONYMOUS 닉네임·ID 마스킹)
 router.get('/posts/:id', async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: 'Invalid post ID format' });
 
-        const post = await BWCommunityPost.findByIdAndUpdate(id, { $inc: { views: 1 } }, { new: true })
-            .populate('authorId', 'nickname').lean() as any;
+        const viewer = parseOptionalCommunityUser(req);
+        const viewerKey = viewer ? `u:${viewer.id}` : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+        const incViews = shouldIncrementView(id, viewerKey);
+
+        const post = incViews
+            ? await BWCommunityPost.findByIdAndUpdate(id, { $inc: { views: 1 } }, { new: true })
+                .populate('authorId', 'nickname').lean() as any
+            : await BWCommunityPost.findById(id)
+                .populate('authorId', 'nickname').lean() as any;
 
         if (!post) return res.status(404).json({ error: 'Post not found' });
+
+        const isAnonymousPost = String(post.category || '').toUpperCase() === 'ANONYMOUS';
 
         const comments = await BWCommunityComment.find({ postId: id })
             .populate('userId', 'nickname')
             .sort({ createdAt: 1 })
             .lean();
 
-        const formattedComments = comments.map((c: any) => ({
-            id: c._id,
-            content: c.content,
-            postId: c.postId,
-            userId: c.userId?._id,
-            parentId: c.parentId,
-            user: { nickname: c.userId?.nickname || 'Unknown' },
-            createdAt: c.createdAt
-        }));
+        const formattedComments = comments.map((c: any) => {
+            const rawCommentUserId = c.userId?._id ? String(c.userId._id) : null;
+            const isMine = Boolean(viewer && rawCommentUserId && viewer.id === rawCommentUserId);
+            return {
+                id: c._id,
+                content: c.content,
+                postId: c.postId,
+                userId: isAnonymousPost ? null : c.userId?._id,
+                parentId: c.parentId,
+                user: {
+                    nickname: isAnonymousPost ? '익명' : (c.userId?.nickname || 'Unknown'),
+                    ...(isMine ? { isMine: true } : {})
+                },
+                createdAt: c.createdAt
+            };
+        });
 
         return res.json({
             success: true,
@@ -332,7 +476,7 @@ router.get('/posts/:id', async (req, res) => {
                 isNotice: post.isNotice,
                 images: post.images || [],
                 createdAt: post.createdAt,
-                author: post.authorId ? { id: post.authorId._id, nickname: post.authorId.nickname } : { id: null, nickname: 'Unknown' },
+                author: formatPostAuthor(post, viewer),
                 comments: formattedComments
             }
         });
@@ -345,15 +489,19 @@ router.get('/posts/:id', async (req, res) => {
 // 3. 댓글 및 리액션 로직
 // ==============================================
 
-router.post('/comments', checkBannedWords, async (req, res) => {
+router.post('/comments', verifyCommunityAuth, checkBannedWords, async (req: CommunityAuthenticatedRequest, res) => {
     try {
+        const authUserId = req.communityUser!.id;
         const { content, postId, userId, parentId } = req.body;
-        if (!content || !postId || !userId) return res.status(400).json({ error: 'Missing fields' });
+        if (!content || !postId) return res.status(400).json({ error: 'Missing fields' });
+        if (userId && String(userId) !== authUserId) {
+            return res.status(403).json({ success: false, errorCode: 'USER_SPOOFING_FORBIDDEN', error: '타인 명의로 댓글을 작성할 수 없습니다.' });
+        }
 
         const comment = new BWCommunityComment({
             content,
             postId: new mongoose.Types.ObjectId(postId),
-            userId: new mongoose.Types.ObjectId(userId),
+            userId: new mongoose.Types.ObjectId(authUserId),
             parentId: parentId ? new mongoose.Types.ObjectId(parentId) : null
         });
         await comment.save();
@@ -363,12 +511,17 @@ router.post('/comments', checkBannedWords, async (req, res) => {
     }
 });
 
-// 마이크로 인터랙션을 위한 리액션 및 핫 스코어 실시간 정산 엔진
-router.post('/reactions', async (req, res) => {
+// 마이크로 인터랙션을 위한 리액션 및 핫 스코어 실시간 정산 엔진 ([공정 K-1] JWT 인증 필수)
+router.post('/reactions', verifyCommunityAuth, async (req: CommunityAuthenticatedRequest, res) => {
     try {
+        const authUserId = req.communityUser!.id;
         const { type, postId, userId } = req.body;
+        if (!type || !postId) return res.status(400).json({ error: 'Missing fields' });
+        if (userId && String(userId) !== authUserId) {
+            return res.status(403).json({ success: false, errorCode: 'USER_SPOOFING_FORBIDDEN', error: '타인 명의로 리액션을 남길 수 없습니다.' });
+        }
         const pId = new mongoose.Types.ObjectId(postId);
-        const uId = new mongoose.Types.ObjectId(userId);
+        const uId = new mongoose.Types.ObjectId(authUserId);
 
         const existing = await BWCommunityReaction.findOne({ postId: pId, userId: uId });
 

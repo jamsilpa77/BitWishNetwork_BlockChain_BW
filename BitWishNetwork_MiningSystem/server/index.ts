@@ -474,6 +474,16 @@ app.use('/api/transactions/transfer', sensitiveActionLimiter);
 app.use('/api/kyc', sensitiveActionLimiter);
 app.use('/api/admin', sensitiveActionLimiter);
 
+// [공정 K-1] 커뮤니티 로그인·회원가입·글작성 Rate-Limit 보강
+app.use('/api/community/auth/login', authRateLimiter);
+app.use('/api/community/auth/register', authRateLimiter);
+app.use('/api/bw-community/auth/login', authRateLimiter);
+app.use('/api/bw-community/auth/register', authRateLimiter);
+app.use(['/api/community/posts', '/api/bw-community/posts'], (req, res, next) => {
+    if (req.method === 'POST') return sensitiveActionLimiter(req, res, next);
+    next();
+});
+
 // Routes
 app.use('/api/mining', miningRoutes);
 app.use('/api/user', userRoutes);
