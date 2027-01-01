@@ -178,22 +178,28 @@ const AdminPage: React.FC = () => {
         }
     };
 
-    const [roadmapForm, setRoadmapForm] = useState(() => {
-        const saved = localStorage.getItem('BW_CUSTOM_ROADMAP');
-        if (saved) {
-            try {
-                const parsed = JSON.parse(saved);
-                // [구버전 호환] 플랫 구조(step1.title 직접 존재) → ko 하위로 자동 마이그레이션
-                if (parsed.step1 && typeof parsed.step1.title === 'string') {
-                    const migrated = { ko: parsed, en: ROADMAP_DEFAULTS['en'], ja: ROADMAP_DEFAULTS['ja'], zh: ROADMAP_DEFAULTS['zh'] };
-                    localStorage.setItem('BW_CUSTOM_ROADMAP', JSON.stringify(migrated));
-                    return migrated;
-                }
-                return parsed;
-            } catch (e) { }
-        }
-        return { ...ROADMAP_DEFAULTS };
-    });
+    const [roadmapForm, setRoadmapForm] = useState<any>(() => ({ ...ROADMAP_DEFAULTS }));
+
+    // [공정 M-1] 서버 DB(SystemConfig)에서 최신 4개국어 로드맵 데이터 로드
+    useEffect(() => {
+        let cancelled = false;
+        fetch('/api/roadmap')
+            .then((res) => res.json())
+            .then((json) => {
+                if (cancelled || !json?.success || !json?.data) return;
+                const d = json.data;
+                setRoadmapForm({
+                    ko: d.ko || ROADMAP_DEFAULTS['ko'],
+                    en: d.en || ROADMAP_DEFAULTS['en'],
+                    ja: d.ja || ROADMAP_DEFAULTS['ja'],
+                    zh: d.zh || ROADMAP_DEFAULTS['zh']
+                });
+            })
+            .catch((err) => {
+                console.warn('[AdminPage] 로드맵 DB 조회 실패 (기본값 사용):', err);
+            });
+        return () => { cancelled = true; };
+    }, []);
 
     // 현재 선택된 에디터 언어의 step 데이터 접근 헬퍼
     const getEditorStep = (step: string) => {
@@ -212,9 +218,27 @@ const AdminPage: React.FC = () => {
         }));
     };
 
-    const handleSaveRoadmap = () => {
-        localStorage.setItem('BW_CUSTOM_ROADMAP', JSON.stringify(roadmapForm));
-        alert('💾 [완료] 로드맵 변경사항이 성공적으로 저장되었습니다! 로드맵 페이지를 새로고침 해보세요.');
+    const handleSaveRoadmap = async () => {
+        try {
+            const token = localStorage.getItem('bw_community_access_token');
+            const res = await fetch('/api/admin/roadmap', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
+                body: JSON.stringify(roadmapForm)
+            });
+            const json = await res.json();
+            if (!res.ok || !json?.success) {
+                alert(`❌ 로드맵 저장 실패: ${json?.message || '관리자 인증을 확인해 주십시오.'}`);
+                return;
+            }
+            alert('💾 [완료] 로드맵 변경사항이 서버 DB에 영구 저장되었습니다! 모든 방문자 화면에 즉시 반영됩니다.');
+        } catch (err) {
+            console.error('[AdminPage] 로드맵 DB 저장 오류:', err);
+            alert('❌ 서버 통신 오류로 로드맵 저장에 실패했습니다.');
+        }
     };
     const [searchAddress, setSearchAddress] = useState<string>('');
     const [miningData, setMiningData] = useState<any>(null);

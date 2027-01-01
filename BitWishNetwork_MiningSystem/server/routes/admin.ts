@@ -20,7 +20,8 @@ import {
     evaluateKycPeriod,
     getSigPolicy,
     saveSigPolicy,
-    SigPolicyStage
+    SigPolicyStage,
+    saveRoadmapConfig
 } from '../models/SystemConfig';
 import { settlementWorker } from '../cron/SettlementWorker';
 import { systemWalletService } from '../services/SystemWalletService';
@@ -215,6 +216,36 @@ router.post('/security/sig-policy', async (req, res) => {
     } catch (error) {
         console.error('[Admin Sig Policy POST Error]:', error);
         return res.status(500).json({ success: false, message: '서명 정책 업데이트 중 오류가 발생했습니다.' });
+    }
+});
+
+/**
+ * [공정 M-1] POST /api/admin/roadmap
+ * 관리자 전용 4개국어 로드맵 DB 영구 저장 API (requireAdminAuth 적용)
+ */
+router.post('/roadmap', async (req, res) => {
+    try {
+        const payload = req.body;
+        if (!payload || typeof payload !== 'object' || (!payload.ko && !payload.en && !payload.ja && !payload.zh)) {
+            return res.status(400).json({
+                success: false,
+                message: '유효한 로드맵 데이터(ko/en/ja/zh)가 필요합니다.'
+            });
+        }
+        const adminEmail = (req as any).adminUser?.email || 'salmani1@naver.com';
+        const saved = await saveRoadmapConfig(payload, adminEmail);
+        console.log(`[Admin Roadmap] 🗺️ 로드맵 DB 저장 완료 by ${adminEmail}`);
+        return res.status(200).json({
+            success: true,
+            data: saved,
+            message: '로드맵 변경사항이 서버 DB에 영구 저장되었습니다.'
+        });
+    } catch (error) {
+        console.error('[Admin Roadmap POST Error]:', error);
+        return res.status(500).json({
+            success: false,
+            message: '로드맵 저장 중 오류가 발생했습니다.'
+        });
     }
 });
 

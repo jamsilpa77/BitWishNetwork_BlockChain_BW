@@ -550,4 +550,72 @@ export async function saveSigPolicy(
     };
 }
 
+/**
+ * [공정 M-1] 글로벌 다국어 로드맵 설정 (roadmap_config)
+ * - 기존 브라우저 localStorage('BW_CUSTOM_ROADMAP')를 서버 DB로 이전하여 전 세계 모든 방문자에게 동일 노출
+ */
+export interface IRoadmapStepConfig {
+    title?: string;
+    date?: string;
+    desc?: string;
+    tooltipTitle?: string;
+    tooltipSubtitle?: string;
+    tooltipContent?: string;
+}
+
+export interface IRoadmapConfig {
+    ko?: Record<string, IRoadmapStepConfig>;
+    en?: Record<string, IRoadmapStepConfig>;
+    ja?: Record<string, IRoadmapStepConfig>;
+    zh?: Record<string, IRoadmapStepConfig>;
+    updatedAt?: Date;
+    updatedBy?: string;
+}
+
+export const ROADMAP_CONFIG_KEY = 'roadmap_config';
+
+export async function getRoadmapConfig(): Promise<IRoadmapConfig | null> {
+    try {
+        const configDoc = await SystemConfig.findOne({ key: ROADMAP_CONFIG_KEY });
+        if (!configDoc || !configDoc.value) {
+            return null;
+        }
+        return {
+            ...configDoc.value,
+            updatedAt: configDoc.updatedAt
+        };
+    } catch (err) {
+        console.error('[SystemConfig] 로드맵 설정(roadmap_config) 조회 실패:', err);
+        return null;
+    }
+}
+
+export async function saveRoadmapConfig(
+    roadmapData: IRoadmapConfig,
+    adminEmail: string = 'salmani1@naver.com'
+): Promise<IRoadmapConfig> {
+    const cleanValue: Record<string, any> = {};
+    for (const lang of ['ko', 'en', 'ja', 'zh'] as const) {
+        if (roadmapData[lang] && typeof roadmapData[lang] === 'object') {
+            cleanValue[lang] = roadmapData[lang];
+        }
+    }
+    cleanValue.updatedBy = adminEmail;
+
+    const doc = await SystemConfig.findOneAndUpdate(
+        { key: ROADMAP_CONFIG_KEY },
+        {
+            key: ROADMAP_CONFIG_KEY,
+            value: cleanValue,
+            updatedAt: new Date()
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return {
+        ...cleanValue,
+        updatedAt: doc.updatedAt
+    };
+}
+
 export default SystemConfig;

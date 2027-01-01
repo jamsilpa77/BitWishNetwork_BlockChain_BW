@@ -39,15 +39,19 @@ const RoadmapPage: React.FC = () => {
         // 언어 설정 동기화
         languageManager.setLanguage(currentLanguage);
 
-        // 관리자가 설정한 커스텀 문구 불러오기
-        const savedRoadmap = localStorage.getItem('BW_CUSTOM_ROADMAP');
-        if (savedRoadmap) {
-            try {
-                setCustomRoadmap(JSON.parse(savedRoadmap));
-            } catch (e) {
-                console.log("기본 로드맵 문구를 적용합니다.");
-            }
-        }
+        // [공정 M-1] 서버 DB(GET /api/roadmap)에서 최신 4개국어 로드맵 문구 불러오기 (모든 방문자 동일 반영)
+        let cancelled = false;
+        fetch('/api/roadmap')
+            .then((res) => res.json())
+            .then((json) => {
+                if (!cancelled && json?.success && json?.data) {
+                    setCustomRoadmap(json.data);
+                }
+            })
+            .catch(() => {
+                console.log('기본 로드맵 문구를 적용합니다.');
+            });
+        return () => { cancelled = true; };
     }, [currentLanguage]);
 
     const handleLanguageChange = (lang: Language) => {
