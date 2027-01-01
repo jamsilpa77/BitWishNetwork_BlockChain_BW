@@ -24,16 +24,32 @@ const rankingSearchLimiter = rateLimit({
     legacyHeaders: false,
 });
 
+// [공정 R-3] /api/ranking/top50 30초 인메모리 캐시 (동시 접속 시 DB 전수 스캔 방어)
+const TOP50_CACHE_TTL_MS = 30 * 1000;
+let top50Cache: { rankings: any[]; cachedAt: number } | null = null;
+
 /**
  * [GET] /api/ranking/top50
- * 실시간 전역 랭킹 상위 50명 조회
+ * 실시간 전역 랭킹 상위 50명 조회 (30초 인메모리 캐시 적용)
  */
 router.get('/top50', async (req, res) => {
     try {
+        const now = Date.now();
+        if (top50Cache && now - top50Cache.cachedAt < TOP50_CACHE_TTL_MS) {
+            return res.json({
+                success: true,
+                rankings: top50Cache.rankings,
+                cached: true
+            });
+        }
+
         const rankings = await RankingService.getTopRankings(50);
+        top50Cache = { rankings, cachedAt: now };
+
         return res.json({
             success: true,
-            rankings
+            rankings,
+            cached: false
         });
     } catch (error) {
         console.error('Failed to fetch top rankings:', error);
@@ -46,13 +62,13 @@ router.get('/top50', async (req, res) => {
 
 /**
  * [GET] /api/ranking/user/:walletAddress
- * 특정 유저의 순위 및 상세 정보 조회
+ * 특정 유저의 순위 및 상세 정보 조회 (totalMiners, kycStatus 포함)
  */
 router.get('/user/:walletAddress', rankingSearchLimiter, async (req, res) => {
     try {
         const { walletAddress } = req.params;
         const result = await RankingService.getUserRank(walletAddress);
-        
+
         if (!result) {
             return res.status(404).json({
                 success: false,
@@ -63,7 +79,9 @@ router.get('/user/:walletAddress', rankingSearchLimiter, async (req, res) => {
         return res.json({
             success: true,
             rank: result.rank,
-            totalAmount: result.totalAmount
+            totalAmount: result.totalAmount,
+            totalMiners: result.totalMiners,
+            kycStatus: result.kycStatus || 'NOT_APPLIED'
         });
     } catch (error) {
         console.error('Failed to fetch user rank:', error);

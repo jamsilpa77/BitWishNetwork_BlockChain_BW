@@ -7,7 +7,8 @@
     min-height: 100vh;
     background: var(--bg-color, #0a0a0a);
     color: var(--text-color, #ffffff);
-    padding: 0 0 60px; /* Step 1.5: 100px 상단 패딩 제거하여 헤더 천장 밀착 */
+    padding: 0 0 60px;
+    /* Step 1.5: 100px 상단 패딩 제거하여 헤더 천장 밀착 */
     font-family: 'Inter', sans-serif;
     transition: all 0.3s ease;
 }
@@ -48,8 +49,10 @@
 .ranking-container {
     max-width: 1200px;
     margin: 0 auto;
-    padding-top: 40px; /* Step 1.5: 헤더와 본문 사이의 간격 수복 */
-    position: relative; /* 버튼 배치를 위한 기준점 */
+    padding-top: 40px;
+    /* Step 1.5: 헤더와 본문 사이의 간격 수복 */
+    position: relative;
+    /* 버튼 배치를 위한 기준점 */
 }
 
 /* ★ Step 2: 기형적인 버튼 위치 해킹 코드 완전 삭제 및 통일화 ★ */
@@ -62,8 +65,10 @@
     font-weight: 600;
     cursor: pointer;
     transition: all 0.3s ease;
-    position: relative; /* Step 1.6: 레이아웃 무시하고 강제로 시각적 끌어올림 */
-    top: -15px; /* Step 1.6: -20과 -10의 정확한 황금비율 중간값으로 최종 1픽셀 보정 */
+    position: relative;
+    /* Step 1.6: 레이아웃 무시하고 강제로 시각적 끌어올림 */
+    top: -15px;
+    /* Step 1.6: -20과 -10의 정확한 황금비율 중간값으로 최종 1픽셀 보정 */
 }
 
 .ranking-page .back-button:hover {
@@ -75,15 +80,18 @@
 
 /* ★ Step 2: 새로운 헤더 바 뼈대 추가 (익스플로러 100% 동일 수치 적용) ★ */
 .ranking-header-bar {
-    background: var(--header-bg); /* Step 3: 테마별 배경색 적용 */
+    background: var(--header-bg);
+    /* Step 3: 테마별 배경색 적용 */
     backdrop-filter: blur(15px);
     border-bottom: 1px solid var(--card-border);
     padding: 1.5rem 0;
     position: sticky;
     top: 0;
     z-index: 1001;
-    margin-bottom: 60px; /* 기존 ranking-header의 마진을 계승하여 간격 유지 */
-    transition: all 0.3s ease; /* Step 3: 테마 전환 애니메이션 */
+    margin-bottom: 60px;
+    /* 기존 ranking-header의 마진을 계승하여 간격 유지 */
+    transition: all 0.3s ease;
+    /* Step 3: 테마 전환 애니메이션 */
 }
 
 .ranking-header-bar .header-inner {
@@ -103,8 +111,10 @@
 }
 
 .ranking-header-bar .ranking-title {
-    margin-bottom: 5px; /* 기존 10px에서 줄여서 헤더 안에 예쁘게 배치 */
-    font-size: 2.2rem; /* 헤더 바에 맞게 사이즈 최적화 */
+    margin-bottom: 5px;
+    /* 기존 10px에서 줄여서 헤더 안에 예쁘게 배치 */
+    font-size: 2.2rem;
+    /* 헤더 바에 맞게 사이즈 최적화 */
     font-weight: 800;
     background: linear-gradient(135deg, #f3ba2f 0%, #ffdf91 100%);
     -webkit-background-clip: text;
@@ -114,21 +124,30 @@
 
 .ranking-header-bar .ranking-subtitle {
     font-size: 1.1rem;
-    color: var(--sub-text); /* Step 3 */
+    color: var(--sub-text);
+    /* Step 3 */
     letter-spacing: 1px;
     margin: 0;
 }
 
 /* 4. 좌우 균형추 (타이틀이 정확히 정중앙에 오기 위함) */
-.header-left, .header-right {
-    flex: 1; /* 양쪽 여백을 동일하게 주어 중앙 영역이 무조건 센터에 오게 강제 */
+.header-left,
+.header-right {
+    flex: 1;
+    /* 양쪽 여백을 동일하게 주어 중앙 영역이 무조건 센터에 오게 강제 */
 }
-.header-left { 
-    display: flex; 
-    justify-content: flex-start; 
-    align-items: center; /* Step 1.6: 버튼 상하 늘어짐 방지 및 기준축 확보 */
+
+.header-left {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    /* Step 1.6: 버튼 상하 늘어짐 방지 및 기준축 확보 */
 }
-.header-right { display: flex; justify-content: flex-end; }
+
+.header-right {
+    display: flex;
+    justify-content: flex-end;
+}
 
 /* Search Section */
 .ranking-search-section {
@@ -188,7 +207,8 @@
     animation: fade-in-down 0.5s cubic-bezier(0.4, 0, 0.2, 1);
     position: relative;
     overflow: hidden;
-    transition: all 0.3s ease; /* Step 3 */
+    transition: all 0.3s ease;
+    /* Step 3 */
 }
 
 .my-rank-card::before {
@@ -588,7 +608,8 @@
     border-radius: 20px;
     padding: 5px;
     backdrop-filter: blur(10px);
-    transition: all 0.3s ease; /* Step 3 */
+    transition: all 0.3s ease;
+    /* Step 3 */
 }
 
 .ranking-table {
