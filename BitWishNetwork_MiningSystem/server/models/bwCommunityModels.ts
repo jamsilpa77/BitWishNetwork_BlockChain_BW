@@ -55,3 +55,21 @@ const BWBannedWordSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 export const BWBannedWord = mongoose.models.BWBannedWord || mongoose.model('BWBannedWord', BWBannedWordSchema);
+
+// 6. [공정 K-2] 신고 스키마 (게시글/댓글 신고 — 욕설/스팸/사기·피싱/개인정보/기타)
+const BWCommunityReportSchema = new mongoose.Schema({
+    targetType: { type: String, enum: ['POST', 'COMMENT'], required: true },
+    targetId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    postId: { type: mongoose.Schema.Types.ObjectId, ref: 'BWCommunityPost', required: true },
+    reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'BWCommunityUser', required: true },
+    reason: { type: String, enum: ['욕설', '스팸', '사기·피싱', '개인정보', '기타'], required: true },
+    detail: { type: String, default: '' },
+    status: { type: String, enum: ['PENDING', 'RESOLVED', 'DISMISSED'], default: 'PENDING' },
+    resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'BWCommunityUser', default: null },
+    resolvedAt: { type: Date, default: null }
+}, { timestamps: true });
+
+BWCommunityReportSchema.index({ status: 1, createdAt: -1 });
+BWCommunityReportSchema.index({ targetType: 1, targetId: 1, reporterId: 1 }, { unique: true });
+
+export const BWCommunityReport = mongoose.models.BWCommunityReport || mongoose.model('BWCommunityReport', BWCommunityReportSchema);

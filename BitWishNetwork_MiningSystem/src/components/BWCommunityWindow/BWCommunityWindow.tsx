@@ -8,7 +8,7 @@ interface BWCommunityWindowProps {
 }
 
 interface Post {
-    id: number;
+    id: number | string;
     title: string;
     content: string;
     category: string;
@@ -18,24 +18,27 @@ interface Post {
     heartCount: number;
     funnyCount: number;
     hotScore: number;
+    commentCount?: number;
     isNotice: boolean;
     images?: string[];
     createdAt: string;
-    authorId: number;
+    authorId?: number | string;
     author: {
         nickname: string;
-        id: number;
+        id: number | string | null;
+        isMine?: boolean;
     };
 }
 
 interface Comment {
-    id: number;
+    id: number | string;
     content: string;
     createdAt: string;
-    userId: number;
-    parentId: number | null;
+    userId: number | string | null;
+    parentId: number | string | null;
     user: {
         nickname: string;
+        isMine?: boolean;
     };
     replies?: Comment[];
 }
@@ -53,6 +56,9 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
     const [selectedPost, setSelectedPost] = useState<Post | null>(null);
     const [comments, setComments] = useState<Comment[]>([]);
     const [categoryFilter, setCategoryFilter] = useState<string>('');
+    const [searchInput, setSearchInput] = useState<string>('');
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const [sortBy, setSortBy] = useState<'hot' | 'latest' | 'views' | 'likes'>('hot');
     const [currentPage, setCurrentPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [isLoading, setIsLoading] = useState(false);
@@ -87,7 +93,19 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
 
     const [commentText, setCommentText] = useState('');
     const [replyText, setReplyText] = useState('');
-    const [activeReplyCommentId, setActiveReplyCommentId] = useState<number | null>(null);
+    const [activeReplyCommentId, setActiveReplyCommentId] = useState<number | string | null>(null);
+    const [editingCommentId, setEditingCommentId] = useState<number | string | null>(null);
+    const [editCommentText, setEditCommentText] = useState('');
+
+    // [공정 K-2] 신고 모달 상태
+    const [reportModal, setReportModal] = useState<{ targetType: 'POST' | 'COMMENT'; targetId: number | string; label: string } | null>(null);
+    const [reportReason, setReportReason] = useState<'욕설' | '스팸' | '사기·피싱' | '개인정보' | '기타'>('욕설');
+    const [reportDetail, setReportDetail] = useState('');
+
+    // [공정 K-2] 관리자 신고 · 회원 관리 상태
+    const [adminReports, setAdminReports] = useState<any[]>([]);
+    const [adminUsers, setAdminUsers] = useState<any[]>([]);
+    const [adminSubTab, setAdminSubTab] = useState<'reports' | 'users'>('reports');
 
     const [adminNoticeTitle, setAdminNoticeTitle] = useState('');
     const [adminNoticeContent, setAdminNoticeContent] = useState('');
@@ -110,12 +128,25 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
             fetchPostList(true);
         }, 3000);
         return () => clearInterval(interval);
-    }, [categoryFilter, currentPage]);
+    }, [categoryFilter, currentPage, searchQuery, sortBy]);
+
+    useEffect(() => {
+        if (currentView === 'admin' && currentUser?.role === 'ADMIN') {
+            fetchAdminReports();
+            fetchAdminUsers();
+        }
+    }, [currentView]);
 
     const fetchPostList = async (isBackground = false) => {
         if (!isBackground) setIsLoading(true);
         try {
-            const res = await communityFetch(`/posts?page=${currentPage}&category=${categoryFilter}`);
+            const params = new URLSearchParams({
+                page: String(currentPage),
+                category: categoryFilter,
+                sort: sortBy
+            });
+            if (searchQuery.trim()) params.set('q', searchQuery.trim());
+            const res = await communityFetch(`/posts?${params.toString()}`);
             if (res.success && res.data) {
                 setPosts(res.data.posts || []);
                 setTotalPages(res.data.totalPages || 1);
@@ -127,7 +158,7 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
         }
     };
 
-    const fetchPostDetail = async (id: number) => {
+    const fetchPostDetail = async (id: number | string) => {
         setIsLoading(true);
         try {
             const res = await communityFetch(`/posts/${id}`);
@@ -312,7 +343,7 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
         }
     };
 
-    const handleCreateComment = async (e: React.FormEvent, parentId: number | null = null) => {
+    const handleCreateComment = async (e: React.FormEvent, parentId: number | string | null = null) => {
         e.preventDefault();
         if (!token || !currentUser || !selectedPost) {
             setCurrentView('auth');
@@ -443,17 +474,143 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
         }
     };
 
+    const handleEditComment = async (commentId: number | string) => {
+        if (!selectedPost || !editCommentText.trim()) return;
+        try {
+            const res = await communityFetch(`/comments/${commentId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ content: editCommentText.trim() })
+            });
+            if (res.success) {
+                setEditingCommentId(null);
+                setEditCommentText('');
+                fetchPostDetail(selectedPost.id);
+            } else {
+                alert(res.error || '댓글 수정에 실패했습니다.');
+            }
+        } catch {
+            alert('댓글 수정 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleDeleteComment = async (commentId: number | string) => {
+        if (!selectedPost) return;
+        if (!window.confirm('정말로 이 댓글을 삭제하시겠습니까?')) return;
+        try {
+            const res = await communityFetch(`/comments/${commentId}`, {
+                method: 'DELETE'
+            });
+            if (res.success) {
+                fetchPostDetail(selectedPost.id);
+            } else {
+                alert(res.error || '댓글 삭제에 실패했습니다.');
+            }
+        } catch {
+            alert('댓글 삭제 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleSubmitReport = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!reportModal) return;
+        if (!token || !currentUser) {
+            setReportModal(null);
+            setCurrentView('auth');
+            return;
+        }
+        try {
+            const res = await communityFetch('/reports', {
+                method: 'POST',
+                body: JSON.stringify({
+                    targetType: reportModal.targetType,
+                    targetId: reportModal.targetId,
+                    reason: reportReason,
+                    detail: reportDetail
+                })
+            });
+            if (res.success) {
+                alert('신고가 정상적으로 접수되었습니다.');
+                setReportModal(null);
+                setReportReason('욕설');
+                setReportDetail('');
+            } else {
+                alert(res.error || '신고 접수에 실패했습니다.');
+            }
+        } catch {
+            alert('신고 접수 중 오류가 발생했습니다.');
+        }
+    };
+
+    const fetchAdminReports = async () => {
+        try {
+            const res = await communityFetch('/admin/reports');
+            if (res.success && Array.isArray(res.data)) {
+                setAdminReports(res.data);
+            }
+        } catch (err) {
+            console.error('Failed to fetch admin reports', err);
+        }
+    };
+
+    const fetchAdminUsers = async () => {
+        try {
+            const res = await communityFetch('/admin/users');
+            if (res.success && Array.isArray(res.data)) {
+                setAdminUsers(res.data);
+            }
+        } catch (err) {
+            console.error('Failed to fetch admin users', err);
+        }
+    };
+
+    const handleResolveReport = async (reportId: string, status: 'RESOLVED' | 'DISMISSED') => {
+        try {
+            const res = await communityFetch(`/admin/reports/${reportId}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status })
+            });
+            if (res.success) fetchAdminReports();
+            else alert(res.error || '신고 처리 실패');
+        } catch {
+            alert('신고 처리 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleToggleUserBan = async (userId: string, nextBanned: boolean) => {
+        const msg = nextBanned ? '이 회원을 커뮤니티에서 정지하시겠습니까?' : '이 회원의 정지를 해제하시겠습니까?';
+        if (!window.confirm(msg)) return;
+        try {
+            const res = await communityFetch('/admin/user/ban', {
+                method: 'POST',
+                body: JSON.stringify({ userId, isBanned: nextBanned })
+            });
+            if (res.success) {
+                alert(res.message || '처리되었습니다.');
+                fetchAdminUsers();
+                fetchAdminReports();
+            } else {
+                alert(res.error || '처리에 실패했습니다.');
+            }
+        } catch {
+            alert('회원 정지 처리 중 오류가 발생했습니다.');
+        }
+    };
+
     const handleAdminBanUser = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!adminBanUserId) return;
         try {
             const res = await communityFetch('/admin/user/ban', {
                 method: 'POST',
-                body: JSON.stringify({ userId: Number(adminBanUserId) })
+                body: JSON.stringify({ userId: adminBanUserId.trim(), isBanned: true })
             });
             if (res.success) {
-                alert(`유저 차단 완료`);
+                alert(res.message || `유저 차단 완료`);
                 setAdminBanUserId('');
+                fetchAdminUsers();
+                fetchAdminReports();
+            } else {
+                alert(res.error || '차단 실패');
             }
         } catch (err) {
             console.error('Admin ban error', err);
@@ -702,12 +859,104 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                                 </div>
                             </div>
 
+                            {/* [공정 K-2] 검색창 & 정렬 탭 */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '20px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {([
+                                        { id: 'hot', label: '🔥 인기순' },
+                                        { id: 'latest', label: '🕒 최신순' },
+                                        { id: 'views', label: '👁️ 조회수순' },
+                                        { id: 'likes', label: '👍 좋아요순' }
+                                    ] as { id: 'hot' | 'latest' | 'views' | 'likes'; label: string }[]).map(s => (
+                                        <button
+                                            key={s.id}
+                                            type="button"
+                                            onClick={() => { setSortBy(s.id); setCurrentPage(1); }}
+                                            className={`bw-tab ${sortBy === s.id ? 'active' : ''}`}
+                                            style={{ fontSize: '12px', padding: '6px 14px' }}
+                                        >
+                                            {s.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <form
+                                    onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput.trim()); setCurrentPage(1); }}
+                                    style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+                                >
+                                    <input
+                                        type="text"
+                                        value={searchInput}
+                                        onChange={(e) => setSearchInput(e.target.value)}
+                                        placeholder="제목·내용 검색..."
+                                        className="bw-input"
+                                        style={{ padding: '8px 14px', width: '220px', fontSize: '13px' }}
+                                    />
+                                    <button type="submit" className="bw-btn bw-btn-primary" style={{ padding: '8px 14px', fontSize: '13px' }}>검색</button>
+                                    {searchQuery && (
+                                        <button
+                                            type="button"
+                                            onClick={() => { setSearchInput(''); setSearchQuery(''); setCurrentPage(1); }}
+                                            className="bw-btn bw-btn-neutral"
+                                            style={{ padding: '8px 12px', fontSize: '12px' }}
+                                        >
+                                            초기화
+                                        </button>
+                                    )}
+                                </form>
+                            </div>
+
                             <div style={{ flex: 1 }}>
                                 {isLoading && posts.length === 0 ? (
                                     <div className="bw-skeleton">
                                         {[1, 2, 3, 4].map(i => (
                                             <div key={i} className="bw-card" style={{ padding: '30px', display: 'flex', justifyContent: 'space-between' }}>
-                                                <div style={{ flex: 1 }}>
+                                                {/* [공정 K-2] 검색창 & 정렬 탭 */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '20px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {([
+                                        { id: 'hot', label: '🔥 인기순' },
+                                        { id: 'latest', label: '🕒 최신순' },
+                                        { id: 'views', label: '👁️ 조회수순' },
+                                        { id: 'likes', label: '👍 좋아요순' }
+                                    ] as { id: 'hot' | 'latest' | 'views' | 'likes'; label: string }[]).map(s => (
+                                        <button
+                                            key={s.id}
+                                            type="button"
+                                            onClick={() => { setSortBy(s.id); setCurrentPage(1); }}
+                                            className={`bw-tab ${sortBy === s.id ? 'active' : ''}`}
+                                            style={{ fontSize: '12px', padding: '6px 14px' }}
+                                        >
+                                            {s.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <form
+                                    onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput.trim()); setCurrentPage(1); }}
+                                    style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+                                >
+                                    <input
+                                        type="text"
+                                        value={searchInput}
+                                        onChange={(e) => setSearchInput(e.target.value)}
+                                        placeholder="제목·내용 검색..."
+                                        className="bw-input"
+                                        style={{ padding: '8px 14px', width: '220px', fontSize: '13px' }}
+                                    />
+                                    <button type="submit" className="bw-btn bw-btn-primary" style={{ padding: '8px 14px', fontSize: '13px' }}>검색</button>
+                                    {searchQuery && (
+                                        <button
+                                            type="button"
+                                            onClick={() => { setSearchInput(''); setSearchQuery(''); setCurrentPage(1); }}
+                                            className="bw-btn bw-btn-neutral"
+                                            style={{ padding: '8px 12px', fontSize: '12px' }}
+                                        >
+                                            초기화
+                                        </button>
+                                    )}
+                                </form>
+                            </div>
+
+                            <div style={{ flex: 1 }}>
                                                     <div className="bw-skeleton-box" style={{ width: '70%' }}></div>
                                                     <div className="bw-skeleton-box" style={{ width: '40%' }}></div>
                                                 </div>
@@ -724,7 +973,14 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                                     {post.isNotice && <span style={{ padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', backgroundColor: '#ef4444', color: 'white' }}>NOTICE</span>}
                                                     <span style={{ fontSize: '13px', color: '#3b82f6', fontWeight: 600 }}>[{post.category}]</span>
-                                                    <span style={{ fontWeight: 700, fontSize: '18px' }}>{post.title}</span>
+                                                    <span style={{ fontWeight: 700, fontSize: '18px' }}>
+                                                        {post.title}
+                                                        {Number(post.commentCount || 0) > 0 && (
+                                                            <span style={{ marginLeft: '8px', fontSize: '14px', color: '#3b82f6', fontWeight: 700 }}>
+                                                                ({post.commentCount})
+                                                            </span>
+                                                        )}
+                                                    </span>
                                                 </div>
                                                 <div style={{ display: 'flex', gap: '16px', fontSize: '13px', color: 'var(--bw-text-secondary)' }}>
                                                     <span>👤 {post.author?.nickname || 'Unknown'}</span>
@@ -774,12 +1030,23 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <button onClick={() => setCurrentView('list')} className="bw-btn bw-btn-neutral">⬅️ 목록보기</button>
-                                {currentUser && selectedPost.author && String(currentUser.id) === String(selectedPost.author.id) && (
-                                    <div style={{ display: 'flex', gap: '8px' }}>
-                                        <button onClick={() => { setIsEditing(!isEditing); setEditTitle(selectedPost.title); setEditContent(selectedPost.content); setEditImagesBase64(selectedPost.images || []); }} className="bw-btn bw-btn-neutral" style={{ fontSize: '13px' }}>✏️ 수정</button>
-                                        <button onClick={handleDeletePost} className="bw-btn" style={{ fontSize: '13px', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>🗑️ 삭제</button>
-                                    </div>
-                                )}
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    {currentUser && selectedPost.author && (selectedPost.author.isMine || String(currentUser.id) === String(selectedPost.author.id)) && (
+                                        <>
+                                            <button onClick={() => { setIsEditing(!isEditing); setEditTitle(selectedPost.title); setEditContent(selectedPost.content); setEditImagesBase64(selectedPost.images || []); }} className="bw-btn bw-btn-neutral" style={{ fontSize: '13px' }}>✏️ 수정</button>
+                                            <button onClick={handleDeletePost} className="bw-btn" style={{ fontSize: '13px', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>🗑️ 삭제</button>
+                                        </>
+                                    )}
+                                    {token && (
+                                        <button
+                                            onClick={() => setReportModal({ targetType: 'POST', targetId: selectedPost.id, label: `게시글: ${selectedPost.title}` })}
+                                            className="bw-btn bw-btn-neutral"
+                                            style={{ fontSize: '13px', color: '#f59e0b' }}
+                                        >
+                                            🚨 신고
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                             {isEditing ? (
                                 <div style={{ padding: '32px', borderRadius: '20px', backgroundColor: 'var(--bw-bg-card)', border: '1px solid var(--bw-border-color)', boxShadow: 'var(--bw-glass-shadow)' }}>
@@ -912,31 +1179,79 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                                     <button type="submit" disabled={!token} className="bw-btn bw-btn-primary">등록</button>
                                 </form>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                    {comments.filter(c => !c.parentId).map(comment => (
+                                    {comments.filter(c => !c.parentId).map(comment => {
+                                        const canManageComment = Boolean(currentUser && (currentUser.role === 'ADMIN' || comment.user?.isMine || (comment.userId && String(comment.userId) === String(currentUser.id))));
+                                        return (
                                         <div key={comment.id} style={{ padding: '20px', border: '1px solid var(--bw-border-color)', borderRadius: '12px', backgroundColor: 'var(--bw-input-bg)' }}>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}>
                                                 <span style={{ fontWeight: 700, fontSize: '15px' }}>{comment.user?.nickname || 'Unknown'}</span>
                                                 <span style={{ fontSize: '13px', color: 'var(--bw-text-secondary)' }}>{new Date(comment.createdAt).toLocaleString()}</span>
                                             </div>
-                                            <p style={{ margin: '0 0 16px 0', fontSize: '15px', lineHeight: 1.6 }}>{comment.content}</p>
-                                            {token && <button onClick={() => setActiveReplyCommentId(activeReplyCommentId === comment.id ? null : comment.id)} className="bw-btn bw-btn-neutral" style={{ padding: '6px 12px', fontSize: '12px' }}>답글 달기</button>}
+                                            {editingCommentId === comment.id ? (
+                                                <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                                                    <input type="text" value={editCommentText} onChange={(e) => setEditCommentText(e.target.value)} className="bw-input" style={{ flex: 1 }} />
+                                                    <button type="button" onClick={() => handleEditComment(comment.id)} className="bw-btn bw-btn-primary" style={{ padding: '6px 12px', fontSize: '12px' }}>저장</button>
+                                                    <button type="button" onClick={() => { setEditingCommentId(null); setEditCommentText(''); }} className="bw-btn bw-btn-neutral" style={{ padding: '6px 12px', fontSize: '12px' }}>취소</button>
+                                                </div>
+                                            ) : (
+                                                <p style={{ margin: '0 0 16px 0', fontSize: '15px', lineHeight: 1.6 }}>{comment.content}</p>
+                                            )}
+                                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                {token && <button onClick={() => setActiveReplyCommentId(activeReplyCommentId === comment.id ? null : comment.id)} className="bw-btn bw-btn-neutral" style={{ padding: '6px 12px', fontSize: '12px' }}>답글 달기</button>}
+                                                {canManageComment && (
+                                                    <>
+                                                        <button onClick={() => { setEditingCommentId(comment.id); setEditCommentText(comment.content); }} className="bw-btn bw-btn-neutral" style={{ padding: '6px 12px', fontSize: '12px' }}>✏️ 수정</button>
+                                                        <button onClick={() => handleDeleteComment(comment.id)} className="bw-btn" style={{ padding: '6px 12px', fontSize: '12px', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>🗑️ 삭제</button>
+                                                    </>
+                                                )}
+                                                {token && (
+                                                    <button
+                                                        onClick={() => setReportModal({ targetType: 'COMMENT', targetId: comment.id, label: `댓글: ${comment.content.slice(0, 30)}` })}
+                                                        className="bw-btn bw-btn-neutral"
+                                                        style={{ padding: '6px 12px', fontSize: '12px', color: '#f59e0b' }}
+                                                    >
+                                                        🚨 신고
+                                                    </button>
+                                                )}
+                                            </div>
                                             {activeReplyCommentId === comment.id && (
                                                 <form onSubmit={(e) => handleCreateComment(e, comment.id)} style={{ display: 'flex', gap: '12px', marginTop: '16px', paddingLeft: '24px' }}>
                                                     <input type="text" value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="답글을 작성해 주세요." className="bw-input" style={{ flex: 1 }} />
                                                     <button type="submit" className="bw-btn bw-btn-primary">등록</button>
                                                 </form>
                                             )}
-                                            {comments.filter(r => r.parentId === comment.id).map(reply => (
+                                            {comments.filter(r => r.parentId === comment.id).map(reply => {
+                                                const canManageReply = Boolean(currentUser && (currentUser.role === 'ADMIN' || reply.user?.isMine || (reply.userId && String(reply.userId) === String(currentUser.id))));
+                                                return (
                                                 <div key={reply.id} style={{ marginLeft: '24px', marginTop: '16px', padding: '16px', borderLeft: '3px solid #3b82f6', backgroundColor: 'var(--bw-bg-card)', borderRadius: '0 12px 12px 0' }}>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                                         <span style={{ fontWeight: 700, fontSize: '14px', color: '#3b82f6' }}>↳ {reply.user?.nickname || 'Unknown'}</span>
                                                         <span style={{ fontSize: '12px', color: 'var(--bw-text-secondary)' }}>{new Date(reply.createdAt).toLocaleString()}</span>
                                                     </div>
-                                                    <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.6 }}>{reply.content}</p>
+                                                    {editingCommentId === reply.id ? (
+                                                        <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                                                            <input type="text" value={editCommentText} onChange={(e) => setEditCommentText(e.target.value)} className="bw-input" style={{ flex: 1, padding: '6px 10px' }} />
+                                                            <button type="button" onClick={() => handleEditComment(reply.id)} className="bw-btn bw-btn-primary" style={{ padding: '4px 10px', fontSize: '12px' }}>저장</button>
+                                                            <button type="button" onClick={() => { setEditingCommentId(null); setEditCommentText(''); }} className="bw-btn bw-btn-neutral" style={{ padding: '4px 10px', fontSize: '12px' }}>취소</button>
+                                                        </div>
+                                                    ) : (
+                                                        <p style={{ margin: '0 0 8px 0', fontSize: '14px', lineHeight: 1.6 }}>{reply.content}</p>
+                                                    )}
+                                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                                        {canManageReply && (
+                                                            <>
+                                                                <button onClick={() => { setEditingCommentId(reply.id); setEditCommentText(reply.content); }} className="bw-btn bw-btn-neutral" style={{ padding: '4px 10px', fontSize: '11px' }}>수정</button>
+                                                                <button onClick={() => handleDeleteComment(reply.id)} className="bw-btn" style={{ padding: '4px 10px', fontSize: '11px', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>삭제</button>
+                                                            </>
+                                                        )}
+                                                        {token && (
+                                                            <button onClick={() => setReportModal({ targetType: 'COMMENT', targetId: reply.id, label: `답글: ${reply.content.slice(0, 30)}` })} className="bw-btn bw-btn-neutral" style={{ padding: '4px 10px', fontSize: '11px', color: '#f59e0b' }}>신고</button>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                            ))}
+                                            );})}
                                         </div>
-                                    ))}
+                                    );})}
                                 </div>
                             </div>
                         </div>
@@ -1009,6 +1324,84 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                         </div>
                     )}
 
+                    {currentView === 'admin' && currentUser?.role === 'ADMIN' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 800 }}>⚙️ 커뮤니티 신고 · 회원 관리</h2>
+                                <button onClick={() => setCurrentView('list')} className="bw-btn bw-btn-neutral">⬅️ 목록으로</button>
+                            </div>
+                            <div style={{ display: 'flex', gap: '10px' }}>
+                                <button onClick={() => setAdminSubTab('reports')} className={`bw-tab ${adminSubTab === 'reports' ? 'active' : ''}`}>🚨 신고 내역 ({adminReports.length})</button>
+                                <button onClick={() => setAdminSubTab('users')} className={`bw-tab ${adminSubTab === 'users' ? 'active' : ''}`}>👥 회원 정지 관리 ({adminUsers.length})</button>
+                            </div>
+
+                            {adminSubTab === 'reports' && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                    {adminReports.length === 0 ? (
+                                        <div style={{ padding: '60px', textAlign: 'center', borderRadius: '16px', backgroundColor: 'var(--bw-bg-card)', color: 'var(--bw-text-secondary)' }}>접수된 신고가 없습니다.</div>
+                                    ) : (
+                                        adminReports.map((r) => (
+                                            <div key={r.id} style={{ padding: '20px', borderRadius: '16px', border: '1px solid var(--bw-border-color)', backgroundColor: 'var(--bw-bg-card)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                                                <div style={{ flex: 1 }}>
+                                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px' }}>
+                                                        <span style={{ padding: '2px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, backgroundColor: r.status === 'PENDING' ? 'rgba(245,158,11,0.15)' : r.status === 'RESOLVED' ? 'rgba(34,197,94,0.15)' : 'rgba(148,163,184,0.2)', color: r.status === 'PENDING' ? '#d97706' : r.status === 'RESOLVED' ? '#16a34a' : '#64748b' }}>{r.status}</span>
+                                                        <span style={{ fontWeight: 700, color: '#ef4444' }}>[{r.reason}]</span>
+                                                        <span style={{ fontWeight: 600 }}>{r.preview}</span>
+                                                    </div>
+                                                    {r.detail && <div style={{ fontSize: '13px', color: 'var(--bw-text-secondary)', marginBottom: '4px' }}>사유 상세: {r.detail}</div>}
+                                                    <div style={{ fontSize: '12px', color: 'var(--bw-text-secondary)' }}>
+                                                        신고자: {r.reporter?.nickname || '알수없음'} | 대상 회원: {r.targetUser ? `${r.targetUser.nickname} (${r.targetUser.isBanned ? '정지됨' : '정상'})` : '삭제됨'}
+                                                    </div>
+                                                </div>
+                                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                    {r.status === 'PENDING' && (
+                                                        <>
+                                                            <button onClick={() => handleResolveReport(r.id, 'RESOLVED')} className="bw-btn bw-btn-primary" style={{ padding: '6px 12px', fontSize: '12px' }}>처리완료</button>
+                                                            <button onClick={() => handleResolveReport(r.id, 'DISMISSED')} className="bw-btn bw-btn-neutral" style={{ padding: '6px 12px', fontSize: '12px' }}>기각</button>
+                                                        </>
+                                                    )}
+                                                    {r.targetUser && (
+                                                        <button
+                                                            onClick={() => handleToggleUserBan(String(r.targetUser.id), !r.targetUser.isBanned)}
+                                                            className="bw-btn"
+                                                            style={{ padding: '6px 12px', fontSize: '12px', backgroundColor: r.targetUser.isBanned ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)', color: r.targetUser.isBanned ? '#16a34a' : '#ef4444' }}
+                                                        >
+                                                            {r.targetUser.isBanned ? '정지 해제' : '회원 정지'}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            )}
+
+                            {adminSubTab === 'users' && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                    {adminUsers.map((u) => (
+                                        <div key={u.id} style={{ padding: '16px 20px', borderRadius: '14px', border: '1px solid var(--bw-border-color)', backgroundColor: 'var(--bw-bg-card)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <div>
+                                                <span style={{ fontWeight: 700, marginRight: '8px' }}>{u.nickname}</span>
+                                                <span style={{ fontSize: '13px', color: 'var(--bw-text-secondary)', marginRight: '8px' }}>({u.email})</span>
+                                                {u.role === 'ADMIN' && <span style={{ fontSize: '11px', color: '#3b82f6', fontWeight: 700 }}>ADMIN</span>}
+                                                {u.isBanned && <span style={{ fontSize: '11px', color: '#ef4444', fontWeight: 700, marginLeft: '6px' }}>⛔ 정지됨</span>}
+                                            </div>
+                                            {u.role !== 'ADMIN' && (
+                                                <button
+                                                    onClick={() => handleToggleUserBan(String(u.id), !u.isBanned)}
+                                                    className="bw-btn"
+                                                    style={{ padding: '6px 14px', fontSize: '12px', backgroundColor: u.isBanned ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)', color: u.isBanned ? '#16a34a' : '#ef4444' }}
+                                                >
+                                                    {u.isBanned ? '정지 해제' : '정지'}
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {currentView === 'auth' && (
                         <div style={{ maxWidth: '440px', margin: '60px auto 0 auto', width: '100%' }}>
                             <button onClick={() => setCurrentView('list')} className="bw-btn bw-btn-neutral" style={{ marginBottom: '16px' }}>⬅️ 이전으로</button>
@@ -1016,8 +1409,14 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                                 <h2 style={{ textAlign: 'center', fontSize: '24px', fontWeight: 800, marginBottom: '32px' }}>{getTranslation(lang, 'title')} 시작하기</h2>
 
                                 <div className="bw-google-auth-wrapper" style={{ marginBottom: '24px' }}>
-                                    <button onClick={handleMockGoogleLogin} className="bw-google-btn">
-                                        <span style={{ fontSize: '20px' }}>G</span> {getTranslation(lang, 'googleLogin')}
+                                    <button
+                                        type="button"
+                                        disabled
+                                        title="Google OAuth 연동 준비 중입니다."
+                                        className="bw-google-btn"
+                                        style={{ opacity: 0.55, cursor: 'not-allowed' }}
+                                    >
+                                        <span style={{ fontSize: '20px' }}>G</span> {getTranslation(lang, 'googleLogin')} (준비 중)
                                     </button>
                                 </div>
 
@@ -1078,6 +1477,49 @@ export const BWCommunityWindow: React.FC<BWCommunityWindowProps> = ({ onClose })
                 </div>
             </div>
             
+            {/* [공정 K-2] 신고 접수 모달 */}
+            {reportModal && (
+                <div
+                    onClick={() => setReportModal(null)}
+                    style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 99998 }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ width: '90%', maxWidth: '420px', padding: '28px', borderRadius: '20px', backgroundColor: theme === 'dark' ? '#1e293b' : '#ffffff', color: theme === 'dark' ? '#f8fafc' : '#0f172a', border: '1px solid var(--bw-border-color)', boxShadow: '0 20px 40px rgba(0,0,0,0.4)' }}
+                    >
+                        <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 800 }}>🚨 신고 접수</h3>
+                        <p style={{ margin: '0 0 16px 0', fontSize: '13px', opacity: 0.75 }}>{reportModal.label}</p>
+                        <form onSubmit={handleSubmitReport} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <label style={{ fontSize: '13px', fontWeight: 600 }}>신고 사유</label>
+                            <select
+                                value={reportReason}
+                                onChange={(e) => setReportReason(e.target.value as any)}
+                                className="bw-input"
+                                style={{ width: '100%' }}
+                            >
+                                <option value="욕설">욕설</option>
+                                <option value="스팸">스팸</option>
+                                <option value="사기·피싱">사기·피싱</option>
+                                <option value="개인정보">개인정보</option>
+                                <option value="기타">기타</option>
+                            </select>
+                            <textarea
+                                rows={3}
+                                value={reportDetail}
+                                onChange={(e) => setReportDetail(e.target.value)}
+                                placeholder="추가 설명 (선택 사항)"
+                                className="bw-input"
+                                style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }}
+                            />
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+                                <button type="button" onClick={() => setReportModal(null)} className="bw-btn bw-btn-neutral">취소</button>
+                                <button type="submit" className="bw-btn" style={{ backgroundColor: '#ef4444', color: 'white' }}>신고 접수</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             {/* 고화질 이미지 클릭 줌 라이트박스 오버레이 모달 */}
             {activeZoomImage && (
                 <div 

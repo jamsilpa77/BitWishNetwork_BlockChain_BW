@@ -2,7 +2,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { BWCommunityUser, BWCommunityPost, BWCommunityComment, BWCommunityReaction, BWBannedWord } from '../models/bwCommunityModels';
+import { BWCommunityUser, BWCommunityPost, BWCommunityComment, BWCommunityReaction, BWBannedWord, BWCommunityReport } from '../models/bwCommunityModels';
 import { getJwtSecret } from '../utils/jwtSecret';
 
 const router = express.Router();
@@ -205,11 +205,13 @@ router.post('/auth/login', async (req, res) => {
 // 2. 프리미엄 6대 카테고리 게시판 로직
 // ==============================================
 
-// 게시글 목록 페이징 및 필터링 조회
+// 게시글 목록 페이징 · 필터링 · 검색(?q=) · 정렬(?sort=) · 댓글수 집계 조회
 router.get('/posts', async (req, res) => {
     try {
         const page = parseInt(req.query.page as string) || 1;
         const category = req.query.category as string;
+        const searchQuery = String(req.query.q || '').trim();
+        const sortParam = String(req.query.sort || 'hot').toLowerCase();
         const limit = 20;
         const skip = (page - 1) * limit;
 
@@ -218,17 +220,41 @@ router.get('/posts', async (req, res) => {
             if (category === 'NOTICE') query.isNotice = true;
             else query.category = category.toUpperCase();
         }
+        if (searchQuery) {
+            const escaped = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            query.$or = [
+                { title: { $regex: escaped, $options: 'i' } },
+                { content: { $regex: escaped, $options: 'i' } }
+            ];
+        }
+
+        let sortSpec: Record<string, 1 | -1> = { isNotice: -1, hotScore: -1, createdAt: -1 };
+        if (sortParam === 'latest') sortSpec = { isNotice: -1, createdAt: -1 };
+        else if (sortParam === 'views') sortSpec = { isNotice: -1, views: -1, createdAt: -1 };
+        else if (sortParam === 'likes') sortSpec = { isNotice: -1, likeCount: -1, createdAt: -1 };
 
         const totalPosts = await BWCommunityPost.countDocuments(query);
         const totalPages = Math.ceil(totalPosts / limit) || 1;
 
-        // 핫 스코어 및 최신순 정렬
         const posts = await BWCommunityPost.find(query)
             .populate('authorId', 'nickname')
-            .sort({ isNotice: -1, hotScore: -1, createdAt: -1 })
+            .sort(sortSpec)
             .skip(skip)
             .limit(limit)
             .lean();
+
+        // 게시글별 댓글 수 단일 집계 쿼리
+        const postIds = posts.map((p: any) => p._id);
+        const commentCountsAgg = postIds.length > 0
+            ? await BWCommunityComment.aggregate([
+                { $match: { postId: { $in: postIds } } },
+                { $group: { _id: '$postId', count: { $sum: 1 } } }
+            ])
+            : [];
+        const commentCountMap = new Map<string, number>();
+        commentCountsAgg.forEach((row: any) => {
+            commentCountMap.set(String(row._id), Number(row.count || 0));
+        });
 
         const viewer = parseOptionalCommunityUser(req);
 
@@ -244,6 +270,7 @@ router.get('/posts', async (req, res) => {
             heartCount: post.heartCount,
             funnyCount: post.funnyCount,
             hotScore: post.hotScore,
+            commentCount: commentCountMap.get(String(post._id)) || 0,
             isNotice: post.isNotice,
             images: post.images || [],
             createdAt: post.createdAt,
@@ -506,6 +533,111 @@ router.post('/comments', verifyCommunityAuth, checkBannedWords, async (req: Comm
         });
         await comment.save();
         return res.json({ success: true, data: comment });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// [공정 K-2] 댓글 수정 (작성자 본인 또는 관리자만 허용)
+router.put('/comments/:id', verifyCommunityAuth, checkBannedWords, async (req: CommunityAuthenticatedRequest, res) => {
+    try {
+        const authUserId = req.communityUser!.id;
+        const isAdmin = req.communityUser!.role === 'ADMIN';
+        const { id } = req.params;
+        const { content } = req.body;
+
+        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 댓글 ID입니다.' });
+        if (!content || !String(content).trim()) return res.status(400).json({ error: '댓글 내용을 입력해 주세요.' });
+
+        const comment = await BWCommunityComment.findById(id);
+        if (!comment) return res.status(404).json({ error: '댓글을 찾을 수 없습니다.' });
+
+        if (comment.userId.toString() !== authUserId && !isAdmin) {
+            return res.status(403).json({ error: '본인이 작성한 댓글만 수정할 수 있습니다.' });
+        }
+
+        comment.content = String(content).trim();
+        await comment.save();
+        return res.json({ success: true, data: comment });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// [공정 K-2] 댓글 삭제 (작성자 본인 또는 관리자만 허용, 대댓글 함께 정리)
+router.delete('/comments/:id', verifyCommunityAuth, async (req: CommunityAuthenticatedRequest, res) => {
+    try {
+        const authUserId = req.communityUser!.id;
+        const isAdmin = req.communityUser!.role === 'ADMIN';
+        const { id } = req.params;
+
+        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 댓글 ID입니다.' });
+
+        const comment = await BWCommunityComment.findById(id);
+        if (!comment) return res.status(404).json({ error: '댓글을 찾을 수 없습니다.' });
+
+        if (comment.userId.toString() !== authUserId && !isAdmin) {
+            return res.status(403).json({ error: '본인이 작성한 댓글만 삭제할 수 있습니다.' });
+        }
+
+        await BWCommunityComment.deleteMany({ parentId: comment._id });
+        await BWCommunityComment.findByIdAndDelete(id);
+        return res.json({ success: true, message: '댓글이 삭제되었습니다.' });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// [공정 K-2] 게시글 / 댓글 신고 접수 (로그인 필수)
+const ALLOWED_REPORT_REASONS = ['욕설', '스팸', '사기·피싱', '개인정보', '기타'];
+
+router.post('/reports', verifyCommunityAuth, async (req: CommunityAuthenticatedRequest, res) => {
+    try {
+        const reporterId = req.communityUser!.id;
+        const { targetType, targetId, reason, detail } = req.body;
+        const normalizedType = String(targetType || '').toUpperCase();
+
+        if (!['POST', 'COMMENT'].includes(normalizedType)) {
+            return res.status(400).json({ error: '신고 대상 유형(POST/COMMENT)이 올바르지 않습니다.' });
+        }
+        if (!mongoose.Types.ObjectId.isValid(String(targetId || ''))) {
+            return res.status(400).json({ error: '유효하지 않은 신고 대상 ID입니다.' });
+        }
+        if (!ALLOWED_REPORT_REASONS.includes(String(reason || ''))) {
+            return res.status(400).json({ error: '신고 사유는 욕설/스팸/사기·피싱/개인정보/기타 중 하나여야 합니다.' });
+        }
+
+        let postId: mongoose.Types.ObjectId;
+        if (normalizedType === 'POST') {
+            const post = await BWCommunityPost.findById(targetId).select('_id').lean();
+            if (!post) return res.status(404).json({ error: '신고 대상 게시글을 찾을 수 없습니다.' });
+            postId = (post as any)._id;
+        } else {
+            const comment = await BWCommunityComment.findById(targetId).select('postId').lean();
+            if (!comment) return res.status(404).json({ error: '신고 대상 댓글을 찾을 수 없습니다.' });
+            postId = (comment as any).postId;
+        }
+
+        const existing = await BWCommunityReport.findOne({
+            targetType: normalizedType,
+            targetId: new mongoose.Types.ObjectId(targetId),
+            reporterId: new mongoose.Types.ObjectId(reporterId)
+        });
+        if (existing) {
+            return res.status(409).json({ error: '이미 신고 접수된 항목입니다.' });
+        }
+
+        const report = new BWCommunityReport({
+            targetType: normalizedType,
+            targetId: new mongoose.Types.ObjectId(targetId),
+            postId,
+            reporterId: new mongoose.Types.ObjectId(reporterId),
+            reason: String(reason),
+            detail: String(detail || '').trim().slice(0, 500)
+        });
+        await report.save();
+
+        return res.status(201).json({ success: true, data: report, message: '신고가 정상적으로 접수되었습니다.' });
     } catch (err: any) {
         return res.status(500).json({ error: err.message });
     }
@@ -817,6 +949,166 @@ router.post('/admin/notices/delete-multiple', verifyCommunityAdmin, async (req, 
         const result = await BWCommunityPost.deleteMany({ _id: { $in: objectIds }, isNotice: true });
 
         return res.json({ success: true, message: `${result.deletedCount}개의 공지사항이 삭제되었습니다.` });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// ==============================================
+// 7. [공정 K-2] 관리자 신고 처리 & 회원 정지/해제 API
+// ==============================================
+
+// 신고 목록 조회 (관리자 전용)
+router.get('/admin/reports', verifyCommunityAdmin, async (req, res) => {
+    try {
+        const statusFilter = String(req.query.status || '').toUpperCase();
+        const query: any = {};
+        if (['PENDING', 'RESOLVED', 'DISMISSED'].includes(statusFilter)) {
+            query.status = statusFilter;
+        }
+
+        const reports = await BWCommunityReport.find(query)
+            .populate('reporterId', 'nickname email')
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean();
+
+        const enriched = await Promise.all(reports.map(async (r: any) => {
+            let preview = '';
+            let targetUser: any = null;
+            if (r.targetType === 'POST') {
+                const post = await BWCommunityPost.findById(r.targetId)
+                    .populate('authorId', 'nickname email isBanned')
+                    .select('title content authorId')
+                    .lean() as any;
+                if (post) {
+                    preview = `[글] ${post.title}`;
+                    if (post.authorId) {
+                        targetUser = {
+                            id: post.authorId._id,
+                            nickname: post.authorId.nickname,
+                            email: post.authorId.email,
+                            isBanned: Boolean(post.authorId.isBanned)
+                        };
+                    }
+                } else {
+                    preview = '[삭제된 게시글]';
+                }
+            } else {
+                const comment = await BWCommunityComment.findById(r.targetId)
+                    .populate('userId', 'nickname email isBanned')
+                    .select('content userId')
+                    .lean() as any;
+                if (comment) {
+                    preview = `[댓글] ${String(comment.content || '').slice(0, 80)}`;
+                    if (comment.userId) {
+                        targetUser = {
+                            id: comment.userId._id,
+                            nickname: comment.userId.nickname,
+                            email: comment.userId.email,
+                            isBanned: Boolean(comment.userId.isBanned)
+                        };
+                    }
+                } else {
+                    preview = '[삭제된 댓글]';
+                }
+            }
+
+            return {
+                id: r._id,
+                targetType: r.targetType,
+                targetId: r.targetId,
+                postId: r.postId,
+                reason: r.reason,
+                detail: r.detail,
+                status: r.status,
+                preview,
+                targetUser,
+                reporter: r.reporterId ? { id: r.reporterId._id, nickname: r.reporterId.nickname, email: r.reporterId.email } : null,
+                createdAt: r.createdAt,
+                resolvedAt: r.resolvedAt
+            };
+        }));
+
+        return res.json({ success: true, data: enriched });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// 신고 상태 처리 (관리자 전용: RESOLVED | DISMISSED)
+router.patch('/admin/reports/:id', verifyCommunityAdmin, async (req: CommunityAuthenticatedRequest, res) => {
+    try {
+        const { id } = req.params;
+        const nextStatus = String(req.body?.status || '').toUpperCase();
+        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 신고 ID입니다.' });
+        if (!['PENDING', 'RESOLVED', 'DISMISSED'].includes(nextStatus)) {
+            return res.status(400).json({ error: '상태 값이 올바르지 않습니다.' });
+        }
+
+        const updated = await BWCommunityReport.findByIdAndUpdate(
+            id,
+            {
+                status: nextStatus,
+                resolvedBy: req.communityUser?.id ? new mongoose.Types.ObjectId(req.communityUser.id) : null,
+                resolvedAt: nextStatus === 'PENDING' ? null : new Date()
+            },
+            { new: true }
+        );
+        if (!updated) return res.status(404).json({ error: '신고 내역을 찾을 수 없습니다.' });
+
+        return res.json({ success: true, data: updated });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// 커뮤니티 회원 목록 조회 (관리자 전용)
+router.get('/admin/users', verifyCommunityAdmin, async (_req, res) => {
+    try {
+        const users = await BWCommunityUser.find({})
+            .select('email nickname role isBanned createdAt')
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean();
+        return res.json({
+            success: true,
+            data: users.map((u: any) => ({
+                id: u._id,
+                email: u.email,
+                nickname: u.nickname,
+                role: u.role,
+                isBanned: Boolean(u.isBanned),
+                createdAt: u.createdAt
+            }))
+        });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// 회원 정지(isBanned: true) / 해제 토글 API (관리자 전용)
+router.post('/admin/user/ban', verifyCommunityAdmin, async (req, res) => {
+    try {
+        const { userId, isBanned } = req.body;
+        if (!mongoose.Types.ObjectId.isValid(String(userId || ''))) {
+            return res.status(400).json({ error: '유효한 회원 ID가 필요합니다.' });
+        }
+
+        const user = await BWCommunityUser.findById(userId);
+        if (!user) return res.status(404).json({ error: '회원을 찾을 수 없습니다.' });
+        if (user.role === 'ADMIN') {
+            return res.status(403).json({ error: '관리자 계정은 정지할 수 없습니다.' });
+        }
+
+        user.isBanned = typeof isBanned === 'boolean' ? isBanned : !user.isBanned;
+        await user.save();
+
+        return res.json({
+            success: true,
+            data: { id: user._id, email: user.email, nickname: user.nickname, isBanned: user.isBanned },
+            message: user.isBanned ? '회원이 정지되었습니다.' : '회원 정지가 해제되었습니다.'
+        });
     } catch (err: any) {
         return res.status(500).json({ error: err.message });
     }
