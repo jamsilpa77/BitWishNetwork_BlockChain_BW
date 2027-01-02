@@ -563,41 +563,85 @@
   color: #94A3B8;
 }
 
-/* 라이트박스 */
-.image-lightbox-overlay {
+/* [공정 U-2] 다중 독립 드래그 이미지 윈도우 */
+.floating-img-window {
   position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0, 0, 0, 0.9);
-  z-index: 10000;
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100vh - 100px);
+  background: rgba(15, 23, 42, 0.97);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 14px;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #F8FAFC;
+}
+
+.floating-img-window.dragging {
+  user-select: none;
+  border-color: rgba(96, 165, 250, 0.8);
+  box-shadow: 0 28px 60px rgba(0, 0, 0, 0.92);
+}
+
+.floating-img-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: linear-gradient(135deg, rgba(30, 41, 59, 0.98), rgba(15, 23, 42, 0.98));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: grab;
+  user-select: none;
+}
+
+.floating-img-header.dragging {
+  cursor: grabbing;
+}
+
+.floating-img-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #E2E8F0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-img-close-btn {
+  background: rgba(239, 68, 68, 0.2);
+  color: #FCA5A5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.floating-img-close-btn:hover {
+  background: #DC2626;
+  color: #FFFFFF;
+}
+
+.floating-img-body {
+  padding: 12px;
+  background: #020617;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  overflow: auto;
+  max-height: calc(100vh - 160px);
 }
 
-.image-lightbox-card {
-  position: relative;
-  max-width: 90vw;
-  max-height: 90vh;
-}
-
-.image-lightbox-card img {
-  max-width: 90vw;
-  max-height: 90vh;
+.floating-img-body img {
+  max-width: 100%;
+  max-height: calc(100vh - 190px);
   object-fit: contain;
-  border-radius: 8px;
-}
-
-.lightbox-close-btn {
-  position: absolute;
-  top: -40px;
-  right: 0;
-  background: rgba(255, 255, 255, 0.2);
-  color: #FFF;
-  border: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  font-size: 16px;
-  cursor: pointer;
+  border-radius: 6px;
+  display: block;
 }

@@ -35,6 +35,15 @@ export interface PartnerApplicationData {
   updatedAt: string;
 }
 
+interface FloatingImageWindow {
+  id: string;
+  title: string;
+  src: string;
+  x: number;
+  y: number;
+  zIndex: number;
+}
+
 export const PartnerManager: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'PENDING' | 'HOLD' | 'APPROVED' | 'REJECTED'>('ALL');
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({ ALL: 0, PENDING: 0, HOLD: 0, APPROVED: 0, REJECTED: 0 });
@@ -51,8 +60,10 @@ export const PartnerManager: React.FC = () => {
   const [adminNoteInput, setAdminNoteInput] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
-  // 이미지 크게 보기 라이트박스 팝업 상태
-  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  // [공정 U-2] 다중 독립 드래그 이미지 윈도우 상태 (기존 단일 previewImageUrl 대체)
+  const [openImageWindows, setOpenImageWindows] = useState<FloatingImageWindow[]>([]);
+  const [draggingImageId, setDraggingImageId] = useState<string | null>(null);
+  const imageDragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   // [공정 U-1] 상세 모달 Portal 드래그 & 동적 z-index 상태
   const nextZIndexRef = useRef<number>(3000);
@@ -61,6 +72,93 @@ export const PartnerManager: React.FC = () => {
   const [isDraggingDetail, setIsDraggingDetail] = useState<boolean>(false);
   const detailDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const detailModalRef = useRef<HTMLDivElement | null>(null);
+
+  const closeDetailModal = useCallback(() => {
+    setIsDetailModalOpen(false);
+    setOpenImageWindows([]);
+  }, []);
+
+  const openImageWindow = useCallback((id: string, title: string, src: string) => {
+    if (!src) return;
+    nextZIndexRef.current += 1;
+    const z = nextZIndexRef.current;
+
+    setOpenImageWindows((prev) => {
+      const existing = prev.find((w) => w.id === id);
+      if (existing) {
+        return prev.map((w) => (w.id === id ? { ...w, zIndex: z } : w));
+      }
+      const winW = Math.min(540, window.innerWidth - 40);
+      const offset = (prev.length % 7) * 32;
+      const baseLeft = prev.length % 2 === 0
+        ? Math.max(24, 40 + offset)
+        : Math.max(24, window.innerWidth - winW - 40 - offset);
+      const baseTop = Math.max(120, Math.min(150 + offset, window.innerHeight - 260));
+      return [
+        ...prev,
+        { id, title, src, x: baseLeft, y: baseTop, zIndex: z }
+      ];
+    });
+  }, []);
+
+  const bringImageToFront = useCallback((id: string) => {
+    nextZIndexRef.current += 1;
+    const z = nextZIndexRef.current;
+    setOpenImageWindows((prev) => prev.map((w) => (w.id === id ? { ...w, zIndex: z } : w)));
+  }, []);
+
+  const closeImageWindow = useCallback((id: string) => {
+    setOpenImageWindows((prev) => prev.filter((w) => w.id !== id));
+  }, []);
+
+  const handleImageHeaderMouseDown = (e: React.MouseEvent<HTMLDivElement>, win: FloatingImageWindow) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    bringImageToFront(win.id);
+    setDraggingImageId(win.id);
+    imageDragRef.current = {
+      id: win.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: win.x,
+      origY: win.y
+    };
+  };
+
+  useEffect(() => {
+    if (!draggingImageId) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!imageDragRef.current) return;
+      const { id, startX, startY, origX, origY } = imageDragRef.current;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const winW = Math.min(540, window.innerWidth - 40);
+      const minX = -winW + 140;
+      const maxX = window.innerWidth - 140;
+      const minY = 0;
+      const maxY = window.innerHeight - 52;
+
+      const nextX = Math.max(minX, Math.min(maxX, origX + dx));
+      const nextY = Math.max(minY, Math.min(maxY, origY + dy));
+      setOpenImageWindows((prev) =>
+        prev.map((w) => (w.id === id ? { ...w, x: nextX, y: nextY } : w))
+      );
+    };
+
+    const handleMouseUp = () => {
+      setDraggingImageId(null);
+      imageDragRef.current = null;
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [draggingImageId]);
 
   const bringDetailToFront = useCallback(() => {
     nextZIndexRef.current += 1;
@@ -204,6 +302,7 @@ export const PartnerManager: React.FC = () => {
       if (data.success) {
         alert(`✅ 가맹점 승인이 완료되었습니다!\n\n- 승인 보너스 3 BW가 지급되었습니다.\n- 해당 지갑 채굴률이 +30% 가산되었습니다.`);
         setIsDetailModalOpen(false);
+        setOpenImageWindows([]);
         fetchApplications();
       } else {
         alert(`승인 처리 실패: ${data.message}`);
@@ -245,6 +344,7 @@ export const PartnerManager: React.FC = () => {
       if (data.success) {
         alert(`⏸️ 가맹점 신청이 보류(HOLD) 처리되었습니다.`);
         setIsDetailModalOpen(false);
+        setOpenImageWindows([]);
         fetchApplications();
       } else {
         alert(`보류 처리 실패: ${data.message}`);
@@ -286,6 +386,7 @@ export const PartnerManager: React.FC = () => {
       if (data.success) {
         alert(`❌ 가맹점 신청이 반려 처리되었습니다.`);
         setIsDetailModalOpen(false);
+        setOpenImageWindows([]);
         fetchApplications();
       } else {
         alert(`반려 처리 실패: ${data.message}`);
@@ -485,7 +586,7 @@ export const PartnerManager: React.FC = () => {
               </div>
               <button
                 className="modal-close-btn"
-                onClick={() => setIsDetailModalOpen(false)}
+                onClick={closeDetailModal}
               >
                 ✕
               </button>
@@ -517,9 +618,9 @@ export const PartnerManager: React.FC = () => {
                 <h4>📄 사업자등록증 첨부 이미지</h4>
                 <div className="single-doc-viewer">
                   {selectedApp.businessRegImage ? (
-                    <div className="doc-image-box" onClick={() => setPreviewImageUrl(selectedApp.businessRegImage)}>
+                    <div className="doc-image-box" onClick={() => openImageWindow('biz', '📄 사업자등록증', selectedApp.businessRegImage)}>
                       <img src={selectedApp.businessRegImage} alt="사업자등록증" />
-                      <span className="zoom-hint">🔍 클릭하여 크게 보기</span>
+                      <span className="zoom-hint">🔍 클릭하여 독립 창으로 보기</span>
                     </div>
                   ) : (
                     <div className="no-image-box">첨부된 사업자등록증이 없습니다.</div>
@@ -535,7 +636,7 @@ export const PartnerManager: React.FC = () => {
                   {/* ① 입구 전면/간판 */}
                   <div className="gallery-card">
                     <span className="gallery-tag">① 입구 전면 / 간판</span>
-                    <div className="gallery-img-box" onClick={() => selectedApp.photoEntrance && setPreviewImageUrl(selectedApp.photoEntrance)}>
+                    <div className="gallery-img-box" onClick={() => selectedApp.photoEntrance && openImageWindow('entrance', '① 입구 전면 / 간판', selectedApp.photoEntrance)}>
                       {selectedApp.photoEntrance ? (
                         <img src={selectedApp.photoEntrance} alt="입구 전면" />
                       ) : (
@@ -547,7 +648,7 @@ export const PartnerManager: React.FC = () => {
                   {/* ② 카운터 */}
                   <div className="gallery-card">
                     <span className="gallery-tag">② 카운터</span>
-                    <div className="gallery-img-box" onClick={() => selectedApp.photoCounter && setPreviewImageUrl(selectedApp.photoCounter)}>
+                    <div className="gallery-img-box" onClick={() => selectedApp.photoCounter && openImageWindow('counter', '② 카운터', selectedApp.photoCounter)}>
                       {selectedApp.photoCounter ? (
                         <img src={selectedApp.photoCounter} alt="카운터" />
                       ) : (
@@ -559,7 +660,7 @@ export const PartnerManager: React.FC = () => {
                   {/* ③ 매장 홀 */}
                   <div className="gallery-card">
                     <span className="gallery-tag">③ 매장 홀</span>
-                    <div className="gallery-img-box" onClick={() => selectedApp.photoHall && setPreviewImageUrl(selectedApp.photoHall)}>
+                    <div className="gallery-img-box" onClick={() => selectedApp.photoHall && openImageWindow('hall', '③ 매장 홀', selectedApp.photoHall)}>
                       {selectedApp.photoHall ? (
                         <img src={selectedApp.photoHall} alt="매장 홀" />
                       ) : (
@@ -571,7 +672,7 @@ export const PartnerManager: React.FC = () => {
                   {/* ④ 주방 */}
                   <div className="gallery-card">
                     <span className="gallery-tag">④ 주방</span>
-                    <div className="gallery-img-box" onClick={() => selectedApp.photoKitchen && setPreviewImageUrl(selectedApp.photoKitchen)}>
+                    <div className="gallery-img-box" onClick={() => selectedApp.photoKitchen && openImageWindow('kitchen', '④ 주방', selectedApp.photoKitchen)}>
                       {selectedApp.photoKitchen ? (
                         <img src={selectedApp.photoKitchen} alt="주방" />
                       ) : (
@@ -583,7 +684,7 @@ export const PartnerManager: React.FC = () => {
                   {/* ⑤ 추가 사진 */}
                   <div className="gallery-card">
                     <span className="gallery-tag">⑤ 추가 사진</span>
-                    <div className="gallery-img-box" onClick={() => selectedApp.photoExtra && setPreviewImageUrl(selectedApp.photoExtra)}>
+                    <div className="gallery-img-box" onClick={() => selectedApp.photoExtra && openImageWindow('extra', '⑤ 추가 사진', selectedApp.photoExtra)}>
                       {selectedApp.photoExtra ? (
                         <img src={selectedApp.photoExtra} alt="추가 사진" />
                       ) : (
@@ -600,7 +701,7 @@ export const PartnerManager: React.FC = () => {
                 <h4>🪪 대표자 신분증 (클라이언트 마스킹 완료본)</h4>
                 <div className="id-card-viewer-box">
                   {selectedApp.idCardMasked ? (
-                    <div className="id-masked-img-box" onClick={() => setPreviewImageUrl(selectedApp.idCardMasked)}>
+                    <div className="id-masked-img-box" onClick={() => openImageWindow('idcard', '🪪 대표자 신분증 (마스킹 완료)', selectedApp.idCardMasked)}>
                       <img src={selectedApp.idCardMasked} alt="마스킹 신분증" />
                       <div className="privacy-secure-tag">🔒 주민등록번호 뒷자리 & 상세 주소 자동 마스킹 완료 (서버 원본 미저장)</div>
                     </div>
@@ -630,7 +731,7 @@ export const PartnerManager: React.FC = () => {
               <button
                 type="button"
                 className="btn-modal-close"
-                onClick={() => setIsDetailModalOpen(false)}
+                onClick={closeDetailModal}
                 disabled={isProcessing}
               >
                 닫기
@@ -678,19 +779,42 @@ export const PartnerManager: React.FC = () => {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* 🖼️ 이미지 확대 라이트박스 팝업 (Portal 탈출 적용) */}
+      {/* 🖼️ [공정 U-2] 다중 독립 드래그 이미지 윈도우 (Portal + 동적 z-index) */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {previewImageUrl && createPortal(
-        <div
-          className="image-lightbox-overlay"
-          style={{ zIndex: Math.max(detailModalZIndex + 10, 4000) }}
-          onClick={() => setPreviewImageUrl(null)}
-        >
-          <div className="image-lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <img src={previewImageUrl} alt="확대 이미지" />
-            <button className="lightbox-close-btn" onClick={() => setPreviewImageUrl(null)}>✕</button>
-          </div>
-        </div>,
+      {openImageWindows.length > 0 && createPortal(
+        <>
+          {openImageWindows.map((win) => (
+            <div
+              key={win.id}
+              className={`floating-img-window ${draggingImageId === win.id ? 'dragging' : ''}`}
+              style={{
+                left: `${win.x}px`,
+                top: `${win.y}px`,
+                zIndex: win.zIndex
+              }}
+              onMouseDown={() => bringImageToFront(win.id)}
+            >
+              <div
+                className={`floating-img-header ${draggingImageId === win.id ? 'dragging' : ''}`}
+                onMouseDown={(e) => handleImageHeaderMouseDown(e, win)}
+                title="상단 바를 잡고 좌/우/상/하 자유롭게 이동하세요"
+              >
+                <span className="floating-img-title">{win.title}</span>
+                <button
+                  type="button"
+                  className="floating-img-close-btn"
+                  onClick={() => closeImageWindow(win.id)}
+                  title="이미지 창 닫기"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="floating-img-body">
+                <img src={win.src} alt={win.title} draggable={false} />
+              </div>
+            </div>
+          ))}
+        </>,
         document.body
       )}
 
