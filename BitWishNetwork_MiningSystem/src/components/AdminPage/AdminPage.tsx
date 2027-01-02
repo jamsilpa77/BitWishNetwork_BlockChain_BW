@@ -17,6 +17,7 @@ import { PartnerManager } from './PartnerManager';
 import HalvingManager from './HalvingManager';
 import ExtensionPolicyManager from './ExtensionPolicyManager';
 import TreasuryManager from './TreasuryManager';
+import CommunityAdminPanel from './CommunityAdminPanel';
 
 const AdminPage: React.FC = () => {
     // --- [플랫폼 및 전광판 제어용 신규 상태 변수] ---
@@ -398,9 +399,11 @@ const AdminPage: React.FC = () => {
     const [editingNoticeId, setEditingNoticeId] = useState<string | null>(null);
     const [selectedNoticeIds, setSelectedNoticeIds] = useState<string[]>([]);
 
-    // 금칙어 상태
+    // 금칙어 상태 ([공정 S-4] BLOCK/SHADOW 처리 방식 및 분류 확장)
     const [bannedWordsList, setBannedWordsList] = useState<any[]>([]);
     const [newBannedWord, setNewBannedWord] = useState('');
+    const [newBannedAction, setNewBannedAction] = useState<'BLOCK' | 'SHADOW'>('BLOCK');
+    const [newBannedCategory, setNewBannedCategory] = useState<'욕설' | '비방' | '정치·갈등' | '성적발언' | '사기·스팸' | '기타'>('기타');
     const [bannedWordLoading, setBannedWordLoading] = useState(false);
 
     // 통합 어드민 로그인 핸들러 (커뮤니티 어드민 인증 연동)
@@ -653,7 +656,11 @@ const AdminPage: React.FC = () => {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${communityToken}`
                 },
-                body: JSON.stringify({ word: newBannedWord.trim() })
+                body: JSON.stringify({
+                    word: newBannedWord.trim(),
+                    action: newBannedAction,
+                    category: newBannedCategory
+                })
             });
             const data = await res.json();
             if (data.success) {
@@ -2067,14 +2074,10 @@ const AdminPage: React.FC = () => {
                 )}
 
                 {activeTab === 'communityAdmin' && (
-                    <div className="admin-panel animate-fade-in">
-                        <h2>💬 BW 커뮤니티 통합 관리도구</h2>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                            <div>
-                                <span>접속 계정: <strong>{communityUser?.nickname} ({communityUser?.email})</strong></span>
-                            </div>
-                        </div>
-
+                    <CommunityAdminPanel
+                        token={communityToken}
+                        communityUser={communityUser}
+                        noticeAndBannedSlot={
                         <div className="admin-system-grid" style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '20px' }}>
                             {/* 공지 관리 섹션 */}
                             <div className="admin-system-card">
@@ -2228,17 +2231,43 @@ const AdminPage: React.FC = () => {
                                     여기에 등록된 단어는 커뮤니티 내 모든 게시글 및 댓글 작성 시 즉각 필터링되어 차단 처리됩니다.
                                 </p>
 
-                                <form onSubmit={handleAddBannedWord} style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
-                                    <input
-                                        type="text"
-                                        value={newBannedWord}
-                                        onChange={e => setNewBannedWord(e.target.value)}
-                                        placeholder="추가할 금칙어 입력"
-                                        required
-                                        className="admin-input"
-                                        style={{ flex: 1 }}
-                                    />
-                                    <button type="submit" className="admin-button primary" style={{ padding: '10px 20px' }}>추가</button>
+                                <form onSubmit={handleAddBannedWord} style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
+                                    <div style={{ display: 'flex', gap: '8px' }}>
+                                        <select
+                                            value={newBannedAction}
+                                            onChange={e => setNewBannedAction(e.target.value as 'BLOCK' | 'SHADOW')}
+                                            className="admin-input"
+                                            style={{ flex: 1 }}
+                                        >
+                                            <option value="BLOCK">즉시 차단 (BLOCK)</option>
+                                            <option value="SHADOW">섀도우 숨김 (SHADOW)</option>
+                                        </select>
+                                        <select
+                                            value={newBannedCategory}
+                                            onChange={e => setNewBannedCategory(e.target.value as any)}
+                                            className="admin-input"
+                                            style={{ flex: 1 }}
+                                        >
+                                            <option value="욕설">욕설</option>
+                                            <option value="비방">비방</option>
+                                            <option value="정치·갈등">정치·갈등</option>
+                                            <option value="성적발언">성적발언</option>
+                                            <option value="사기·스팸">사기·스팸</option>
+                                            <option value="기타">기타</option>
+                                        </select>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '8px' }}>
+                                        <input
+                                            type="text"
+                                            value={newBannedWord}
+                                            onChange={e => setNewBannedWord(e.target.value)}
+                                            placeholder="추가할 금칙어/키워드 입력"
+                                            required
+                                            className="admin-input"
+                                            style={{ flex: 1 }}
+                                        />
+                                        <button type="submit" className="admin-button primary" style={{ padding: '10px 20px' }}>추가</button>
+                                    </div>
                                 </form>
 
                                 <h4>등록된 금칙어 ({bannedWordsList.length}개) {bannedWordLoading && <span style={{ fontSize: '12px', color: '#64748b' }}>(로딩중...)</span>}</h4>
@@ -2246,18 +2275,36 @@ const AdminPage: React.FC = () => {
                                 <div style={{ background: '#f8fafc', borderRadius: '12px', padding: '15px', minHeight: '200px', maxHeight: '400px', overflowY: 'auto', border: '1px solid #e2e8f0' }}>
                                     {bannedWordsList.length > 0 ? (
                                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                                            {bannedWordsList.map(bw => (
-                                                <div key={bw._id} style={{ display: 'flex', alignItems: 'center', background: '#fee2e2', color: '#991b1b', padding: '6px 12px', borderRadius: '20px', fontSize: '13px', border: '1px solid #fca5a5' }}>
-                                                    <strong>{bw.word}</strong>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteBannedWord(bw._id)}
-                                                        style={{ border: 'none', background: 'transparent', color: '#b91c1c', marginLeft: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
+                                            {bannedWordsList.map(bw => {
+                                                const isShadow = String(bw.action || 'BLOCK').toUpperCase() === 'SHADOW';
+                                                return (
+                                                    <div
+                                                        key={bw._id}
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            background: isShadow ? '#fef3c7' : '#fee2e2',
+                                                            color: isShadow ? '#92400e' : '#991b1b',
+                                                            padding: '6px 12px',
+                                                            borderRadius: '20px',
+                                                            fontSize: '12px',
+                                                            border: `1px solid ${isShadow ? '#fcd34d' : '#fca5a5'}`
+                                                        }}
                                                     >
-                                                        ×
-                                                    </button>
-                                                </div>
-                                            ))}
+                                                        <span style={{ fontSize: '10px', fontWeight: 700, marginRight: '6px' }}>
+                                                            [{isShadow ? 'SHADOW' : 'BLOCK'}·{bw.category || '기타'}]
+                                                        </span>
+                                                        <strong>{bw.word}</strong>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleDeleteBannedWord(bw._id)}
+                                                            style={{ border: 'none', background: 'transparent', color: isShadow ? '#b45309' : '#b91c1c', marginLeft: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
+                                                        >
+                                                            ×
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
                                         </div>
                                     ) : (
                                         <div className="no-data-message" style={{ padding: '30px', color: '#64748b' }}>등록된 금칙어가 없습니다.</div>
@@ -2265,7 +2312,8 @@ const AdminPage: React.FC = () => {
                                 </div>
                             </div>
                         </div>
-                    </div>
+                        }
+                    />
                 )}
 
                 {activeTab === 'partner' && (

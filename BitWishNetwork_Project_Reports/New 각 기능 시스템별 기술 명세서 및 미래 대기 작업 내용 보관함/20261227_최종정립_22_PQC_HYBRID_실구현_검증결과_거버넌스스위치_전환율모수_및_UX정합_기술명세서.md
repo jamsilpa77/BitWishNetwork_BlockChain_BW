@@ -188,3 +188,16 @@ flowchart TB
 3. **`sig_policy` 기본값**: 현재 `STAGE1_ECDSA` / `newWalletRequireHybrid: false`로 대기 중이며, 운영 전환 시점에 관리자가 `POST /api/admin/security/sig-policy`로 활성화합니다.
 4. **인프라 이행 (`A-3`)**: `NODE_ENV=production`, `MONGODB_URI`, 3노드 Replica Set, HTTPS TLS 1.3(`X25519MLKEM768`), `MAX_WALLETS_PER_IP` 10→3 원복, Redis 이전(수평 확장 시)은 실서버 배포 시점에 `실서버_배포_환경변수_보안헤더_프록시_및_인프라_최종점검_표준_지침서.md`에 따라 이행합니다.
 5. **증명 JSON 용량 최적화(향후 권장)**: 5노드 Hex JSON 전체 전송 시 `54,941 bytes`가 발생하므로, 장기 확장 시 공개키를 노드 로스터에 1회만 보관하고 응답에는 `Base64` 서명 + `32B witnessDigest`만 싣는 경량화를 권장합니다.
+
+---
+
+## 🔄 [2027-01-02 개정 · 공정 `S-2`] 지갑 만들기 · 송금하기(`2차 비밀번호 재발급`) 양자내성 `HYBRID` 안내 4개국어 보강 (`20270102_b`)
+
+> **비개발자 한 줄 요약**: 지갑을 새로 만들 때와 2차 비밀번호를 재발급받을 때 *"내 지갑이 양자내성 이중 보안으로 보호되는지"*, *"비밀번호를 바꿔도 보안이 풀리지 않는지"*를 **한국어·영어·일본어·중국어 4개국어**로 정확하게 안내합니다. *(서명·복호화·재발급 로직 변경 `0줄`)*
+
+| 수정 파일 | 화면 위치 | 핵심 안내 내용 *(사실 기반, 과장 표현 배제)* |
+|---|---|---|
+| [CreateWalletModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/CreateWalletModal/CreateWalletModal.tsx#L264-L280) | `지갑 만들기 → 2차 비밀번호 필수 설정` | 신규 `HYBRID` 지갑은 기존 서명(`ECDSA`) + 양자내성 서명(`ML-DSA-65`) 이중 보안으로 보호됨. 기존 구형 지갑은 **`나의 지갑 → 설정`** 탭에서 언제든 업그레이드 가능 |
+| [TransferModal.tsx](file:///c:/BitWishNetwork_BlockChainMainnet/BitWishNetwork_MiningSystem/src/components/MyWalletModal/TransferModal.tsx#L1510-L1526) | `송금하기 → 2차 비밀번호 재발급 (24단어 인증)` | 2차 비밀번호를 재발급하더라도 지갑 주소(`BW...`)·24단어 니모닉 및 이미 적용된 양자내성(`HYBRID`) 이중 보안 설정은 그대로 유지·보호됨 |
+
+* **검증**: 프론트엔드 `npx tsc --project tsconfig.json --noEmit` 오류 **`0건`**, 기존 암호화/서명 로직 변경 **`0줄`**.
