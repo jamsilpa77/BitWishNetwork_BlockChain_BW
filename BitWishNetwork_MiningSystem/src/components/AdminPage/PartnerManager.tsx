@@ -9,7 +9,8 @@
  * 4. 관리자 승인 (POST /api/partner/admin/approve/:id) 및 반려 (POST /api/partner/admin/reject/:id)
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import './PartnerManager.css';
 
 export interface PartnerApplicationData {
@@ -52,6 +53,72 @@ export const PartnerManager: React.FC = () => {
 
   // 이미지 크게 보기 라이트박스 팝업 상태
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+
+  // [공정 U-1] 상세 모달 Portal 드래그 & 동적 z-index 상태
+  const nextZIndexRef = useRef<number>(3000);
+  const [detailModalZIndex, setDetailModalZIndex] = useState<number>(3000);
+  const [detailModalPos, setDetailModalPos] = useState<{ x: number; y: number }>({ x: 0, y: 150 });
+  const [isDraggingDetail, setIsDraggingDetail] = useState<boolean>(false);
+  const detailDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const detailModalRef = useRef<HTMLDivElement | null>(null);
+
+  const bringDetailToFront = useCallback(() => {
+    nextZIndexRef.current += 1;
+    setDetailModalZIndex(nextZIndexRef.current);
+  }, []);
+
+  const getInitialDetailPos = useCallback(() => {
+    const modalWidth = Math.min(800, window.innerWidth - 32);
+    const x = Math.max(16, Math.round((window.innerWidth - modalWidth) / 2));
+    const y = Math.max(145, Math.min(160, window.innerHeight - 220));
+    return { x, y };
+  }, []);
+
+  const handleDetailHeaderMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    // 닫기 버튼 클릭 시 드래그 시작 방지
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    bringDetailToFront();
+    setIsDraggingDetail(true);
+    detailDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: detailModalPos.x,
+      origY: detailModalPos.y
+    };
+  };
+
+  useEffect(() => {
+    if (!isDraggingDetail) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!detailDragRef.current) return;
+      const dx = e.clientX - detailDragRef.current.startX;
+      const dy = e.clientY - detailDragRef.current.startY;
+      const modalWidth = detailModalRef.current?.offsetWidth || Math.min(800, window.innerWidth - 32);
+      const minX = -modalWidth + 180;
+      const maxX = window.innerWidth - 180;
+      const minY = 0;
+      const maxY = window.innerHeight - 64;
+
+      setDetailModalPos({
+        x: Math.max(minX, Math.min(maxX, detailDragRef.current.origX + dx)),
+        y: Math.max(minY, Math.min(maxY, detailDragRef.current.origY + dy))
+      });
+    };
+
+    const handleMouseUp = () => {
+      setIsDraggingDetail(false);
+      detailDragRef.current = null;
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDraggingDetail]);
 
   // ── 목록 조회 API 호출 ───────────────────────────────────────────────────
   const fetchApplications = useCallback(async () => {
@@ -101,6 +168,8 @@ export const PartnerManager: React.FC = () => {
       if (data.success && data.data) {
         setSelectedApp(data.data);
         setAdminNoteInput(data.data.adminNote || '');
+        setDetailModalPos(getInitialDetailPos());
+        bringDetailToFront();
         setIsDetailModalOpen(true);
       } else {
         alert(data.message || '상세 정보를 불러올 수 없습니다.');
@@ -388,13 +457,28 @@ export const PartnerManager: React.FC = () => {
       )}
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* 🔍 상세보기 & 갤러리 검토 모달 */}
+      {/* 🔍 상세보기 & 갤러리 검토 모달 (React Portal로 stacking context 탈출) */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {isDetailModalOpen && selectedApp && (
-        <div className="partner-modal-overlay">
-          <div className="partner-detail-modal">
+      {isDetailModalOpen && selectedApp && createPortal(
+        <div
+          className="partner-modal-portal-layer"
+          style={{ zIndex: detailModalZIndex }}
+        >
+          <div
+            ref={detailModalRef}
+            className={`partner-detail-modal partner-detail-modal-draggable ${isDraggingDetail ? 'dragging' : ''}`}
+            style={{
+              left: `${detailModalPos.x}px`,
+              top: `${detailModalPos.y}px`
+            }}
+            onMouseDown={bringDetailToFront}
+          >
 
-            <div className="detail-modal-header">
+            <div
+              className={`detail-modal-header detail-modal-drag-handle ${isDraggingDetail ? 'dragging' : ''}`}
+              onMouseDown={handleDetailHeaderMouseDown}
+              title="상단 바를 잡고 원하는 위치로 이동하세요"
+            >
               <div className="header-title">
                 <h3>🏪 가맹점 신청 심사 상세 검토</h3>
                 <span className="app-id">ID: {selectedApp._id}</span>
@@ -589,19 +673,25 @@ export const PartnerManager: React.FC = () => {
             </div>
 
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* 🖼️ 이미지 확대 라이트박스 팝업 */}
+      {/* 🖼️ 이미지 확대 라이트박스 팝업 (Portal 탈출 적용) */}
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {previewImageUrl && (
-        <div className="image-lightbox-overlay" onClick={() => setPreviewImageUrl(null)}>
+      {previewImageUrl && createPortal(
+        <div
+          className="image-lightbox-overlay"
+          style={{ zIndex: Math.max(detailModalZIndex + 10, 4000) }}
+          onClick={() => setPreviewImageUrl(null)}
+        >
           <div className="image-lightbox-card" onClick={(e) => e.stopPropagation()}>
             <img src={previewImageUrl} alt="확대 이미지" />
             <button className="lightbox-close-btn" onClick={() => setPreviewImageUrl(null)}>✕</button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>
