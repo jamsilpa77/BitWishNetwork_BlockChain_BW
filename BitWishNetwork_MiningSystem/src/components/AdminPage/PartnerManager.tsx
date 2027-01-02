@@ -283,7 +283,7 @@ export const PartnerManager: React.FC = () => {
   const handleApprove = async () => {
     if (!selectedApp) return;
 
-    if (!window.confirm(`사업자번호 [${selectedApp.businessRegNumber}]\n가맹점 신청을 승인하시겠습니까?\n\n- 채굴률 +30% 가산 적용\n- 승인 보상 3 BW 즉시 지급`)) {
+    if (!window.confirm(`사업자번호 [${selectedApp.businessRegNumber}]\n가맹점 신청을 승인하시겠습니까?\n\n- 채굴률 +30% 가산 적용\n- 승인 보상 2 BW 즉시 지급`)) {
       return;
     }
 
@@ -300,7 +300,7 @@ export const PartnerManager: React.FC = () => {
       const data = await response.json();
 
       if (data.success) {
-        alert(`✅ 가맹점 승인이 완료되었습니다!\n\n- 승인 보너스 3 BW가 지급되었습니다.\n- 해당 지갑 채굴률이 +30% 가산되었습니다.`);
+        alert(`✅ 가맹점 승인이 완료되었습니다!\n\n- 승인 보너스 2 BW가 지급되었습니다.\n- 해당 지갑 채굴률이 +30% 가산되었습니다.`);
         setIsDetailModalOpen(false);
         setOpenImageWindows([]);
         fetchApplications();
@@ -762,7 +762,7 @@ export const PartnerManager: React.FC = () => {
                     onClick={handleApprove}
                     disabled={isProcessing}
                   >
-                    {isProcessing ? '처리 중...' : '✅ 승인 완료 (+30% 채굴률 & 3 BW)'}
+                    {isProcessing ? '처리 중...' : '✅ 승인 완료 (+30% 채굴률 & 2 BW)'}
                   </button>
                 </div>
               ) : (
