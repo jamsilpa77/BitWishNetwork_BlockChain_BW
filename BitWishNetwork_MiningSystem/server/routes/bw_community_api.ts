@@ -215,17 +215,36 @@ router.get('/posts', async (req, res) => {
         const limit = 20;
         const skip = (page - 1) * limit;
 
-        const query: any = {};
+        const viewer = parseOptionalCommunityUser(req);
+        // [공정 S-3] 공개 조회 격리: 타인/비로그인에게는 PUBLIC(또는 구형 미지정)만 노출, 본인 글은 SHADOW_HIDDEN도 정상 노출
+        const visibilityFilter = viewer
+            ? {
+                $or: [
+                    { visibility: { $in: ['PUBLIC', null] } },
+                    { visibility: { $exists: false } },
+                    { visibility: 'SHADOW_HIDDEN', authorId: new mongoose.Types.ObjectId(viewer.id) }
+                ]
+            }
+            : {
+                $or: [
+                    { visibility: { $in: ['PUBLIC', null] } },
+                    { visibility: { $exists: false } }
+                ]
+            };
+
+        const query: any = { $and: [visibilityFilter] };
         if (category) {
-            if (category === 'NOTICE') query.isNotice = true;
-            else query.category = category.toUpperCase();
+            if (category === 'NOTICE') query.$and.push({ isNotice: true });
+            else query.$and.push({ category: category.toUpperCase() });
         }
         if (searchQuery) {
             const escaped = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            query.$or = [
-                { title: { $regex: escaped, $options: 'i' } },
-                { content: { $regex: escaped, $options: 'i' } }
-            ];
+            query.$and.push({
+                $or: [
+                    { title: { $regex: escaped, $options: 'i' } },
+                    { content: { $regex: escaped, $options: 'i' } }
+                ]
+            });
         }
 
         let sortSpec: Record<string, 1 | -1> = { isNotice: -1, hotScore: -1, createdAt: -1 };
@@ -243,11 +262,24 @@ router.get('/posts', async (req, res) => {
             .limit(limit)
             .lean();
 
-        // 게시글별 댓글 수 단일 집계 쿼리
+        // 게시글별 댓글 수 단일 집계 쿼리 (SHADOW_HIDDEN/DELETED 댓글은 타인 집계에서 제외)
         const postIds = posts.map((p: any) => p._id);
+        const commentMatch: any = { postId: { $in: postIds } };
+        if (viewer) {
+            commentMatch.$or = [
+                { visibility: { $in: ['PUBLIC', null] } },
+                { visibility: { $exists: false } },
+                { visibility: 'SHADOW_HIDDEN', userId: new mongoose.Types.ObjectId(viewer.id) }
+            ];
+        } else {
+            commentMatch.$or = [
+                { visibility: { $in: ['PUBLIC', null] } },
+                { visibility: { $exists: false } }
+            ];
+        }
         const commentCountsAgg = postIds.length > 0
             ? await BWCommunityComment.aggregate([
-                { $match: { postId: { $in: postIds } } },
+                { $match: commentMatch },
                 { $group: { _id: '$postId', count: { $sum: 1 } } }
             ])
             : [];
@@ -255,8 +287,6 @@ router.get('/posts', async (req, res) => {
         commentCountsAgg.forEach((row: any) => {
             commentCountMap.set(String(row._id), Number(row.count || 0));
         });
-
-        const viewer = parseOptionalCommunityUser(req);
 
         // 프론트엔드로 안전하게 매핑 전달 (ANONYMOUS 게시판 닉네임·ID 완전 마스킹)
         const formatted = posts.map((post: any) => ({
@@ -284,28 +314,64 @@ router.get('/posts', async (req, res) => {
 });
 
 // ==============================================
-// 금칙어 필터링 미들웨어 (게시글/댓글 작성 시점에만 적용)
+// [공정 S-3] 우회 방어 텍스트 정규화 + 2단계 금칙어/섀도우 밴 자동 필터링
 // ==============================================
+const normalizeForModeration = (text: string): string => {
+    return String(text || '')
+        .toLowerCase()
+        // 공백·특수문자·구두점 제거 (예: '시 발', '시.발', '시_발' 단순 우회 차단)
+        .replace(/[\s`~!@#$%^&*()\-_=+\[\]{};:'",.<>?/\\|·•※…]+/g, '')
+        // 동일 문자 3회 이상 반복 축약 (예: '시이이발' 보조 완화)
+        .replace(/(.)\1{2,}/g, '$1$1');
+};
+
 const checkBannedWords = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     try {
         const bannedWords = await BWBannedWord.find({}).lean();
         if (bannedWords.length === 0) return next();
 
-        // 금칙어 정규식 패턴 생성 (대소문자 무시)
-        const pattern = new RegExp(
-            bannedWords.map((bw: any) => bw.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
-            'gi'
-        );
+        const rawText = `${req.body.title || ''} ${req.body.content || ''}`;
+        const lowerRaw = rawText.toLowerCase();
+        const normalizedText = normalizeForModeration(rawText);
 
-        const textToCheck = `${req.body.title || ''} ${req.body.content || ''}`;
-        const found = textToCheck.match(pattern);
+        const blockedFound: string[] = [];
+        const shadowFound: string[] = [];
 
-        if (found) {
+        for (const bw of bannedWords as any[]) {
+            const wordRaw = String(bw?.word || '').trim();
+            if (!wordRaw) continue;
+            const wordLower = wordRaw.toLowerCase();
+            const wordNorm = normalizeForModeration(wordRaw);
+
+            const isMatched =
+                lowerRaw.includes(wordLower) ||
+                (wordNorm.length > 0 && normalizedText.includes(wordNorm));
+
+            if (!isMatched) continue;
+
+            const action = String(bw?.action || 'BLOCK').toUpperCase();
+            if (action === 'SHADOW') shadowFound.push(wordRaw);
+            else blockedFound.push(wordRaw);
+        }
+
+        if (blockedFound.length > 0) {
             return res.status(400).json({
                 success: false,
                 error: '금칙어가 포함되어 있습니다.',
-                bannedWordsFound: [...new Set(found.map((w: string) => w.toLowerCase()))]
+                bannedWordsFound: [...new Set(blockedFound)]
             });
+        }
+
+        if (shadowFound.length > 0) {
+            (req as any).moderationResult = {
+                visibility: 'SHADOW_HIDDEN',
+                flaggedKeywords: [...new Set(shadowFound)]
+            };
+        } else {
+            (req as any).moderationResult = {
+                visibility: 'PUBLIC',
+                flaggedKeywords: []
+            };
         }
         next();
     } catch (err) {
@@ -346,16 +412,25 @@ router.post('/posts', verifyCommunityAuth, checkBannedWords, async (req: Communi
             }
         }
 
+        const mod = (req as any).moderationResult || { visibility: 'PUBLIC', flaggedKeywords: [] };
         const post = new BWCommunityPost({
             title,
             content,
             category: category.toUpperCase(),
             images: images || [],
-            authorId: new mongoose.Types.ObjectId(authUserId)
+            authorId: new mongoose.Types.ObjectId(authUserId),
+            visibility: mod.visibility,
+            flaggedKeywords: mod.flaggedKeywords
         });
         await post.save();
 
-        return res.status(201).json({ success: true, data: post });
+        // 섀도우 밴 여부는 작성자에게 노출하지 않고 정상 등록 응답 반환 (유튜브식)
+        const safeData = post.toObject();
+        delete (safeData as any).flaggedKeywords;
+        if ((safeData as any).visibility === 'SHADOW_HIDDEN') {
+            (safeData as any).visibility = 'PUBLIC';
+        }
+        return res.status(201).json({ success: true, data: safeData });
     } catch (err: any) {
         return res.status(500).json({ error: err.message });
     }
@@ -463,9 +538,34 @@ router.get('/posts/:id', async (req, res) => {
 
         if (!post) return res.status(404).json({ error: 'Post not found' });
 
+        // [공정 S-3] DELETED는 전체 차단, SHADOW_HIDDEN은 작성자 본인·관리자 외 노출 차단
+        const postVisibility = post.visibility || 'PUBLIC';
+        const rawPostAuthorId = post.authorId?._id ? String(post.authorId._id) : String(post.authorId || '');
+        const isPostOwner = Boolean(viewer && rawPostAuthorId && viewer.id === rawPostAuthorId);
+        const isViewerAdmin = Boolean(viewer && viewer.role === 'ADMIN');
+        if (postVisibility === 'DELETED' && !isViewerAdmin) {
+            return res.status(404).json({ error: 'Post not found' });
+        }
+        if (postVisibility === 'SHADOW_HIDDEN' && !isPostOwner && !isViewerAdmin) {
+            return res.status(404).json({ error: 'Post not found' });
+        }
+
         const isAnonymousPost = String(post.category || '').toUpperCase() === 'ANONYMOUS';
 
-        const comments = await BWCommunityComment.find({ postId: id })
+        const commentQuery: any = { postId: id };
+        if (!isViewerAdmin) {
+            commentQuery.$or = viewer
+                ? [
+                    { visibility: { $in: ['PUBLIC', null] } },
+                    { visibility: { $exists: false } },
+                    { visibility: 'SHADOW_HIDDEN', userId: new mongoose.Types.ObjectId(viewer.id) }
+                ]
+                : [
+                    { visibility: { $in: ['PUBLIC', null] } },
+                    { visibility: { $exists: false } }
+                ];
+        }
+        const comments = await BWCommunityComment.find(commentQuery)
             .populate('userId', 'nickname')
             .sort({ createdAt: 1 })
             .lean();
@@ -525,14 +625,23 @@ router.post('/comments', verifyCommunityAuth, checkBannedWords, async (req: Comm
             return res.status(403).json({ success: false, errorCode: 'USER_SPOOFING_FORBIDDEN', error: '타인 명의로 댓글을 작성할 수 없습니다.' });
         }
 
+        const mod = (req as any).moderationResult || { visibility: 'PUBLIC', flaggedKeywords: [] };
         const comment = new BWCommunityComment({
             content,
             postId: new mongoose.Types.ObjectId(postId),
             userId: new mongoose.Types.ObjectId(authUserId),
-            parentId: parentId ? new mongoose.Types.ObjectId(parentId) : null
+            parentId: parentId ? new mongoose.Types.ObjectId(parentId) : null,
+            visibility: mod.visibility,
+            flaggedKeywords: mod.flaggedKeywords
         });
         await comment.save();
-        return res.json({ success: true, data: comment });
+
+        const safeComment = comment.toObject();
+        delete (safeComment as any).flaggedKeywords;
+        if ((safeComment as any).visibility === 'SHADOW_HIDDEN') {
+            (safeComment as any).visibility = 'PUBLIC';
+        }
+        return res.json({ success: true, data: safeComment });
     } catch (err: any) {
         return res.status(500).json({ error: err.message });
     }
@@ -738,16 +847,26 @@ router.get('/admin/banned-words', verifyCommunityAdmin, async (req, res) => {
     }
 });
 
-// 금칙어 추가
+// 금칙어 추가 ([공정 S-3] action: BLOCK | SHADOW, category 지원)
+const ALLOWED_BANNED_CATEGORIES = ['욕설', '비방', '정치·갈등', '성적발언', '사기·스팸', '기타'];
+
 router.post('/admin/banned-words', verifyCommunityAdmin, async (req, res) => {
     try {
-        const { word } = req.body;
+        const { word, action, category } = req.body;
         if (!word || word.trim().length === 0) return res.status(400).json({ error: '금칙어를 입력해주세요.' });
 
-        const existing = await BWBannedWord.findOne({ word: word.trim() });
+        const cleanWord = word.trim();
+        const existing = await BWBannedWord.findOne({ word: cleanWord });
         if (existing) return res.status(400).json({ error: '이미 등록된 금칙어입니다.' });
 
-        const bannedWord = new BWBannedWord({ word: word.trim() });
+        const safeAction = String(action || 'BLOCK').toUpperCase() === 'SHADOW' ? 'SHADOW' : 'BLOCK';
+        const safeCategory = ALLOWED_BANNED_CATEGORIES.includes(String(category || '')) ? String(category) : '기타';
+
+        const bannedWord = new BWBannedWord({
+            word: cleanWord,
+            action: safeAction,
+            category: safeCategory
+        });
         await bannedWord.save();
         return res.status(201).json({ success: true, data: bannedWord });
     } catch (err: any) {
@@ -1109,6 +1228,206 @@ router.post('/admin/user/ban', verifyCommunityAdmin, async (req, res) => {
             data: { id: user._id, email: user.email, nickname: user.nickname, isBanned: user.isBanned },
             message: user.isBanned ? '회원이 정지되었습니다.' : '회원 정지가 해제되었습니다.'
         });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// ==============================================
+// 8. [공정 S-3] 관리자 통합 센터 전용 전체 게시글 · 섀도우 격리 관리 API
+// ==============================================
+
+// 관리자용 전체 게시글 조회 (카테고리·검색·공개상태·정렬·댓글수·감지키워드 포함)
+router.get('/admin/posts', verifyCommunityAdmin, async (req, res) => {
+    try {
+        const page = Math.max(1, parseInt(req.query.page as string) || 1);
+        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 20));
+        const skip = (page - 1) * limit;
+        const category = String(req.query.category || '').toUpperCase();
+        const visibility = String(req.query.visibility || '').toUpperCase();
+        const searchQuery = String(req.query.q || '').trim();
+        const sortParam = String(req.query.sort || 'latest').toLowerCase();
+
+        const conditions: any[] = [];
+        if (category && category !== 'ALL') {
+            if (category === 'NOTICE') conditions.push({ isNotice: true });
+            else conditions.push({ category });
+        }
+        if (visibility && visibility !== 'ALL') {
+            if (visibility === 'PUBLIC') {
+                conditions.push({
+                    $or: [
+                        { visibility: { $in: ['PUBLIC', null] } },
+                        { visibility: { $exists: false } }
+                    ]
+                });
+            } else if (['SHADOW_HIDDEN', 'DELETED'].includes(visibility)) {
+                conditions.push({ visibility });
+            }
+        }
+        if (searchQuery) {
+            const escaped = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            conditions.push({
+                $or: [
+                    { title: { $regex: escaped, $options: 'i' } },
+                    { content: { $regex: escaped, $options: 'i' } }
+                ]
+            });
+        }
+
+        const query = conditions.length > 0 ? { $and: conditions } : {};
+        let sortSpec: Record<string, 1 | -1> = { createdAt: -1 };
+        if (sortParam === 'hot') sortSpec = { hotScore: -1, createdAt: -1 };
+        else if (sortParam === 'views') sortSpec = { views: -1, createdAt: -1 };
+        else if (sortParam === 'likes') sortSpec = { likeCount: -1, createdAt: -1 };
+
+        const [total, posts] = await Promise.all([
+            BWCommunityPost.countDocuments(query),
+            BWCommunityPost.find(query)
+                .populate('authorId', 'nickname email isBanned')
+                .sort(sortSpec)
+                .skip(skip)
+                .limit(limit)
+                .lean()
+        ]);
+
+        const postIds = posts.map((p: any) => p._id);
+        const commentCountsAgg = postIds.length > 0
+            ? await BWCommunityComment.aggregate([
+                { $match: { postId: { $in: postIds } } },
+                { $group: { _id: '$postId', count: { $sum: 1 } } }
+            ])
+            : [];
+        const commentCountMap = new Map<string, number>();
+        commentCountsAgg.forEach((row: any) => commentCountMap.set(String(row._id), Number(row.count || 0)));
+
+        return res.json({
+            success: true,
+            data: {
+                posts: posts.map((p: any) => ({
+                    id: p._id,
+                    title: p.title,
+                    content: p.content,
+                    category: p.category,
+                    isNotice: Boolean(p.isNotice),
+                    views: p.views || 0,
+                    likeCount: p.likeCount || 0,
+                    dislikeCount: p.dislikeCount || 0,
+                    heartCount: p.heartCount || 0,
+                    funnyCount: p.funnyCount || 0,
+                    hotScore: p.hotScore || 0,
+                    commentCount: commentCountMap.get(String(p._id)) || 0,
+                    visibility: p.visibility || 'PUBLIC',
+                    flaggedKeywords: p.flaggedKeywords || [],
+                    moderatedAt: p.moderatedAt || null,
+                    createdAt: p.createdAt,
+                    author: p.authorId
+                        ? {
+                            id: p.authorId._id,
+                            nickname: p.authorId.nickname,
+                            email: p.authorId.email,
+                            isBanned: Boolean(p.authorId.isBanned)
+                        }
+                        : null
+                })),
+                pagination: {
+                    total,
+                    page,
+                    limit,
+                    totalPages: Math.ceil(total / limit) || 1
+                }
+            }
+        });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// 관리자용 섀도우 격리 댓글 목록 조회
+router.get('/admin/comments', verifyCommunityAdmin, async (req, res) => {
+    try {
+        const visibility = String(req.query.visibility || 'SHADOW_HIDDEN').toUpperCase();
+        const query: any = visibility === 'ALL'
+            ? {}
+            : visibility === 'PUBLIC'
+                ? { $or: [{ visibility: { $in: ['PUBLIC', null] } }, { visibility: { $exists: false } }] }
+                : { visibility };
+
+        const comments = await BWCommunityComment.find(query)
+            .populate('userId', 'nickname email isBanned')
+            .populate('postId', 'title category')
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean();
+
+        return res.json({
+            success: true,
+            data: comments.map((c: any) => ({
+                id: c._id,
+                content: c.content,
+                visibility: c.visibility || 'PUBLIC',
+                flaggedKeywords: c.flaggedKeywords || [],
+                createdAt: c.createdAt,
+                post: c.postId ? { id: c.postId._id, title: c.postId.title, category: c.postId.category } : null,
+                user: c.userId
+                    ? { id: c.userId._id, nickname: c.userId.nickname, email: c.userId.email, isBanned: Boolean(c.userId.isBanned) }
+                    : null
+            }))
+        });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// 관리자용 게시글 공개상태 변경 (PUBLIC 복원 / SHADOW_HIDDEN 격리 / DELETED 삭제)
+router.patch('/admin/posts/:id/visibility', verifyCommunityAdmin, async (req: CommunityAuthenticatedRequest, res) => {
+    try {
+        const { id } = req.params;
+        const nextVisibility = String(req.body?.visibility || '').toUpperCase();
+        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 게시글 ID입니다.' });
+        if (!['PUBLIC', 'SHADOW_HIDDEN', 'DELETED'].includes(nextVisibility)) {
+            return res.status(400).json({ error: 'visibility 값은 PUBLIC | SHADOW_HIDDEN | DELETED 중 하나여야 합니다.' });
+        }
+
+        const updated = await BWCommunityPost.findByIdAndUpdate(
+            id,
+            {
+                visibility: nextVisibility,
+                moderatedAt: new Date(),
+                moderatedBy: req.communityUser?.id ? new mongoose.Types.ObjectId(req.communityUser.id) : null
+            },
+            { new: true }
+        );
+        if (!updated) return res.status(404).json({ error: '게시글을 찾을 수 없습니다.' });
+
+        return res.json({ success: true, data: updated });
+    } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// 관리자용 댓글 공개상태 변경 (PUBLIC 복원 / SHADOW_HIDDEN 격리 / DELETED 삭제)
+router.patch('/admin/comments/:id/visibility', verifyCommunityAdmin, async (req: CommunityAuthenticatedRequest, res) => {
+    try {
+        const { id } = req.params;
+        const nextVisibility = String(req.body?.visibility || '').toUpperCase();
+        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: '유효하지 않은 댓글 ID입니다.' });
+        if (!['PUBLIC', 'SHADOW_HIDDEN', 'DELETED'].includes(nextVisibility)) {
+            return res.status(400).json({ error: 'visibility 값은 PUBLIC | SHADOW_HIDDEN | DELETED 중 하나여야 합니다.' });
+        }
+
+        const updated = await BWCommunityComment.findByIdAndUpdate(
+            id,
+            {
+                visibility: nextVisibility,
+                moderatedAt: new Date(),
+                moderatedBy: req.communityUser?.id ? new mongoose.Types.ObjectId(req.communityUser.id) : null
+            },
+            { new: true }
+        );
+        if (!updated) return res.status(404).json({ error: '댓글을 찾을 수 없습니다.' });
+
+        return res.json({ success: true, data: updated });
     } catch (err: any) {
         return res.status(500).json({ error: err.message });
     }
