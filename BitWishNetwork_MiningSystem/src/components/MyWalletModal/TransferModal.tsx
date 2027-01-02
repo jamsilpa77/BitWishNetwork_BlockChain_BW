@@ -1499,7 +1499,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                         style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '20px', cursor: 'pointer' }}
                                     >×</button>
                                 </div>
-                                <p style={{ fontSize: '12.5px', color: '#cbd5e1', lineHeight: 1.5, marginBottom: '12px' }}>
+                                <p style={{ fontSize: '12.5px', color: '#cbd5e1', lineHeight: 1.5, marginBottom: '10px' }}>
                                     {tLocal({
                                         ko: '24단어 비밀 복구 문구로 본인 소유를 증명한 뒤 새 2차 비밀번호를 재발급합니다. (니모닉은 서버로 전송되지 않습니다)',
                                         en: 'Verify wallet ownership with your 24-word recovery phrase to set a new second password.',
@@ -1507,6 +1507,23 @@ const TransferModal: React.FC<TransferModalProps> = ({
                                         zh: '使用24词助记词验证所有权后重新设置二级密码（助记词不会发送至服务器）。'
                                     })}
                                 </p>
+                                <div style={{
+                                    padding: '9px 12px',
+                                    borderRadius: '8px',
+                                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                                    color: '#a7f3d0',
+                                    fontSize: '11.5px',
+                                    lineHeight: 1.5,
+                                    marginBottom: '12px'
+                                }}>
+                                    🛡️ {tLocal({
+                                        ko: '2차 비밀번호를 재발급하더라도 지갑 주소(BW...)·24단어 니모닉 및 이미 적용된 양자내성(HYBRID) 이중 보안 설정은 그대로 유지·보호됩니다.',
+                                        en: 'Resetting your second password keeps your wallet address (BW...), 24-word recovery phrase, and any active post-quantum (HYBRID) dual-signature protection intact.',
+                                        ja: '第2パスワードを再発行しても、ウォレットアドレス(BW...)・24単語リカバリーフレーズおよび適用済みの耐量子(HYBRID)二重セキュリティ設定はそのまま維持・保護されます。',
+                                        zh: '重置二级密码后，您的钱包地址(BW...)、24词助记词及已启用的后量子(HYBRID)双重安全设置将保持不变并持续受保护。'
+                                    })}
+                                </div>
                                 <textarea
                                     rows={3}
                                     value={resetMnemonic}

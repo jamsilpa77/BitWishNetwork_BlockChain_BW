@@ -261,6 +261,24 @@ const CreateWalletModal: React.FC<CreateWalletModalProps> = ({ isOpen, onClose, 
                                 })}
                             </div>
 
+                            <div style={{
+                                padding: '10px 14px',
+                                borderRadius: '10px',
+                                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                border: '1px solid rgba(16, 185, 129, 0.4)',
+                                color: '#A7F3D0',
+                                fontSize: '12px',
+                                lineHeight: 1.5,
+                                marginBottom: '16px'
+                            }}>
+                                🛡️ {pwText({
+                                    ko: "BitWishNetwork의 신규 HYBRID 지갑은 기존 서명(ECDSA) + 양자내성 서명(ML-DSA-65) 이중 보안으로 보호됩니다. (기존 구형 지갑은 '나의 지갑 → 설정' 탭에서 언제든 업그레이드 가능)",
+                                    en: "New HYBRID wallets on BitWishNetwork are protected by dual signatures: classic ECDSA + post-quantum ML-DSA-65. (Legacy wallets can upgrade anytime in 'My Wallet → Settings'.)",
+                                    ja: "BitWishNetworkの新規HYBRIDウォレットは、従来署名(ECDSA) + 耐量子署名(ML-DSA-65)の二重セキュリティで保護されます。（旧型ウォレットは「マイウォレット → 設定」タブからいつでもアップグレード可能）",
+                                    zh: "BitWishNetwork的新建HYBRID钱包受传统签名(ECDSA) + 后量子签名(ML-DSA-65)双重安全保护。（旧版钱包可随时在“我的钱包 → 设置”选项卡中升级）"
+                                })}
+                            </div>
+
                             <div style={{ marginBottom: '12px' }}>
                                 <label className="input-label" style={{ display: 'block', marginBottom: '6px' }}>
                                     {pwText({ ko: '2차 비밀번호 (8자 이상 · 대/소문자 · 숫자 · 특수문자 혼합)', en: 'Second Password (8+ chars, upper/lower/number/special)', ja: '第2パスワード（8文字以上・大/小文字・数字・記号）', zh: '二级密码（8位以上・大小写・数字・特殊字符）' })}
