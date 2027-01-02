@@ -42,6 +42,7 @@ interface FloatingImageWindow {
   x: number;
   y: number;
   zIndex: number;
+  zoom: number;
 }
 
 export const PartnerManager: React.FC = () => {
@@ -96,10 +97,28 @@ export const PartnerManager: React.FC = () => {
       const baseTop = Math.max(120, Math.min(150 + offset, window.innerHeight - 260));
       return [
         ...prev,
-        { id, title, src, x: baseLeft, y: baseTop, zIndex: z }
+        { id, title, src, x: baseLeft, y: baseTop, zIndex: z, zoom: 1 }
       ];
     });
   }, []);
+
+  const updateImageZoom = useCallback((id: string, delta: number | 'reset') => {
+    setOpenImageWindows((prev) =>
+      prev.map((w) => {
+        if (w.id !== id) return w;
+        const nextZoom = delta === 'reset'
+          ? 1
+          : Math.round(Math.max(0.5, Math.min(3.0, w.zoom + delta)) * 100) / 100;
+        return { ...w, zoom: nextZoom };
+      })
+    );
+  }, []);
+
+  const handleImageWheelZoom = (e: React.WheelEvent<HTMLDivElement>, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    updateImageZoom(id, e.deltaY < 0 ? 0.25 : -0.25);
+  };
 
   const bringImageToFront = useCallback((id: string) => {
     nextZIndexRef.current += 1;
@@ -800,17 +819,63 @@ export const PartnerManager: React.FC = () => {
                 title="상단 바를 잡고 좌/우/상/하 자유롭게 이동하세요"
               >
                 <span className="floating-img-title">{win.title}</span>
-                <button
-                  type="button"
-                  className="floating-img-close-btn"
-                  onClick={() => closeImageWindow(win.id)}
-                  title="이미지 창 닫기"
-                >
-                  ✕
-                </button>
+                <div className="floating-img-controls">
+                  <button
+                    type="button"
+                    className="floating-img-zoom-btn"
+                    onClick={() => updateImageZoom(win.id, -0.25)}
+                    disabled={win.zoom <= 0.5}
+                    title="25% 축소"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="floating-img-zoom-reset"
+                    onClick={() => updateImageZoom(win.id, 'reset')}
+                    title="100% 원래 크기로 초기화"
+                  >
+                    {Math.round(win.zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="floating-img-zoom-btn"
+                    onClick={() => updateImageZoom(win.id, 0.25)}
+                    disabled={win.zoom >= 3.0}
+                    title="25% 확대"
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className="floating-img-close-btn"
+                    onClick={() => closeImageWindow(win.id)}
+                    title="이미지 창 닫기"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-              <div className="floating-img-body">
-                <img src={win.src} alt={win.title} draggable={false} />
+              <div
+                className={`floating-img-body ${win.zoom > 1 ? 'zoomed' : ''}`}
+                onWheel={(e) => handleImageWheelZoom(e, win.id)}
+                title="마우스 휠로 확대/축소할 수 있습니다 (50% ~ 300%)"
+              >
+                <img
+                  src={win.src}
+                  alt={win.title}
+                  draggable={false}
+                  style={
+                    win.zoom === 1
+                      ? undefined
+                      : {
+                          width: `${Math.round(win.zoom * 100)}%`,
+                          maxWidth: 'none',
+                          maxHeight: 'none',
+                          height: 'auto'
+                        }
+                  }
+                />
               </div>
             </div>
           ))}

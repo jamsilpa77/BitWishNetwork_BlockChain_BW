@@ -1131,7 +1131,7 @@ const AdminPage: React.FC = () => {
                 <div className="admin-header-content">
                     <h1 className="admin-title">
                         <span className="admin-icon">⚙️</span>
-                        BitWish Network 관리자 페이지
+                        BitWish Network 관리자 통합 센터
                     </h1>
                     <div style={{ display: 'flex', gap: '10px' }}>
                         <button className="logout-button" onClick={() => window.location.href = '/'}>

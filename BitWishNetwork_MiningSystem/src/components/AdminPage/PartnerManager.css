@@ -563,11 +563,16 @@
   color: #94A3B8;
 }
 
-/* [공정 U-2] 다중 독립 드래그 이미지 윈도우 */
+/* [공정 U-2 + S-1] 다중 독립 드래그·리사이즈·줌 이미지 윈도우 */
 .floating-img-window {
   position: fixed;
-  width: min(540px, calc(100vw - 32px));
-  max-height: calc(100vh - 100px);
+  width: min(560px, calc(100vw - 32px));
+  height: auto;
+  min-width: 320px;
+  min-height: 240px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  resize: both;
   background: rgba(15, 23, 42, 0.97);
   border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: 14px;
@@ -594,6 +599,7 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   cursor: grab;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .floating-img-header.dragging {
@@ -607,6 +613,48 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.floating-img-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.floating-img-zoom-btn,
+.floating-img-zoom-reset {
+  background: rgba(51, 65, 85, 0.85);
+  color: #E2E8F0;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 7px;
+  height: 28px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.floating-img-zoom-btn {
+  width: 28px;
+  line-height: 1;
+}
+
+.floating-img-zoom-reset {
+  min-width: 50px;
+  padding: 0 8px;
+}
+
+.floating-img-zoom-btn:hover:not(:disabled),
+.floating-img-zoom-reset:hover {
+  background: #2563EB;
+  border-color: #60A5FA;
+  color: #FFFFFF;
+}
+
+.floating-img-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .floating-img-close-btn {
@@ -629,18 +677,24 @@
 }
 
 .floating-img-body {
+  flex: 1;
   padding: 12px;
   background: #020617;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: auto;
-  max-height: calc(100vh - 160px);
+  min-height: 180px;
+}
+
+.floating-img-body.zoomed {
+  display: block;
+  text-align: left;
 }
 
 .floating-img-body img {
   max-width: 100%;
-  max-height: calc(100vh - 190px);
+  max-height: 100%;
   object-fit: contain;
   border-radius: 6px;
   display: block;
